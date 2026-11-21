@@ -3889,6 +3889,66 @@ describe('break pair: score-aware pair breaking', () => {
 });
 
 // ================================================================
+// 拆拖拉机：不得不拆时优先拆出其中的分牌
+// 2026-11-16 数据集手 257 原帧：缺门第四家、队友大、add 模式，
+// 红桃 H10 + H4H4H5H5（4-5 拖拉机）中必须再取 1 张。
+// ================================================================
+describe('break tractor: prefer point cards when forced', () => {
+  const cfgNT6: TrumpDeclaration = { declarerIndex: 3, trumpSuit: null, level: 6 };
+  const lead = [c('D', 10, 200), c('D', 10, 201)];
+  const partner = [c('D', 13, 300), c('D', 13, 301)];
+  const third = [c('D', 4, 400), c('D', 7, 401)];
+
+  function fourthCtx(): AIContext {
+    return {
+      declarerIndex: 3, trumpSuit: null, level: 6, myIndex: 2,
+      isDeclarer: false, isDeclarerPartner: false, isAttacker: true, attackerPoints: 0,
+      throwPenalties: [0, 0], handCounts: [15, 15, 15, 15] as const,
+      trickHistory: [], reveals: [], playCount: 3, leadPlayerIndex: 3,
+      trickPlays: [{ cards: lead }, { cards: partner }, { cards: third }],
+      bestSoFar: { cards: partner, playerIndex: 0 },
+      ntState: null, bottomCards: [], debug: false,
+    };
+  }
+
+  it('手 257：H10 + H5，不拆 0 分 H4 对', () => {
+    const hand = [
+      c('C', 9, 0), c('C', 11, 1), c('C', 12, 2),
+      c('H', 10, 3), c('H', 4, 4), c('H', 4, 5), c('H', 5, 6), c('H', 5, 7), c('H', 6, 8),
+      c('S', 2, 9), c('S', 5, 10), c('S', 7, 11), c('S', 13, 12), c('S', 13, 13), c('S', 12, 14),
+    ];
+    const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
+    checkFollow(r.cards, hand, lead, 'D', cfgNT6);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['H-10-3', 'H-5-6'].sort());
+    expect(r.reason).toContain('加分');
+  });
+
+  it('两个拖拉机：先拆分对 H5，不拆非分对 H9', () => {
+    const hand = [
+      c('H', 10, 0),
+      c('H', 9, 1), c('H', 9, 2), c('H', 8, 3), c('H', 8, 4),   // 8-9 拖拉机
+      c('H', 5, 5), c('H', 5, 6), c('H', 4, 7), c('H', 4, 8),   // 4-5 拖拉机
+      c('C', 2, 9),
+    ];
+    const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
+    checkFollow(r.cards, hand, lead, 'D', cfgNT6);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['H-10-0', 'H-5-5'].sort());
+  });
+
+  it('无分拖拉机：拆最小非分对', () => {
+    const hand = [
+      c('H', 10, 0),
+      c('H', 9, 1), c('H', 9, 2), c('H', 8, 3), c('H', 8, 4),   // 8-9 拖拉机
+      c('H', 4, 5), c('H', 4, 6), c('H', 3, 7), c('H', 3, 8),   // 3-4 拖拉机
+      c('C', 2, 9),
+    ];
+    const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
+    checkFollow(r.cards, hand, lead, 'D', cfgNT6);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['H-10-0', 'H-3-7'].sort());
+  });
+});
+
+// ================================================================
 // 第四家出牌理由恒标注（加分/不加分/尽量少加分）
 // ================================================================
 describe('fourth position reason always carries add/avoid mark', () => {

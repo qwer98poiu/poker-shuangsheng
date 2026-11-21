@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-21 20:20
+
+### 加分垫牌：非分拖拉机对并入“拆拖拉机”，拆开时分牌优先
+
+**问题**：`catOf('add')` 把副牌非分对（包括拖拉机成员）都归入“其他非分副”（类 5），而分对拖拉机成员单列为类 6；`pickDiscards` 在 `allowBreakPair` 时按类序拆第一个放不下的对子。手 257（缺门第四家、队友 DK DK 已大、本墩已 40 分）：红桃 H10 + H4H4H5H5（4-5 拖拉机），类 5 的 H4 对先于类 6 的 H5 对被拆，实际出 H10 H4（10 分），而不是先拆分对 H10 H5（15 分）；扫描报告「为不加分拆拖拉机」即此类。
+
+**修复**：add 梯子把类 5 限定为非拖拉机非分副；类 6 收全部拖拉机成员对（分对/非分对）。类 6 内序改为 10 > K > 5 > 非分，非分档按点数升序（拆最弱）。`STRATEGY.md` 2.2 第 6 条同步。
+
+**验证（只统计实际改牌的发牌）**：发牌竞技场 A=改动后 ai-latest，B=改动前 ai-latest（HEAD 的逐字节临时副本），seed `0x1121000000000002`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter，55000 副（预算 500000，受影响发牌显著后早停）；probe 条件为手牌含副牌拖拉机的跟牌，命中 417006 次，实际改牌 647 次、涉及发牌 484 副（0.88%）、受影响三元组 631 个。发牌多数决 A/B/平 = 87/30/367，p̂=0.5589，99% Wilson 下界 0.5003，显著；受影响三元组 100/36/495，胜率 0.5507（三元组不独立，仅报胜率）；均值 tierNorthStar +0.113、ptsNorthStar +4.79。整体发牌 p̂=0.5005、99% 下界 0.4950，未显著（改牌发牌占比 0.88%，效应被稀释）。镜像指纹未变（oppLevel 仍 203），未修改 `strategy-fingerprint.test.ts`。
+
+**新增 5 项测试、修改 1 项测试**（ai-follow.test.ts：新增 3 项；ai-position-policy.test.ts：新增 2 项、修改 1 项），引擎 1373 项 + arena 262 项 + CLI 87 项 + client 201 项 = 1923 项通过。
+
+- **影响文件**：`packages/engine/src/ai-latest/position-policy.ts`、`packages/engine/src/ai-latest/STRATEGY.md`、`packages/engine/src/__tests__/ai-follow.test.ts`、`packages/engine/src/__tests__/ai-position-policy.test.ts`
+
 ## 2026-11-21 15:32
 
 ### 通用9 不拆主对：对家 ≥15 张无替代时让出本档

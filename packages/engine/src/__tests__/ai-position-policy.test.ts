@@ -187,17 +187,44 @@ describe('sortDiscards add（第三家原则6）', () => {
   });
 
   it('副牌分对（拆拖拉机）排在其他非分副之后', () => {
-    // C-10-10 + C-9-9 组成拖拉机：C10 对需拆拖拉机才能用
+    // C-10-10 + C-9-9 组成拖拉机：C10 对（分对）与 C9 对（非分对）都需拆拖拉机才能用
     const hand = [
       c('C', 10, 1), c('C', 10, 2), c('C', 9, 3), c('C', 9, 4),  // 拖拉机
-      c('D', 3, 5),             // 其他非分副
+      c('D', 3, 5),             // 其他非分副（非拖拉机）
       c('H', 5, 6),             // 副5单
     ];
     const sorted = sortDiscards(hand, cfg2, 'add');
     const order = orderOf(sorted, hand);
     expect(order.indexOf('H5')).toBeLessThan(order.indexOf('D3'));
     expect(order.indexOf('D3')).toBeLessThan(order.indexOf('C10'));
-    expect(order.indexOf('C9')).toBeLessThan(order.indexOf('C10')); // 9 对先于需拆的 10 对
+    expect(order.indexOf('C10')).toBeLessThan(order.indexOf('C9')); // 分对先于非分对
+  });
+
+  it('非拖拉机非分对先于拖拉机非分对', () => {
+    const hand = [
+      c('C', 9, 1), c('C', 9, 2), c('C', 8, 3), c('C', 8, 4), // 8-9 拖拉机
+      c('D', 3, 5), c('D', 3, 6),                            // 非拖拉机非分对
+    ];
+    const sorted = sortDiscards(hand, cfg2, 'add');
+    const order = orderOf(sorted, hand);
+    expect(order.indexOf('D3')).toBeLessThan(order.indexOf('C9'));
+    expect(order.indexOf('D3')).toBeLessThan(order.indexOf('C8'));
+    expect(order.indexOf('C8')).toBeLessThan(order.indexOf('C9')); // 非分档内升序
+  });
+
+  it('拆拖拉机类内：10 > K > 5 > 非分，非分档拆最小', () => {
+    const hand = [
+      c('C', 13, 1), c('C', 13, 2), c('C', 12, 3), c('C', 12, 4), // K-Q 拖拉机
+      c('D', 5, 5), c('D', 5, 6), c('D', 4, 7), c('D', 4, 8),     // 4-5 拖拉机
+      c('H', 9, 9), c('H', 9, 10), c('H', 8, 11), c('H', 8, 12),  // 8-9 拖拉机
+    ];
+    const sorted = sortDiscards(hand, cfg2, 'add');
+    const order = orderOf(sorted, hand);
+    expect(order.indexOf('C13')).toBeLessThan(order.indexOf('D5'));
+    expect(order.indexOf('D5')).toBeLessThan(order.indexOf('D4'));
+    expect(order.indexOf('D4')).toBeLessThan(order.indexOf('H8'));
+    expect(order.indexOf('H8')).toBeLessThan(order.indexOf('H9'));
+    expect(order.indexOf('H9')).toBeLessThan(order.indexOf('C12'));
   });
 
   it('主牌分对（非常主）< A以下主牌非分单 < A以下主牌非分对 < 常主分单 < 其他主牌', () => {

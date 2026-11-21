@@ -163,16 +163,17 @@ export function catOf(u: Unit, mode: DiscardMode, ctx: TrumpDeclaration): number
     return 5;
   }
   if (mode === 'add') {
-    // 第三家原则6：副10 < 副K < 副5 < 副牌分对(非拖拉机，类内10>K>5) < 其他非分副
-    //   < 副牌分对(拆拖拉机) < 主10(非常主) < 主K(非常主) < 主5(非常主)
+    // 第三家原则6：副10 < 副K < 副5 < 副牌分对(非拖拉机，类内10>K>5)
+    //   < 其他非分副(非拖拉机) < 拆拖拉机(分对/非分对，类内10>K>5>非分)
+    //   < 主10(非常主) < 主K(非常主) < 主5(非常主)
     //   < 主牌分对(非常主) < A以下主牌非分单 < A以下主牌非分对 < 常主分单
     //   < 其他主牌(小→大，不分对单)；所有副牌花色一视同仁
     if (!tr && single && c.rank === Rank.Ten) return 1;
     if (!tr && single && c.rank === Rank.King) return 2;
     if (!tr && single && c.rank === Rank.Five) return 3;
     if (!tr && pair && pts && !u.inTractor) return 4;
-    if (!tr && !pts) return 5;
-    if (!tr && pair && pts && u.inTractor) return 6;
+    if (!tr && !u.inTractor && !pts) return 5;
+    if (!tr && u.inTractor) return 6;
     if (tr && single && c.rank === Rank.Ten && !lvl) return 7;
     if (tr && single && c.rank === Rank.King && !lvl) return 8;
     if (tr && single && c.rank === Rank.Five && !lvl) return 9;
@@ -285,13 +286,15 @@ function unitCompare(a: Unit, b: Unit, mode: DiscardMode, ctx: TrumpDeclaration)
   const ca = catOf(a, mode, ctx);
   const cb = catOf(b, mode, ctx);
   if (ca !== cb) return ca - cb;
-  // 副牌分对类内 10>K>5（分高在前，同分 rank 大在前）
+  // 副牌分对/拆拖拉机类内：10 > K > 5 > 非分
   if (mode === 'add' && (ca === 4 || ca === 6)) {
-    // 跟牌分对垫出顺序 10 > K > 5（策略偏好，不是分值）：10 先垫、K 保留、5 最后。
+    // 分牌档 10 > K > 5 是策略偏好（不是分值）：10 先垫、K 保留、5 最后；
+    // 非分档排在其后，档内按点数升序（拆最弱的非分对）。
     const order = (c: Card): number =>
-      c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : 2;
+      c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : c.rank === Rank.Five ? 2 : 3;
     const d = order(a.card) - order(b.card);
     if (d !== 0) return d;
+    if (order(a.card) === 3) return a.card.rank - b.card.rank;
     return b.card.rank - a.card.rank;
   }
   return getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
