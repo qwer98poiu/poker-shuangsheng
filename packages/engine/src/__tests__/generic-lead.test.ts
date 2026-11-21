@@ -151,6 +151,96 @@ describe('通用 6 = 无主吊主 / 通用 9 = 有主单张吊主', () => {
   });
 });
 
+describe('通用 9 不拆主对 / 对家 15 张门槛（2026-11-20 / 2026-11-21）', () => {
+  const CLUBS_J: TrumpDeclaration = { trumpSuit: Suit.Clubs, level: Rank.Jack, declarerIndex: 3 };
+  const partner = (over: Partial<AIContext> = {}): AIContext => ctxOf(CLUBS_J, {
+    myIndex: 1, isDeclarer: false, isDeclarerPartner: true, isAttacker: false,
+    handCounts: [14, 14, 14, 14] as const, ...over,
+  });
+
+  it('用户场景：最小主单 C2 属于对子时改出 C6（C5 是分牌，跳过）', () => {
+    const hand = [
+      c(C, 2), c(C, 2), c(C, 5), c(C, 6), c(C, 9), c(C, 11), c(C, 11),
+      c(D, 4), c(D, 13), c(H, 10), c(H, 5), c(H, 6), c(S, 8), c(S, 9),
+    ];
+    const r = tryTier9SuitedTrump(hand, partner())!;
+    expect(show(r.cards)).toBe('C6');
+    expect(r.reason).toBe('吊主(保对)');
+  });
+
+  it('没有不成对非分小主 → 照旧拆对出最小主单', () => {
+    const hand = [c(C, 2), c(C, 2), c(C, 5), c(C, 11), c(C, 11)];
+    const r = tryTier9SuitedTrump(hand, partner())!;
+    expect(show(r.cards)).toBe('C2');
+    expect(r.reason).toBe('吊主');
+  });
+
+  it('最小主单不成对时不变', () => {
+    const hand = [c(C, 2), c(C, 5), c(C, 6)];
+    const r = tryTier9SuitedTrump(hand, partner())!;
+    expect(show(r.cards)).toBe('C2');
+    expect(r.reason).toBe('吊主');
+  });
+
+  it('分牌对也让位给非分单张', () => {
+    const hand = [c(C, 5), c(C, 5), c(C, 6)];
+    const r = tryTier9SuitedTrump(hand, partner())!;
+    expect(show(r.cards)).toBe('C6');
+    expect(r.reason).toBe('吊主(保对)');
+  });
+
+  it('庄家与闲家仍按替代规则保对（无张数门槛）', () => {
+    const hand = [c(C, 2), c(C, 2), c(C, 6)];
+    const declarer = ctxOf(CLUBS_J, {
+      myIndex: 3, isDeclarer: true, isDeclarerPartner: false, isAttacker: false,
+    });
+    const attacker = ctxOf(CLUBS_J, {
+      myIndex: 2, isDeclarer: false, isDeclarerPartner: false, isAttacker: true,
+    });
+    expect(show(tryTier9SuitedTrump(hand, declarer)!.cards)).toBe('C6');
+    expect(show(tryTier9SuitedTrump(hand, attacker)!.cards)).toBe('C6');
+  });
+
+  /** 15 张：♦ 主 C、级牌 J；主 C2C2 成对，无 C 副非分单张可替代。 */
+  const bigHand = (extra: Card[] = []): Card[] => [
+    c(C, 2), c(C, 2), c(C, 5), c(C, 10), c(C, 11), c(C, 11),
+    c(D, 4), c(D, 13), c(H, 5), c(H, 6), c(H, 10), c(S, 8), c(S, 9),
+    ...extra,
+  ];
+
+  it('对家 ≥15 张且无 A 以下非分替代 → 放弃本档（不拆对）', () => {
+    const hand = bigHand([c(D, 2), c(D, 3)]);
+    expect(hand.length).toBe(15);
+    const ctx = partner({ handCounts: [15, 15, 15, 15] as const });
+    expect(tryTier9SuitedTrump(hand, ctx)).toBeNull();
+  });
+
+  it('对家 14 张且无替代 → 照旧拆对吊主', () => {
+    const hand = bigHand([c(D, 2)]);
+    expect(hand.length).toBe(14);
+    const r = tryTier9SuitedTrump(hand, partner({ handCounts: [14, 14, 14, 14] as const }))!;
+    expect(show(r.cards)).toBe('C2');
+    expect(r.reason).toBe('吊主');
+  });
+
+  it('对家 ≥15 张但有非分替代 → 仍出替代单牌', () => {
+    const hand = bigHand([c(D, 2), c(D, 3), c(C, 6), c(C, 9)]);
+    expect(hand.length).toBe(17);
+    const r = tryTier9SuitedTrump(hand, partner({ handCounts: [17, 17, 17, 17] as const }))!;
+    expect(show(r.cards)).toBe('C6');
+    expect(r.reason).toBe('吊主(保对)');
+  });
+
+  it('庄家/闲家 ≥15 张且无替代 → 不套用张数门槛，照旧拆对', () => {
+    const hand = bigHand([c(D, 2), c(D, 3)]);
+    const declarer = ctxOf(CLUBS_J, {
+      myIndex: 3, isDeclarer: true, isDeclarerPartner: false, isAttacker: false,
+      handCounts: [15, 15, 15, 15] as const,
+    });
+    expect(show(tryTier9SuitedTrump(hand, declarer)!.cards)).toBe('C2');
+  });
+});
+
 /** 带真实 ntState 的无主庄家 ctx（通用 6/9 的触发依赖记牌器）。 */
 function ntCtx(level: number, hand: Card[]): AIContext {
   const cfg: TrumpDeclaration = { trumpSuit: null, level, declarerIndex: 0 };

@@ -217,6 +217,41 @@ describe('AI leading play', () => {
       expect(result.cards[0].rank).toBe(Rank.Three);
       expect(result.reason).toBe('吊主');
     });
+
+    it('declarer partner: 通用9 不拆主对（保留 C2C2，改出 C6）', () => {
+      const cfg: TrumpDeclaration = { declarerIndex: 3, trumpSuit: Suit.Clubs, level: Rank.Jack };
+      const hand: Card[] = [
+        c('C', 2, 0), c('C', 2, 1), c('C', 5, 0), c('C', 6, 0), c('C', 9, 0),
+        c('C', 11, 0), c('C', 11, 1),
+        c('D', 4, 0), c('D', 13, 0), c('H', 10, 0), c('H', 5, 0), c('H', 6, 0),
+        c('S', 8, 0), c('S', 9, 0),
+      ];
+      const ctxDP = ctx(cfg, {
+        myIndex: 1, isDeclarer: false, isDeclarerPartner: true, isAttacker: false,
+        handCounts: [14, 14, 14, 14] as const,
+      });
+      const result = aiLeadPlay(hand, ctxDP);
+      checkLead(result.cards, hand, cfg);
+      expect(result.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['C6']);
+      expect(result.reason).toBe('吊主(保对)');
+    });
+
+    it('declarer partner ≥15 张无替代: 跳过通用9，改出 ♦K', () => {
+      const cfg: TrumpDeclaration = { declarerIndex: 3, trumpSuit: Suit.Clubs, level: Rank.Jack };
+      const hand: Card[] = [
+        c('C', 2, 0), c('C', 2, 1), c('C', 5, 0), c('C', 10, 0), c('C', 11, 0), c('C', 11, 1),
+        c('D', 4, 0), c('D', 13, 0), c('H', 5, 0), c('H', 6, 0), c('H', 10, 0),
+        c('S', 8, 0), c('S', 9, 0), c('D', 2, 0), c('D', 3, 0),
+      ];
+      const ctxDP = ctx(cfg, {
+        myIndex: 1, isDeclarer: false, isDeclarerPartner: true, isAttacker: false,
+        handCounts: [15, 15, 15, 15] as const,
+      });
+      const result = aiLeadPlay(hand, ctxDP);
+      checkLead(result.cards, hand, cfg);
+      expect(result.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['D13']);
+      expect(result.reason).toBe('出♦K');
+    });
   });
 
   describe('庄3.5: lead trump tractor', () => {

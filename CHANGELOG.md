@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-21 15:32
+
+### 通用9 不拆主对：对家 ≥15 张无替代时让出本档
+
+**问题**：庄家对家的主对在通用7 被整体禁用，但通用9「最小 A 以下主单吊主」会把对子成员当单张打出去，等于把 7 档保下来的主对拆掉。2026-11-16 数据集的录像扫描里，39 次可替代的拆对全部发生在庄家对家；手里还有不成对、非分的 A 以下主单时，没有理由拆对送分。
+
+**修复**：通用9 选中最小 A 以下主牌若属于对子（含拖拉机成员），且手里还有不成对、非分、A 以下的主单，改出其中最小的一张（`吊主(保对)`，全座位）；庄家对家手牌 ≥15 张且没有此类替代时，本档返回空、交给通用 10–12，不再拆对吊主；残局（<15 张）无替代仍允许拆对。`STRATEGY.md` 通用9 说明同步。
+
+**验证（只统计实际改牌的发牌）**：发牌竞技场 A=改动后 ai-latest，B=改动前 ai-latest（父提交的临时副本，逐字节相同），seed `0x000000000001121a`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter，72750 副（预算 500000，受影响发牌显著后早停）；条件命中 285863 次，实际改牌 16842 次、涉及发牌 9836 副（13.5%）、受影响三元组 13051 个。发牌多数决 A/B/平 = 841/582/8413，p̂=0.5132，99% Wilson 下界 0.5002，显著；受影响三元组 909/633/11509，胜率 0.5106（三元组不独立，仅报胜率）；均值 tierNorthStar +0.024、ptsNorthStar +0.89。整体发牌 p̂=0.5018、99% 下界 0.4970，未显著（实际改牌发牌占比低，效应被稀释）。
+
+**新增 11 项测试、修改 1 项测试**（generic-lead.test.ts：新增 9 项、ai-leading.test.ts：新增 2 项；strategy-fingerprint.test.ts：修改 1 项——镜像对决 oppLevel 196 → 203），引擎 1368 项 + arena 262 项 + CLI 87 项 + client 201 项 = 1918 项通过。
+
+- **影响文件**：`packages/engine/src/ai-latest/generic-lead.ts`、`packages/engine/src/ai-latest/STRATEGY.md`、`packages/engine/src/__tests__/generic-lead.test.ts`、`packages/engine/src/__tests__/ai-leading.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-11-16 23:56
 
 ### 第三家盖不过时对子选择改为非分对优先
