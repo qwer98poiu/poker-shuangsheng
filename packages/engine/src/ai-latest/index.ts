@@ -272,7 +272,7 @@ function _aiFollowPlay(
         ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
         : 'avoid';
     const fill = selectFillers(other, needed, ctx, mode,
-      { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo) });
+      { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo), hand });
     const cards = [...leadSuitCards, ...fill];
     const baseReason = fill.some(c => isTrump(c, ctx))
       ? '同花色不够，垫主牌'

@@ -27,6 +27,7 @@ import {
   pickDiscards, secondShouldAvoid, minEff, maxEff,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
+import { planAddCards, planAddTrump } from './add-planner.js';
 
 // ---- Kill mode ----
 
@@ -373,8 +374,8 @@ export function followTrumpLead(
     const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
     let forced: Card[];
     if (addPoints) {
-      nonTrump.sort(discardSort(true, ctx, nonTrump, ctx));
-      forced = [nonTrump[0] || hand[0]];
+      const picked = planAddCards(nonTrump, 1, ctx, { hand, padMode: true });
+      forced = picked.length > 0 ? picked : [hand[0]];
     } else {
       // 必输墩垫副牌：非分单张优先、不拆对（第二家第 2/5 条）
       forced = [pickLowestAvoid(nonTrump.length > 0 ? nonTrump : hand, ctx)];
@@ -616,7 +617,7 @@ export function matchTrumpPattern(
         || (position === 'third' && !tmWin));
     const myTractors = detectTractors(myTrump, ctx);
     if (myTractors.length > 0) {
-      const ptsStrat = addPoints ? 'add' : (shouldAvoidT ? 'avoid' : undefined);
+      const ptsStrat = addPoints ? 'add-most-points' : (shouldAvoidT ? 'avoid' : undefined);
 
       // 含最多分且能盖过的优先（第四家能盖过对手）；同分取最小能盖过
       const tractorPoints = (t: Card[]) =>
@@ -669,10 +670,9 @@ export function matchTrumpPattern(
     // 加分时先垫分牌、非分牌取最小；否则按大小升序（保留大牌）
     let fillers: Card[];
     if (addPoints) {
-      // 主牌跟牌必须出主：加分时主分牌（含常主分牌）先垫，非分牌取最小；
-      // 不按 catOf('add') 的“常主分单最后”排序（那条用于缺门垫牌保底，见 C 实验）。
+      // 主牌跟牌必须出主：加分时按 P6–P11 规划器整对选牌，再保底拆对。
       const need = Math.max(0, leadLen - chosen.length);
-      fillers = [...rest].sort(discardSort(true, ctx, rest, ctx, need)).slice(0, need);
+      fillers = planAddTrump(rest, need, ctx);
     } else {
       if (shouldAvoidT) {
         rest.sort((a, b) => trumpDumpCompare(a, b, rest, ctx));
@@ -821,18 +821,18 @@ export function matchTrumpPattern(
     cards2 = pickDiscards(myTrump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open');
     intent2 = secondShouldAvoid(hand) ? 'avoid' : 'none';
   } else if (position === 'third') {
-    cards2 = pickDiscards(myTrump, leadLen, ctx, 'add');
+    cards2 = planAddTrump(myTrump, leadLen, ctx);
     intent2 = 'add';
   } else {
     const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
     if (addPoints) {
-      myTrump.sort(discardSort(true, ctx, myTrump, ctx));
+      cards2 = planAddTrump(myTrump, leadLen, ctx);
       intent2 = 'add';
     } else {
       myTrump.sort(discardSort(false, ctx, myTrump, ctx));
+      cards2 = myTrump.slice(0, leadLen);
       intent2 = position === 'fourth' ? 'avoid' : 'none';
     }
-    cards2 = myTrump.slice(0, leadLen);
   }
   const reason2 = annotateReason('垫同花色', cards2, [], myTrump,
     leadCombo, leadLen, ctx, position, tmWin, false, intent2);
@@ -1206,9 +1206,10 @@ export function followTrumpThrow(
     if (position === 'second') {
       cards = pickDiscards(trump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open');
     } else if (position === 'third') {
-      cards = pickDiscards(trump, leadLen, ctx, 'add');
+      cards = planAddTrump(trump, leadLen, ctx);
     } else if (position === 'fourth') {
-      cards = pickDiscards(trump, leadLen, ctx, tmWin ? 'add' : 'avoid');
+      cards = tmWin ? planAddTrump(trump, leadLen, ctx)
+        : pickDiscards(trump, leadLen, ctx, 'avoid');
     } else {
       trump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
       cards = trump.slice(0, leadLen);

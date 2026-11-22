@@ -15,6 +15,7 @@ import {
   visibleTrickPoints, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
   pickDiscards, type DiscardMode,
 } from './position-policy.js';
+import { planAddCards, pickAddTractor } from './add-planner.js';
 import { annotateReason } from './reason.js';
 
 // ---- Sorting helpers ----
@@ -275,8 +276,11 @@ export function padWithDiscards(
     || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx);
   const need = Math.max(0, leadLen - myTrump.length);
   // 队友大时按加分顺序送分；其余情况按第二家第 5 条 avoid 梯子整对消费，不拆对。
+  // 第三/四家走新规划器（padMode：P3/P4 用 NT 风格）；第二家保持旧行为。
   const fillers = !shouldAvoid && tmWin
-    ? nonTrump.sort(discardSort(true, ctx)).slice(0, need)
+    ? ((position === 'third' || position === 'fourth')
+        ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
+        : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
     : pickDiscards(nonTrump, need, ctx, 'avoid');
   const cards = [...myTrump, ...fillers].slice(0, leadLen);
   const addPts = !shouldAvoid && canAddPoints(tmWin, position, leadCombo, ctx);
@@ -511,7 +515,7 @@ export function tryMatchTractorSlots(
   cardPool: Card[],
   leadLen: number,
   ctx: AIContext,
-  pointsStrategy?: 'add' | 'avoid',
+  pointsStrategy?: 'add' | 'avoid' | 'add-most-points',
 ): Card[] | null {
   const picked: Card[] = [];
   const usedIds = new Set<string>();
@@ -534,6 +538,15 @@ export function tryMatchTractorSlots(
       continue;
     }
     if (available.length > 0) {
+      if (pointsStrategy === 'add-most-points') {
+        // 加分：在满足 req 对的连续子段里取总分最多、同分取最小。
+        const chosen = pickAddTractor(available, req, ctx);
+        if (chosen) {
+          picked.push(...chosen);
+          chosen.forEach(c => usedIds.add(c.id));
+          continue;
+        }
+      }
       available.sort((a, b) => {
         if (pointsStrategy === 'add') {
           const aPts = a.some(c => isPointRank(c.rank)) ? 0 : 100;

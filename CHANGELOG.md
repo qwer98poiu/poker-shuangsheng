@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-22 17:09
+
+### 第三/四家加分选牌器重写为 P1–P11 梯子
+
+**问题**：旧 add 选牌把第三/四家的加分垫牌拆成多个贪心入口（`selectFillers`、`pickDiscards`、`pickBestAddCards`、`padWithDiscards` 等），按类别排序逐档取，遇到奇数缺口或拖拉机时容易拆对；无主局也没有“控制张/长花色”概念，副 5 与分对的顺序、同花色整门/花色优先等规则分散在多处，难以验证和调整。
+
+**修复**：新增 `add-planner.ts`，把第三/四家 add 统一为 P1–P11：P1 副 10/K、P2 副 5、P3 副非分单、P4 副非分非拖对、P5 副拖拉机、P6 主牌非常主分、P7/P8/P9 主牌 A 以下单/对/拖、P10 常主分单、P11 其他主牌；P1/P2 按该门在手张数、点数与 SHCD 排序并用整对/单张精确覆盖；P3/P4 有主局先整门断门、再花色优先，无主局按控制张/长花色/点数/SHCD 统一取；P5 整对消费并保留“不拆对覆盖”；所有分支走同一 `planAddCards`，第二家 open/avoid/full 与所有加分门不变。`STRATEGY.md` 2.2 第 6 条同步为 P1–P11。
+
+**验证（全场景，固定 15,775 副）**：发牌竞技场 A=改动后 ai-latest，B=改动前 ai-latest（2026-11-21 20:20 的逐字节临时副本），seed `0x1122000000000001`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter。总体 A/B/平 = 2477/2016/11282，p̂=0.5146，99% Wilson 下界 0.5044，显著；总体得分差 +0.255（+4030.0/15775，99% A）。
+
+**新增 33 项测试、修改 2 项测试**（ai-add-planner.test.ts：新增 33 项；strategy-fingerprint.test.ts：修改 2 项——镜像对决 oppLevel 203 → 178、扣底调用 6 → 7），引擎 1406 项 + arena 262 项 + CLI 87 项 + client 201 项 = 1956 项通过。
+
+- **影响文件**：`packages/engine/src/ai-latest/add-planner.ts`、`packages/engine/src/ai-latest/add-score.ts`、`packages/engine/src/ai-latest/units.ts`、`packages/engine/src/ai-latest/position-policy.ts`、`packages/engine/src/ai-latest/helpers.ts`、`packages/engine/src/ai-latest/follow-offsuit.ts`、`packages/engine/src/ai-latest/follow-trump.ts`、`packages/engine/src/ai-latest/index.ts`、`packages/engine/src/__tests__/ai-add-planner.test.ts`、`packages/engine/src/__tests__/ai-follow.test.ts`、`packages/engine/src/ai-latest/STRATEGY.md`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-11-21 20:20
 
 ### 加分垫牌：非分拖拉机对并入“拆拖拉机”，拆开时分牌优先

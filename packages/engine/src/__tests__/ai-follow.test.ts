@@ -3673,8 +3673,9 @@ describe('padWithDiscards add-points annotation', () => {
     const r = aiFollowPlay(hand, lead, Suit.Hearts, cfg, best, 2);
     checkFollow(r.cards, hand, lead, 'H', cfg);
     expect(r.cards.length).toBe(2);
-    // D-K should be the filler (point card)
-    expect(r.cards.some(c => c.suit === 'D' && c.rank === 13)).toBe(true);
+    // 奇数缺口：优先非分单张 D-8，不为凑 1 张拆 D-K 对（加分不拆对优先）。
+    expect(r.cards.some(c => c.suit === 'D' && c.rank === 8)).toBe(true);
+    expect(r.cards.some(c => c.suit === 'D' && c.rank === 13)).toBe(false);
     expect(r.reason).toContain('加分');
   });
 });
@@ -3850,9 +3851,9 @@ describe('break pair: score-aware pair breaking', () => {
     expect(r.cards.some(c => c.suit === 'D' && c.rank === 10)).toBe(true);
   });
 
-  // fill-2, score=55: 加分优先级（原则6）副5单 > 副牌分对——先出 D-5，10 对
-  // 放不下（不拆对），再补 D-3。55+10=65 不跨 80，不走全力加分。
-  it('fill-2, score=55: plays D-5 + D-3 (5-single before point pair)', () => {
+  // fill-2, score=55: 新 P1 把所有 10/K（单+对）排在 5 之前 → 整对 D-10；
+  // 不拆对、不取 5/3。55+20=75 不跨 80，不走全力加分。
+  it('fill-2, score=55: plays the whole D-10 pair (P1 before 5)', () => {
     const ctx = atkCtx(2, 55);
     const hand = [
       cc('C', 9, 0), cc('C', 8, 0), cc('C', 6, 0), // 3 clubs (short by 2)
@@ -3863,11 +3864,10 @@ describe('break pair: score-aware pair breaking', () => {
     const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
     checkFollow(r.cards, hand, lead, 'C', cfg7);
     expect(r.cards.length).toBe(5);
-    // 副5 单优先于 副牌分对；对子不拆
-    expect(r.cards.some(c => c.suit === 'D' && c.rank === 5)).toBe(true);
-    expect(r.cards.some(c => c.suit === 'D' && c.rank === 3)).toBe(true);
     const tens = r.cards.filter(c => c.suit === 'D' && c.rank === 10);
-    expect(tens.length).toBe(0); // 10 对保持完整
+    expect(tens.length).toBe(2); // 整对 D-10
+    expect(r.cards.some(c => c.suit === 'D' && c.rank === 5)).toBe(false);
+    expect(r.cards.some(c => c.suit === 'D' && c.rank === 3)).toBe(false);
   });
 
   it('甩牌带对子跟牌：对子不足领出对数时也必须带出（回归：0 对子非法跟牌）', () => {
@@ -3911,11 +3911,11 @@ describe('break tractor: prefer point cards when forced', () => {
     };
   }
 
-  it('手 257：H10 + H5，不拆 0 分 H4 对', () => {
+  it('无任何非拖整对：P5 拆 4-5 拖拉机，先取分对 H5', () => {
+    // 新 P1/P2 先取 10/K 与 5（不含拖拉机对）；手里只剩 H-10 与 4-5 拖拉机
+    // → P5 拆拖拉机，5 对（分）先于 4 对。
     const hand = [
-      c('C', 9, 0), c('C', 11, 1), c('C', 12, 2),
-      c('H', 10, 3), c('H', 4, 4), c('H', 4, 5), c('H', 5, 6), c('H', 5, 7), c('H', 6, 8),
-      c('S', 2, 9), c('S', 5, 10), c('S', 7, 11), c('S', 13, 12), c('S', 13, 13), c('S', 12, 14),
+      c('H', 10, 3), c('H', 4, 4), c('H', 4, 5), c('H', 5, 6), c('H', 5, 7),
     ];
     const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
     checkFollow(r.cards, hand, lead, 'D', cfgNT6);
@@ -3923,24 +3923,22 @@ describe('break tractor: prefer point cards when forced', () => {
     expect(r.reason).toContain('加分');
   });
 
-  it('两个拖拉机：先拆分对 H5，不拆非分对 H9', () => {
+  it('两个拖拉机：P5 先拆分对 H5，不拆非分对 H9', () => {
     const hand = [
       c('H', 10, 0),
       c('H', 9, 1), c('H', 9, 2), c('H', 8, 3), c('H', 8, 4),   // 8-9 拖拉机
       c('H', 5, 5), c('H', 5, 6), c('H', 4, 7), c('H', 4, 8),   // 4-5 拖拉机
-      c('C', 2, 9),
     ];
     const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
     checkFollow(r.cards, hand, lead, 'D', cfgNT6);
     expect(r.cards.map(x => x.id).sort()).toEqual(['H-10-0', 'H-5-5'].sort());
   });
 
-  it('无分拖拉机：拆最小非分对', () => {
+  it('无分拖拉机：P5 拆最小非分对', () => {
     const hand = [
       c('H', 10, 0),
       c('H', 9, 1), c('H', 9, 2), c('H', 8, 3), c('H', 8, 4),   // 8-9 拖拉机
       c('H', 4, 5), c('H', 4, 6), c('H', 3, 7), c('H', 3, 8),   // 3-4 拖拉机
-      c('C', 2, 9),
     ];
     const r = aiFollowPlay(hand, lead, 'D', fourthCtx());
     checkFollow(r.cards, hand, lead, 'D', cfgNT6);
