@@ -140,7 +140,7 @@ const seed = normalizeSeed('0x0000000000000001');
 
 describe('probe：deal 竞技场接线', () => {
   it('A==B 时命中增加、改牌为 0、受影响发牌为 0', () => {
-    const acc = runDealDeals(seed, 0, 1, [2], engineStrategy, engineStrategy, [], [0], always);
+    const acc = runDealDeals(seed, 0, 1, [2], engineStrategy, engineStrategy, [0], always);
     expect(acc.probe.hits).toBeGreaterThan(0);
     expect(acc.probe.changedDecisions).toBe(0);
     expect(acc.probe.affectedDeals).toBe(0);
@@ -150,7 +150,7 @@ describe('probe：deal 竞技场接线', () => {
   it('自检 A==B：全部命中且同牌 → falsePositive = comparisons，假阴性为 0', () => {
     const check = runProbeCheck({
       seed, dealCount: 1, levels: [2], strategyA: engineStrategy, strategyB: engineStrategy,
-      dealFilters: [], declarerSeats: [0], probe: always,
+      declarerSeats: [0], probe: always,
     });
     expect(check.comparisons).toBeGreaterThan(0);
     expect(check.falseNegative).toBe(0);
@@ -161,7 +161,7 @@ describe('probe：deal 竞技场接线', () => {
   it('自检 never：全部未命中且同牌 → trueNegative = comparisons', () => {
     const check = runProbeCheck({
       seed, dealCount: 1, levels: [2], strategyA: engineStrategy, strategyB: engineStrategy,
-      dealFilters: [], declarerSeats: [0], probe: never,
+      declarerSeats: [0], probe: never,
     });
     expect(check.falseNegative).toBe(0);
     expect(check.falsePositive).toBe(0);

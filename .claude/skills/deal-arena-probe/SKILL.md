@@ -21,7 +21,7 @@ npm run arena:deal -- --min-deals 2500 --max-deals 2500 --seed <S1> \
 ```
 
 默认口径：6 个等级（2,5,10,Q,K,A）、固定 P0、无 filter。粗筛与后续正式 run 必须同口径；
-改动涉及其他庄位或长套时，显式加 `--declarer-seats` / `--deal-filter`，并让后续步骤保持一致。
+改动涉及其他庄位时，显式加 `--declarer-seats`，并让后续步骤保持一致。
 
 读数用 JSON 里的 `stats.dealOutcome`（**不要用 `outcome.pHat`**）：
 

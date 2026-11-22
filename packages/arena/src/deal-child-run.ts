@@ -3,12 +3,12 @@
  * to stdout, then loops. Exits when stdin closes.
  *
  * 启动方式见 deal-run.ts 的 ChildPool.create（同一个 node + tsx loader，不经 npx），
- * 参数为 <seed> <strategyA> <strategyB> <levelsCsv> <filtersCsv> <declarerSeatsCsv> <probeModule>；
+ * 参数为 <seed> <strategyA> <strategyB> <levelsCsv> <declarerSeatsCsv> <probeModule>；
  * 任务为发牌区间 { dealStart, dealCount }。
  */
 import readline from 'node:readline';
 import { runDealDeals, dealStatsToJSON, parseDeclarerSeats } from './deal-arena.js';
-import { parseLevels } from './deal-filter.js';
+import { parseLevels } from './levels.js';
 import { normalizeSeed } from './rng.js';
 import { strategyByName } from './strategies.js';
 import { loadProbeModule } from './probe.js';
@@ -25,9 +25,8 @@ async function main(): Promise<void> {
   const strategyA = strategyByName(process.argv[3]);
   const strategyB = strategyByName(process.argv[4]);
   const levels = parseLevels(process.argv[5] ?? '');
-  const filters = (process.argv[6] ?? '').split(',').filter(Boolean);
-  const declarerSeats = parseDeclarerSeats(process.argv[7] ?? '0');
-  const probePath = process.argv[8] ?? '';
+  const declarerSeats = parseDeclarerSeats(process.argv[6] ?? '0');
+  const probePath = process.argv[7] ?? '';
   const probe: ProbeModule | undefined = probePath
     ? await loadProbeModule(probePath) : undefined;
 
@@ -38,7 +37,7 @@ async function main(): Promise<void> {
   rl.on('line', (line: string) => {
     const task = JSON.parse(line) as Task;
     const stats = runDealDeals(
-      seed, task.dealStart, task.dealCount, levels, strategyA, strategyB, filters,
+      seed, task.dealStart, task.dealCount, levels, strategyA, strategyB,
       declarerSeats, probe,
     );
     process.stdout.write(JSON.stringify({

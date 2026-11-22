@@ -3,7 +3,7 @@ import { createDealStats } from '../deal-arena.js';
 import type { DealStats } from '../deal-arena.js';
 import { ProgressLines } from '../progress.js';
 import {
-  dealOutcome, estimateAttempts, projectTarget, runDealLadder,
+  dealOutcome, projectTarget, runDealLadder,
   shouldStopAfterCheck, shouldStopForProbe,
 } from '../deal-ladder.js';
 import type { DealLadderState } from '../deal-ladder.js';
@@ -12,7 +12,6 @@ import type { DealLadderState } from '../deal-ladder.js';
 function statsWith(wonA: number, wonB: number, drawn: number): DealStats {
   const s = createDealStats([2]);
   s.acceptedDeals = wonA + wonB + drawn;
-  s.attemptedDeals = s.acceptedDeals;
   s.dealOutcome = { n: s.acceptedDeals, a: wonA, b: wonB, draw: drawn };
   s.overall.outcome = { n: wonA + wonB + drawn, a: wonA, b: wonB, draw: drawn };
   s.handsPlayed = 12 * s.acceptedDeals;
@@ -29,17 +28,6 @@ function sink(): { lines: ProgressLines; out: string[] } {
     out,
   };
 }
-
-describe('estimateAttempts', () => {
-  it('无样本时用先验；有样本后用实测通过率', () => {
-    const empty = createDealStats([2]);
-    expect(estimateAttempts(10, empty, 1)).toBe(10);
-    expect(estimateAttempts(10, empty, 0.4)).toBe(25);
-    const acc = statsWith(4, 0, 0);
-    acc.attemptedDeals = 10; // 通过率 0.4
-    expect(estimateAttempts(10, acc, 1)).toBe(25);
-  });
-});
 
 describe('发牌口径显著性', () => {
   it('平局折 0.5：3 胜 1 负 2 平 → p̂ = 4/6', () => {
@@ -72,7 +60,7 @@ describe('probe-aware 早停', () => {
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
     await runDealLadder(
-      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 40, untilSignificant: false, priorPassRate: 1 },
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 40, untilSignificant: false },
       state,
       {
         runBatch: async (_start, count) => statsWith(0, 0, count),
@@ -91,7 +79,7 @@ describe('probe-aware 早停', () => {
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
     await runDealLadder(
-      { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false, priorPassRate: 1 },
+      { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false },
       state,
       {
         runBatch: async (_start, count) => statsWith(0, 0, count),
@@ -108,7 +96,7 @@ describe('probe-aware 早停', () => {
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
     await runDealLadder(
-      { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false, priorPassRate: 1 },
+      { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false },
       state,
       {
         runBatch: async (_start, count) => statsWith(0, 0, count),
@@ -146,7 +134,7 @@ describe('样本阶梯控制流', () => {
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
     let calls = 0;
     await runDealLadder(
-      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false, priorPassRate: 1 },
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
       state,
       {
         runBatch: async (_start, count) => {
@@ -168,7 +156,7 @@ describe('样本阶梯控制流', () => {
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
     await runDealLadder(
-      { workers: 1, minDeals: 10, stepDeals: 5, maxDeals: 20, untilSignificant: false, priorPassRate: 1 },
+      { workers: 1, minDeals: 10, stepDeals: 5, maxDeals: 20, untilSignificant: false },
       state,
       {
         runBatch: async (_start, count) => statsWith(0, 0, count),
@@ -180,36 +168,13 @@ describe('样本阶梯控制流', () => {
     expect(dealOutcome(state.acc).significant).toBe(false);
   });
 
-  it('全部被过滤：达到尝试上限后停，不死循环', async () => {
-    const { lines, out } = sink();
-    const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
-    await runDealLadder(
-      { workers: 1, minDeals: 0, stepDeals: 10, maxDeals: 10, untilSignificant: true, priorPassRate: 0.05 },
-      state,
-      {
-        runBatch: async (_start, count) => {
-          const s = createDealStats([2]);
-          s.attemptedDeals = count;
-          s.skippedDeals = count;
-          s.filterSkippedDeals = count;
-          return s;
-        },
-        elapsedMs: () => 0,
-        lines,
-      },
-    );
-    expect(state.acc.acceptedDeals).toBe(0);
-    expect(out.join('\n')).toContain('尝试上限');
-  });
-
   it('进度行：无中止不写已结算；有中止写（已中止 x 小局）；不写三元组', async () => {
     const run = async (abortedHands: number): Promise<string> => {
       const { lines, out } = sink();
       const acc = createDealStats([2]);
       const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
       await runDealLadder(
-        { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false, priorPassRate: 1 },
+        { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false },
         state,
         {
           runBatch: async (_start, count) => {

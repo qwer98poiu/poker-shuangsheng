@@ -19,7 +19,6 @@ export interface ProbeCheckOptions {
   levels: readonly number[];
   strategyA: Strategy;
   strategyB: Strategy;
-  dealFilters: readonly string[];
   declarerSeats: readonly DeclarerIdx[];
   probe: ProbeModule;
 }
@@ -33,7 +32,7 @@ export function runProbeCheck(o: ProbeCheckOptions): ProbeCheckStats {
     runDealSweep({
       seed: o.seed, dealIndex: k, deck, levels: o.levels,
       strategyA: a, strategyB: b,
-      dealFilters: o.dealFilters, declarerSeats: o.declarerSeats,
+      declarerSeats: o.declarerSeats,
     });
   }
   return stats;

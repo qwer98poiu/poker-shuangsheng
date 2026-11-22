@@ -226,7 +226,6 @@ export interface DealReportInput {
   elapsedMs: number;
   levels: readonly number[];
   declarerSeats: readonly DeclarerIdx[];
-  dealFilters: readonly string[];
   /** 运行结束时停在的目标有效发牌数。 */
   targetDeals: number;
   outcome: SignificanceResult;
@@ -238,7 +237,7 @@ export interface DealReportInput {
 
 export function printDealReport(input: DealReportInput): void {
   const {
-    nameA, nameB, seed, elapsedMs, levels, declarerSeats, dealFilters,
+    nameA, nameB, seed, elapsedMs, levels, declarerSeats,
     targetDeals, outcome, verdict, stats, color,
   } = input;
   const a = stats.statsA;
@@ -250,8 +249,8 @@ export function printDealReport(input: DealReportInput): void {
   console.log('Deal 竞技场报告');
   console.log('='.repeat(72));
   console.log(`A: ${nameA}    B: ${nameB}    seed=${seed}`);
-  console.log(`等级: ${levels.map(levelLabel).join(',')}（${levels.length} 档）    庄位: ${seatsLabel}    发牌过滤器: ${dealFilters.length ? dealFilters.join(',') : '无'}`);
-  console.log(`有效发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副，尝试 ${stats.attemptedDeals} 副，过滤 ${stats.skippedDeals} 副：条件 ${stats.filterSkippedDeals}）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
+  console.log(`等级: ${levels.map(levelLabel).join(',')}（${levels.length} 档）    庄位: ${seatsLabel}`);
+  console.log(`有效发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
   console.log(`中止小局: ${stats.abortedHands}（庄 ${stats.settledByBanker} / 闲 ${stats.settledByAttacker}）`);
   console.log(`结论: ${verdict}`);
   if (outcome.n > 0) {
@@ -261,11 +260,6 @@ export function printDealReport(input: DealReportInput): void {
   console.log('\n全局指标（双方共享）:');
   console.log(`  每局平均墩数: ${ratioText({ n: stats.tricksPlayed, d: stats.handsPlayed })}`);
   console.log(`  中止致因: A ${a.abortCaused} / B ${stats.statsB.abortCaused} 小局`);
-
-  const emptyLevels = levels.filter(lv => (stats.levels.get(lv)?.outcome.n ?? 0) === 0);
-  if (emptyLevels.length > 0) {
-    console.log(`  ⚠ 等级 ${emptyLevels.map(levelLabel).join(',')} 无有效三元组（全被过滤），未计入结论。`);
-  }
 
   const tierRows = tierScenarioRows(stats, levels);
   console.log('\n净升级（发牌多数决；平局折 0.5 计入显著性）:');

@@ -28,7 +28,7 @@ import { Rank } from '@poker/engine';
 import type { Card } from '@poker/engine';
 import { deckForHand, deckStream } from './rng.js';
 import type { ArenaSeed } from './rng.js';
-import { playHand, dealtHands, naturalDeclaration } from './match.js';
+import { playHand, dealtHands } from './match.js';
 import type { HandEvent, Strategy } from './types.js';
 import {
   createStats, addHandStats, mergeStats, toJSON as statsToJSON, fromJSON as statsFromJSON,
@@ -38,7 +38,6 @@ import { tierOf, emptyTier, addTier } from './tier.js';
 import type { TierBucket } from './tier.js';
 import { emptyPaired, addPaired, mergePaired } from './intervals.js';
 import type { PairedBucket } from './intervals.js';
-import { passesDealFilters } from './deal-filter.js';
 import {
   ProbeTracker, emptyProbeStats, mergeProbeStats,
 } from './probe.js';
@@ -73,7 +72,6 @@ export function parseDeclarerSeats(spec: string): DeclarerIdx[] {
 export type DeclarerIdx = 0 | 1 | 2 | 3;
 export type LegKind = 'AB' | 'BA' | 'BB';
 export type Outcome = 'a' | 'b' | 'draw';
-export type DealSkipReason = 'deal-filter';
 
 export interface TripleMetrics {
   tierNorthStar: number;
@@ -181,7 +179,6 @@ export interface DealRunConfig {
   levels: readonly number[];
   strategyA: Strategy;
   strategyB: Strategy;
-  dealFilters: readonly string[];
   /** 坐庄的座位；默认固定 P0，`ALL_DECLARER_SEATS` = 四庄位轮转。 */
   declarerSeats?: readonly DeclarerIdx[];
   /** 可选 probe 条件：只统计命中且 A 实际改牌的发牌/三元组。 */
@@ -199,7 +196,6 @@ export interface DealSweepOptions extends DealRunConfig {
 
 export interface DealSweepResult {
   dealIndex: number;
-  skipReason: DealSkipReason | null;
   triples: Triple[];
   handsPlayed: number;
   abortedHands: number;
@@ -261,29 +257,9 @@ export function hasJokerPairDeal(deck: Card[]): boolean {
     || hand.filter(c => c.rank === Rank.SmallJoker).length >= 2);
 }
 
-/**
- * 等级过滤器：对每个配置的庄位用该庄位 `[B,B]` 的自然亮主判一次，任一庄位通过
- * 即保留该 `(副, 等级)`，之后只打这些配置庄位。
- */
-export function levelPassesDealFilters(
-  deck: Card[],
-  hands: readonly Card[][],
-  level: number,
-  filters: readonly string[],
-  strategyB: Strategy,
-  declarerSeats: readonly DeclarerIdx[] = DEFAULT_DECLARER_SEATS,
-): boolean {
-  if (filters.length === 0) return true;
-  for (const seat of declarerSeats) {
-    const decl = naturalDeclaration(deck, seat, level, false, [strategyB, strategyB]);
-    if (passesDealFilters(filters, { hands, deck, level, decl })) return true;
-  }
-  return false;
-}
-
 function emptySweep(dealIndex: number): DealSweepResult {
   return {
-    dealIndex, skipReason: null, triples: [],
+    dealIndex, triples: [],
     handsPlayed: 0, abortedHands: 0, settledHands: 0,
     settledByBanker: 0, settledByAttacker: 0, tricksPlayed: 0,
     probe: emptyProbeStats(),
@@ -305,14 +281,7 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
   let allTripleB = 0;
   let sweepChanged = false;
 
-  const hands = o.dealFilters.length > 0 ? dealtHands(deck) : [];
-  let keptLevels = 0;
   for (const level of o.levels) {
-    if (!levelPassesDealFilters(
-      deck, hands, level, o.dealFilters, o.strategyB, declarerSeats,
-    )) continue;
-    keptLevels += 1;
-
     for (const declarerIdx of declarerSeats) {
       const base = {
         deck, handIndex: level, declarerIdx, level, attackerLevel: level, isFirstHand: false,
@@ -370,7 +339,6 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
     else probeStats.dealDraw += 1;
   }
 
-  if (keptLevels === 0) out.skipReason = 'deal-filter';
   return out;
 }
 
@@ -424,10 +392,7 @@ export interface DealStats {
   statsB: StrategyStats;
   handWinsA: number;
   handWinsB: number;
-  attemptedDeals: number;
   acceptedDeals: number;
-  skippedDeals: number;
-  filterSkippedDeals: number;
   handsPlayed: number;
   abortedHands: number;
   settledHands: number;
@@ -487,10 +452,7 @@ export function createDealStats(
     statsB: createStats(),
     handWinsA: 0,
     handWinsB: 0,
-    attemptedDeals: 0,
     acceptedDeals: 0,
-    skippedDeals: 0,
-    filterSkippedDeals: 0,
     handsPlayed: 0,
     abortedHands: 0,
     settledHands: 0,
@@ -651,12 +613,6 @@ function addWinRates(acc: DealStats, triples: readonly Triple[]): void {
 
 /** 把一副牌的扫描结果并进累加器。 */
 export function addDealSweep(acc: DealStats, res: DealSweepResult): void {
-  acc.attemptedDeals += 1;
-  if (res.skipReason !== null) {
-    acc.skippedDeals += 1;
-    acc.filterSkippedDeals += 1;
-    return;
-  }
   acc.acceptedDeals += 1;
   if (res.probe) acc.probe = mergeProbeStats(acc.probe, res.probe);
   acc.handsPlayed += res.handsPlayed;
@@ -720,7 +676,6 @@ export function runDealDeals(
   levels: readonly number[],
   strategyA: Strategy,
   strategyB: Strategy,
-  dealFilters: readonly string[],
   declarerSeats: readonly DeclarerIdx[] = DEFAULT_DECLARER_SEATS,
   probe?: ProbeModule,
 ): DealStats {
@@ -730,7 +685,7 @@ export function runDealDeals(
   for (let k = 0; k < dealStart; k++) nextDeck();
   for (let k = dealStart; k < dealStart + dealCount; k++) {
     addDealSweep(acc, runDealSweep({
-      seed, dealIndex: k, deck: nextDeck(), levels, strategyA, strategyB, dealFilters,
+      seed, dealIndex: k, deck: nextDeck(), levels, strategyA, strategyB,
       declarerSeats, probe,
     }));
   }
@@ -815,10 +770,7 @@ export function mergeDealStats(a: DealStats, b: DealStats): DealStats {
     statsB: mergeStats(a.statsB, b.statsB),
     handWinsA: a.handWinsA + b.handWinsA,
     handWinsB: a.handWinsB + b.handWinsB,
-    attemptedDeals: a.attemptedDeals + b.attemptedDeals,
     acceptedDeals: a.acceptedDeals + b.acceptedDeals,
-    skippedDeals: a.skippedDeals + b.skippedDeals,
-    filterSkippedDeals: a.filterSkippedDeals + b.filterSkippedDeals,
     handsPlayed: a.handsPlayed + b.handsPlayed,
     abortedHands: a.abortedHands + b.abortedHands,
     settledHands: a.settledHands + b.settledHands,
@@ -944,10 +896,7 @@ export function dealStatsToJSON(
     statsB: statsToJSON(s.statsB),
     handWinsA: s.handWinsA,
     handWinsB: s.handWinsB,
-    attemptedDeals: s.attemptedDeals,
     acceptedDeals: s.acceptedDeals,
-    skippedDeals: s.skippedDeals,
-    filterSkippedDeals: s.filterSkippedDeals,
     handsPlayed: s.handsPlayed,
     abortedHands: s.abortedHands,
     settledHands: s.settledHands,
@@ -993,10 +942,7 @@ export function dealStatsFromJSON(j: Record<string, any>): DealStats {
     statsB: statsFromJSON(j.statsB),
     handWinsA: j.handWinsA,
     handWinsB: j.handWinsB,
-    attemptedDeals: j.attemptedDeals,
     acceptedDeals: j.acceptedDeals,
-    skippedDeals: j.skippedDeals,
-    filterSkippedDeals: j.filterSkippedDeals,
     handsPlayed: j.handsPlayed,
     abortedHands: j.abortedHands,
     settledHands: j.settledHands,

@@ -46,7 +46,7 @@ function triple(
 
 function addDeal(acc: ReturnType<typeof createDealStats>, triples: Triple[], dealIndex = 0): void {
   const res: DealSweepResult = {
-    dealIndex, skipReason: null, triples,
+    dealIndex, triples,
     handsPlayed: triples.length * 3, abortedHands: 0, settledHands: 0,
     settledByBanker: 0, settledByAttacker: 0, tricksPlayed: triples.length * 48,
   };

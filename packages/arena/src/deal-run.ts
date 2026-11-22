@@ -8,9 +8,6 @@
  *   净升级 = tier 口径的总体/庄家/闲家差；得分差 = finalPts 口径的同三种差。
  *   每项再按 等级 × 主牌 × 角色 场景拆分（见 deal-report.ts）。
  * 每副牌按配对升级符号多数决出 A/B/平；显著性以发牌为单位（平局折 0.5）。
- *
- * `--deal-filter long-suit`：四家任一有副牌长套即保留，配置庄家按 33 张池
- * （25 手牌 + 8 底牌）判断。无主不再强制，按自然亮主（对王）分类。
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -24,12 +21,10 @@ import { printDealReport } from './deal-report.js';
 import { ProgressLines } from './progress.js';
 import { levelLabel } from './level-label.js';
 import {
-  BATCH_DEALS, defaultPriorPassRate, dealOutcome, runDealLadder, verdictOf,
+  BATCH_DEALS, dealOutcome, runDealLadder, verdictOf,
 } from './deal-ladder.js';
 import type { DealLadderState } from './deal-ladder.js';
-import {
-  DEFAULT_LEVELS, availableFilterNames, parseLevels, resolveDealFilters,
-} from './deal-filter.js';
+import { DEFAULT_LEVELS, parseLevels } from './levels.js';
 import { loadProbeModule, probeSignificance } from './probe.js';
 import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
@@ -52,7 +47,6 @@ interface Args {
   strategyB: string;
   levels: number[];
   declarerSeats: DeclarerIdx[];
-  dealFilters: string[];
   minDeals: number;
   stepDeals: number;
   maxDeals: number;
@@ -76,10 +70,6 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --seed SEED          64 位随机种子（十进制或 0x 十六进制），默认随机
   --level LIST         等级（逗号分隔），默认 ${DEFAULT_LEVELS.map(levelLabel).join(',')}；all = 2..A（13 档）
   --declarer-seats S   庄家座位：0 / 0,2 / all（四庄位轮转），默认 0（固定 P0）
-  --deal-filter NAMES  发牌过滤器（逗号分隔，仓库内置），默认无
-                       可选: ${availableFilterNames().join(', ') || '（无）'}
-                       long-suit = 任一座位在该副的候选主牌下有副牌长套即保留
-                       （候选庄家按 33 张池＝25＋底牌 8；主牌门不算）
   --strategy-a NAME    策略 A，默认 ai-latest
   --strategy-b NAME    策略 B，默认 ai-1115
   --probe-module PATH  启用 probe：临时模块导出 hit(decision) => boolean，
@@ -117,7 +107,6 @@ function parseArgs(argv: string[]): Args {
     strategyB: 'ai-1115',
     levels: [...DEFAULT_LEVELS],
     declarerSeats: [...DEFAULT_DECLARER_SEATS],
-    dealFilters: [],
     minDeals: 2500,
     stepDeals: 250,
     maxDeals: 10000,
@@ -136,11 +125,6 @@ function parseArgs(argv: string[]): Args {
       case '--strategy-b': args.strategyB = val(argv, i, a); i++; break;
       case '--level': args.levels = parseLevels(val(argv, i, a)); i++; break;
       case '--declarer-seats': args.declarerSeats = parseDeclarerSeats(val(argv, i, a)); i++; break;
-      case '--deal-filter': {
-        const raw = val(argv, i, a);
-        args.dealFilters = resolveDealFilters(raw.split(',').map(s => s.trim()).filter(Boolean));
-        i++; break;
-      }
       case '--min-deals': args.minDeals = parseInt(val(argv, i, a), 10); minDealsGiven = true; i++; break;
       case '--until-significant': args.untilSignificant = true; break;
       case '--step-deals': args.stepDeals = parseInt(val(argv, i, a), 10); i++; break;
@@ -200,7 +184,7 @@ async function main(): Promise<void> {
     checkStats = runProbeCheck({
       seed: args.seed, dealCount: args.probeCheck, levels: args.levels,
       strategyA: stratA, strategyB: stratB,
-      dealFilters: args.dealFilters, declarerSeats: args.declarerSeats, probe,
+      declarerSeats: args.declarerSeats, probe,
     });
     console.log(`  自检 ${checkStats.comparisons} 个决策：真阳性 ${checkStats.truePositive}，`
       + `假阳性 ${checkStats.falsePositive}，假阴性 ${checkStats.falseNegative}`);
@@ -221,15 +205,13 @@ async function main(): Promise<void> {
 
   const levelsArg = args.levels.join(',');
   const levelsLabel = args.levels.map(levelLabel).join(',');
-  const filtersArg = args.dealFilters.join(',');
-  const priorPassRate = defaultPriorPassRate(args.dealFilters);
 
   const seatsLabel = args.declarerSeats.length === 1
     ? `固定 P${args.declarerSeats[0]}`
     : `轮转 ${args.declarerSeats.map(s => `P${s}`).join(',')}`;
   console.log(`Deal 竞技场  seed=${args.seed}`);
   console.log(`A: ${args.strategyA}  B: ${args.strategyB}  workers=${args.workers}`);
-  console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}    发牌过滤器: ${filtersArg || '无'}`);
+  console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}`);
   console.log(args.untilSignificant
     ? `样本阶梯: 不设最小样本，任一次检查显著即停；上限 ${args.maxDeals} 副\n`
     : `样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副\n`);
@@ -239,7 +221,7 @@ async function main(): Promise<void> {
         args.workers, 'deal-child-run.ts',
         [
           String(args.seed), args.strategyA, args.strategyB, levelsArg,
-          filtersArg, args.declarerSeats.join(','), args.probeModule ?? '',
+          args.declarerSeats.join(','), args.probeModule ?? '',
         ],
         { describeTask: t => `发牌 ${t.dealStart}..${t.dealStart + t.dealCount - 1}` },
       )
@@ -295,8 +277,8 @@ async function main(): Promise<void> {
         seed: args.seed, strategyA: args.strategyA, strategyB: args.strategyB,
         levels: args.levels, declarerSeats: args.declarerSeats,
         workers: args.workers,
-        dealFilters: args.dealFilters, minDeals: args.minDeals, stepDeals: args.stepDeals,
-        maxDeals: args.maxDeals, targetDeals: state.target, priorPassRate,
+        minDeals: args.minDeals, stepDeals: args.stepDeals,
+        maxDeals: args.maxDeals, targetDeals: state.target,
         untilSignificant: args.untilSignificant, elapsedMs: Date.now() - t0,
         createdAt: new Date().toISOString(), partial,
         probeModule: args.probeModule ?? null,
@@ -317,7 +299,7 @@ async function main(): Promise<void> {
     printDealReport({
       nameA: args.strategyA, nameB: args.strategyB, seed: args.seed,
       elapsedMs: Date.now() - t0, levels: args.levels, declarerSeats: args.declarerSeats,
-      dealFilters: args.dealFilters, targetDeals: state.target,
+      targetDeals: state.target,
       outcome: state.outcome, stats: state.acc,
       verdict: partial ? `已中止（SIGINT，部分结果）；${verdictOf(state.acc, args.strategyA, args.strategyB)}` : verdict,
       color: STDOUT_TTY,
@@ -354,12 +336,12 @@ async function main(): Promise<void> {
   process.on('SIGINT', onInterrupt);
 
   try {
-    await runDealLadder({ ...args, priorPassRate }, state, {
+    await runDealLadder(args, state, {
       runBatch: (dealStart, dealCount) => pool
         ? pool.submit({ dealStart, dealCount })
             .then(m => dealStatsFromJSON(m.stats as Record<string, any>))
         : Promise.resolve(runDealDeals(
-            args.seed, dealStart, dealCount, args.levels, stratA, stratB, args.dealFilters,
+            args.seed, dealStart, dealCount, args.levels, stratA, stratB,
             args.declarerSeats, probe,
           )),
       elapsedMs: () => Date.now() - t0,

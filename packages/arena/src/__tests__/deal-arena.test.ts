@@ -1,19 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { createCard, Rank, SpecialSuit, Suit } from '@poker/engine';
-import type { Card } from '@poker/engine';
+import { Suit } from '@poker/engine';
 import { deckForHand } from '../rng.js';
-import { playHand, dealtHands, naturalDeclaration } from '../match.js';
+import { playHand } from '../match.js';
 import { engineStrategy, ai0929Strategy, ai1106Strategy } from '../strategies.js';
 import type { HandEvent, Strategy } from '../types.js';
 import {
   addDealSweep, createDealStats, dealStatsFromJSON, dealStatsToJSON,
-  levelPassesDealFilters, mergeDealStats,
+  mergeDealStats,
   runDealDeals, runDealSweep, scenarioKey, scenariosForLevels,
   strategiesForLeg, tripleInScenario, tripleMetrics,
   ALL_DECLARER_SEATS, parseDeclarerSeats,
 } from '../deal-arena.js';
 import type { DealSweepResult, Scenario, Triple } from '../deal-arena.js';
-import { longSuitDealFilter } from '../deal-filters.js';
 import { tierOf } from '../tier.js';
 
 const LEVEL = 2;
@@ -66,7 +64,7 @@ function syntheticTriple(
 
 function sweepOf(dealIndex: number, triples: Triple[]): DealSweepResult {
   return {
-    dealIndex, skipReason: null, triples,
+    dealIndex, triples,
     handsPlayed: triples.length * 3, abortedHands: 0, settledHands: 0,
     settledByBanker: 0, settledByAttacker: 0, tricksPlayed: triples.length * 48,
   };
@@ -121,10 +119,9 @@ describe('runDealSweep 契约', () => {
   it('四个庄位 × 等级数 个三元组；A==B 时全部差值为 0、全平', () => {
     const res = runDealSweep({
       seed: 7, dealIndex: 0, levels: [LEVEL],
-      strategyA: engineStrategy, strategyB: engineStrategy, dealFilters: [],
+      strategyA: engineStrategy, strategyB: engineStrategy,
       declarerSeats: ALL_DECLARER_SEATS,
     });
-    expect(res.skipReason).toBeNull();
     expect(res.triples).toHaveLength(4);
     expect(res.handsPlayed).toBe(12);
     expect(res.abortedHands).toBe(0);
@@ -141,31 +138,6 @@ describe('runDealSweep 契约', () => {
         expect(ev.aborted).toBe(false);
       }
     }
-  });
-
-  it('长花色过滤器：四家任一有副牌长套即保留（候选庄家 33 张池）', () => {
-    // 找一副在该等级下、某个候选庄位通过 long-suit 的发牌。
-    let found: { deck: ReturnType<typeof deckForHand>; seat: number } | null = null;
-    outer: for (let k = 0; k < 200; k++) {
-      const deck = deckForHand(11, 0, k);
-      const hands = dealtHands(deck);
-      for (const seat of ALL_DECLARER_SEATS) {
-        const decl = naturalDeclaration(deck, seat, LEVEL, false, [ai1106Strategy, ai1106Strategy]);
-        if (longSuitDealFilter({ hands, deck, level: LEVEL, decl })) {
-          found = { deck, seat };
-          break outer;
-        }
-      }
-    }
-    expect(found).not.toBeNull();
-    const { deck } = found!;
-    const hands = dealtHands(deck);
-    expect(levelPassesDealFilters(
-      deck, hands, LEVEL, ['long-suit'], ai1106Strategy, ALL_DECLARER_SEATS,
-    )).toBe(true);
-    expect(levelPassesDealFilters(
-      deck, hands, LEVEL, [], ai1106Strategy, ALL_DECLARER_SEATS,
-    )).toBe(true);
   });
 });
 
@@ -184,7 +156,7 @@ describe('declarerSeats', () => {
   it('默认固定 P0：每等级 1 个三元组、3 小局', () => {
     const res = runDealSweep({
       seed: 7, dealIndex: 0, levels: [LEVEL],
-      strategyA: engineStrategy, strategyB: engineStrategy, dealFilters: [],
+      strategyA: engineStrategy, strategyB: engineStrategy,
     });
     expect(res.triples).toHaveLength(1);
     expect(res.triples[0].declarerIdx).toBe(0);
@@ -195,46 +167,11 @@ describe('declarerSeats', () => {
   it('子集 0,2：每等级 2 个三元组、6 小局', () => {
     const res = runDealSweep({
       seed: 7, dealIndex: 0, levels: [LEVEL],
-      strategyA: engineStrategy, strategyB: engineStrategy, dealFilters: [],
+      strategyA: engineStrategy, strategyB: engineStrategy,
       declarerSeats: [0, 2],
     });
     expect(res.triples.map(t => t.declarerIdx)).toEqual([0, 2]);
     expect(res.handsPlayed).toBe(6);
-  });
-
-  it('长花色过滤器只检查配置庄位：底牌补长套只对 P1 生效', () => {
-    // 手牌：P1 有 8 张黑桃（3..6 各一对）；P0/P2/P3 各有 4 张黑桃（9,10 各一对）；
-    // 底牌 4 张黑桃（7,8 各一对）+ 4 张王。只有 P1 的 33 张池构成 12 张连续长套。
-    const deck: Card[] = [];
-    let id = 0;
-    const spade = (rank: Rank): Card => createCard(Suit.Spades, rank, id++);
-    const filler = (seat: number, count: number): Card[] => {
-      const suits = [Suit.Hearts, Suit.Clubs, Suit.Diamonds];
-      return Array.from({ length: count }, (_, i) =>
-        createCard(suits[i % 3], (3 + Math.floor(i / 3)) as Rank, id++ + seat * 1000));
-    };
-    const hands: Card[][] = [
-      [spade(Rank.Nine), spade(Rank.Nine), spade(Rank.Ten), spade(Rank.Ten), ...filler(0, 21)],
-      [spade(Rank.Three), spade(Rank.Three), spade(Rank.Four), spade(Rank.Four),
-        spade(Rank.Five), spade(Rank.Five), spade(Rank.Six), spade(Rank.Six),
-        // 一对红桃 2（等级牌）：让自然亮主选红桃，黑桃成为副牌长套。
-        createCard(Suit.Hearts, 2, id++), createCard(Suit.Hearts, 2, id++),
-        ...filler(1, 15)],
-      [spade(Rank.Nine), spade(Rank.Nine), spade(Rank.Ten), spade(Rank.Ten), ...filler(2, 21)],
-      [spade(Rank.Nine), spade(Rank.Nine), spade(Rank.Ten), spade(Rank.Ten), ...filler(3, 21)],
-    ];
-    for (let i = 0; i < 100; i++) deck.push(hands[i % 4][Math.floor(i / 4)]);
-    deck.push(
-      spade(Rank.Seven), spade(Rank.Seven), spade(Rank.Eight), spade(Rank.Eight),
-      createCard(SpecialSuit.Joker, Rank.SmallJoker, id++),
-      createCard(SpecialSuit.Joker, Rank.SmallJoker, id++),
-      createCard(SpecialSuit.Joker, Rank.BigJoker, id++),
-      createCard(SpecialSuit.Joker, Rank.BigJoker, id++),
-    );
-    const dealt = dealtHands(deck);
-    expect(levelPassesDealFilters(deck, dealt, LEVEL, ['long-suit'], engineStrategy, [0])).toBe(false);
-    expect(levelPassesDealFilters(deck, dealt, LEVEL, ['long-suit'], engineStrategy, [1])).toBe(true);
-    expect(levelPassesDealFilters(deck, dealt, LEVEL, ['long-suit'], engineStrategy, [0, 1])).toBe(true);
   });
 });
 
@@ -355,7 +292,6 @@ describe('累加器', () => {
       syntheticTriple(3, 120, 79, 40),  // B
     ];
     addDealSweep(acc, sweepOf(0, triples));
-    expect(acc.attemptedDeals).toBe(1);
     expect(acc.acceptedDeals).toBe(1);
     expect(acc.handsPlayed).toBe(12);
     expect(acc.overall.outcome).toEqual({ n: 4, a: 1, b: 2, draw: 1 });
@@ -372,33 +308,19 @@ describe('累加器', () => {
     expect(acc.handWinsA + acc.handWinsB).toBe(8);
   });
 
-  it('过滤器跳过：只计入 skippedDeals 与条件过滤计数', () => {
-    const acc = createDealStats([LEVEL]);
-    for (const dealIndex of [0, 1]) {
-      addDealSweep(acc, {
-        dealIndex, skipReason: 'deal-filter', triples: [],
-        handsPlayed: 0, abortedHands: 0, settledHands: 0,
-        settledByBanker: 0, settledByAttacker: 0, tricksPlayed: 0,
-      });
-    }
-    expect(acc.attemptedDeals).toBe(2);
-    expect(acc.skippedDeals).toBe(2);
-    expect(acc.filterSkippedDeals).toBe(2);
-    expect(acc.acceptedDeals).toBe(0);
-  });
 });
 
 describe('确定性、merge 与 JSON', () => {
   it('同 seed 同参数两次运行 JSON 完全一致', () => {
     const run = (): Record<string, unknown> => dealStatsToJSON(runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy, [],
+      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy,
     ));
     expect(run()).toEqual(run());
   });
 
   it('分段跑 == 一次跑：整数计数精确，均值桶用 toBeCloseTo', () => {
     const run = (start: number, count: number): ReturnType<typeof runDealDeals> =>
-      runDealDeals(7, start, count, [LEVEL], engineStrategy, ai1106Strategy, []);
+      runDealDeals(7, start, count, [LEVEL], engineStrategy, ai1106Strategy);
     const merged = mergeDealStats(run(0, 1), run(1, 1));
     const whole = run(0, 2);
     expect(merged.acceptedDeals).toBe(whole.acceptedDeals);
@@ -416,7 +338,7 @@ describe('确定性、merge 与 JSON', () => {
 
   it('JSON 往返保持场景、胜率配对桶与精确计数', () => {
     const acc = runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy, [], ALL_DECLARER_SEATS,
+      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy, ALL_DECLARER_SEATS,
     );
     const back = dealStatsFromJSON(dealStatsToJSON(acc, { includeInternal: true }));
     expect([...back.levels.keys()]).toEqual([LEVEL]);
@@ -433,7 +355,7 @@ describe('确定性、merge 与 JSON', () => {
 
   it('最终导出 JSON 不含内部 winRates 字段', () => {
     const acc = runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy, [],
+      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy,
     );
     const exported = dealStatsToJSON(acc);
     expect(exported).not.toHaveProperty('winRates');
@@ -457,7 +379,7 @@ describe('旧 solo 四项指标的复现（庄位 0）', () => {
     const acc = createDealStats([LEVEL]);
     addDealSweep(acc, runDealSweep({
       seed, dealIndex, levels: [LEVEL],
-      strategyA: engineStrategy, strategyB: ai0929Strategy, dealFilters: [],
+      strategyA: engineStrategy, strategyB: ai0929Strategy,
     }));
     const split = acc.levelSeats.get(`${LEVEL}:0`)!;
     const m = tripleMetrics(ab.finalPts, ba.finalPts, bb.finalPts);

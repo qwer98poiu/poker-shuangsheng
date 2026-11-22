@@ -23,8 +23,6 @@ export interface DealLadderArgs {
   stepDeals: number;
   maxDeals: number;
   untilSignificant: boolean;
-  /** 过滤器通过率先验；只在还没有样本时用。 */
-  priorPassRate: number;
 }
 
 /** 阶梯的可变状态：CLI 的中断处理与结果输出在循环外读它。 */
@@ -47,17 +45,6 @@ export interface DealLadderDeps {
   probeStopSignificant?(): boolean;
   /** probe 模式下受影响子集的进度行；null/未提供 = 不打印。 */
   probeStatus?(): string | null;
-}
-
-/** 过滤器通过率先验：无过滤器 100%，长花色约 50%。 */
-export function defaultPriorPassRate(dealFilters: readonly string[]): number {
-  return dealFilters.length > 0 ? 0.5 : 1;
-}
-
-/** 为拿到 needAccepted 副有效发牌，需要尝试多少副（按当前通过率外推）。 */
-export function estimateAttempts(needAccepted: number, acc: DealStats, priorPassRate: number): number {
-  const observed = acc.attemptedDeals > 0 ? acc.acceptedDeals / acc.attemptedDeals : priorPassRate;
-  return Math.max(1, Math.ceil(needAccepted / Math.max(0.05, observed)));
 }
 
 /** 发牌口径显著性：A 对多则 A 胜，B 对多则 B 胜，相等算平（平局折 0.5）。 */
@@ -119,11 +106,6 @@ export function shouldStopForProbe(
   return acc.acceptedDeals >= minDeals && probeStopSignificant?.() === true;
 }
 
-/** 安全上限：即使通过率低到 5%，也不让尝试数无限增长。 */
-function attemptCap(maxDeals: number): number {
-  return Math.ceil(maxDeals / 0.05);
-}
-
 /**
  * 样本阶梯主循环：跑到目标 → 显著即停 / 达标未显著则按当前胜率推算并上调目标。
  * 每次显著性检查（每 stepDeals 副）都判停，不等跑满当前目标。
@@ -137,20 +119,13 @@ export async function runDealLadder(
   let nextDeal = 0;
   let nextProgress = BATCH_DEALS;
   let nextSignificance = args.stepDeals;
-  const cap = attemptCap(args.maxDeals);
   // --until-significant 无最小样本，进度基准先按第一次检查（stepDeals）计
   state.target = args.untilSignificant ? args.stepDeals : args.minDeals;
 
   for (;;) {
     while (state.acc.acceptedDeals < state.target && !state.interrupted) {
-      if (nextDeal >= cap) {
-        lines.sticky(`有效发牌 ${state.acc.acceptedDeals} 副后停止：已尝试 ${nextDeal} 副，达到尝试上限 ${cap}（过滤器通过率过低）`);
-        return;
-      }
       const aim = Math.min(nextProgress, state.target);
-      const attempts = estimateAttempts(
-        Math.max(1, aim - state.acc.acceptedDeals), state.acc, args.priorPassRate,
-      );
+      const attempts = Math.max(1, aim - state.acc.acceptedDeals);
       const W = args.workers;
       const chunk = Math.ceil(attempts / W);
       const tasks: Promise<DealStats>[] = [];

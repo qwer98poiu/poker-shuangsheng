@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-22 19:17
+
+### 删除 Deal 竞技场的 `--deal-filter` 与过滤器计数管线
+
+**问题**：`--deal-filter` 在合并进 deal 竞技场后只登记了 `long-suit` 一个谓词，`results/` 里合并后的运行全部是 `dealFilters: []`，从未实际使用；probe 已能在决策级按条件统计实际改牌的发牌，覆盖了它原本的用途。过滤器还带来 `attemptedDeals / skippedDeals / filterSkippedDeals` 计数、通过率先验与尝试上限整条管线，长期无触发。
+
+**修复**：删除 `deal-filter.ts`、`deal-filters.ts` 与 `--deal-filter` 选项，等级解析移到 `levels.ts`。删除过滤器跳过计数、`priorPassRate / estimateAttempts / attemptCap`、`skipReason`，以及 `dealFilters` 参数在 deal-run / deal-arena / deal-ladder / deal-report / probe-check / deal-child-run 中的传递；worker 启动参数少一项。probe 的 decision 级 `hit` 与显著性口径不变。
+
+**新增 3 项测试、删除 14 项测试**（levels.test.ts：新增 3 项；deal-filter.test.ts：删除 9 项；deal-arena.test.ts：删除 3 项；deal-ladder.test.ts：删除 2 项），引擎 1406 项 + arena 251 项 + CLI 87 项 + client 201 项 = 1945 项通过。
+
+- **影响文件**：`packages/arena/src/deal-filter.ts`（删除）、`packages/arena/src/deal-filters.ts`（删除）、`packages/arena/src/levels.ts`（新）、`packages/arena/src/__tests__/levels.test.ts`（新）、`packages/arena/src/__tests__/deal-filter.test.ts`（删除）、`packages/arena/src/deal-arena.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-report.ts`、`packages/arena/src/probe-check.ts`、`packages/arena/src/deal-child-run.ts`、`packages/arena/src/__tests__/deal-arena.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`、`packages/arena/src/__tests__/probe.test.ts`、`README.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-11-22 17:09
 
 ### 第三/四家加分选牌器重写为 P1–P11 梯子
