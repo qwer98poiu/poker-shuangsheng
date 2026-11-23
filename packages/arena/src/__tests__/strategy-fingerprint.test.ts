@@ -66,8 +66,9 @@ describe('AI 策略指纹', () => {
     // 2026-11-16 第四家队友大时不再适用 70/75 禁分（本墩已锁定）后为 196
     // 2026-11-20 通用9 不拆主对后为 203
     // 2026-11-22 第三/四家加分选牌器重写（P1–P11）后为 178
-    expect(statsA.matches.oppLevel).toEqual({ n: 178, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 178, d: 20 });
+    // 2026-11-23 无主吊主优先安全级牌/小王（换不了保持原吊主）后为 179
+    expect(statsA.matches.oppLevel).toEqual({ n: 179, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 179, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);

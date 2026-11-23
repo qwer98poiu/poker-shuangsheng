@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { createCard } from '../model.js';
 import { Rank, SpecialSuit, Suit } from '../types.js';
-import type { Card, CardSuit, Trick, TrumpDeclaration } from '../types.js';
+import type { Card, CardSuit, Reveal, Trick, TrumpDeclaration } from '../types.js';
 import type { AIContext } from '../ai-latest/types.js';
 import { minimalContext } from '../ai-latest/types.js';
 import { aiLeadPlay } from '../ai-latest/index.js';
@@ -242,14 +242,14 @@ describe('通用 9 不拆主对 / 对家 15 张门槛（2026-11-20 / 2026-11-21�
 });
 
 /** 带真实 ntState 的无主庄家 ctx（通用 6/9 的触发依赖记牌器）。 */
-function ntCtx(level: number, hand: Card[]): AIContext {
+function ntCtx(level: number, hand: Card[], reveals: Reveal[] = []): AIContext {
   const cfg: TrumpDeclaration = { trumpSuit: null, level, declarerIndex: 0 };
   return {
     ...minimalContext(cfg),
     myIndex: 0,
     isDeclarer: true,
     handCounts: [hand.length, 25, 25, 25] as const,
-    ntState: computeNTTrumpState(hand, 0, [], [], cfg, false, []),
+    ntState: computeNTTrumpState(hand, 0, [], reveals, cfg, false, []),
   };
 }
 
@@ -268,6 +268,73 @@ describe('无主吊主的等级条件（2026-10-24）', () => {
     const r = aiLeadPlay(hand, ntCtx(2, hand));
     expect(show(r.cards)).toBe('S9,S9');
     expect(r.reason).toBe('出♠9对');
+  });
+});
+
+describe('无主吊主：最低安全主单张优先（2026-11-22）', () => {
+  const bj = (): Card => c(SpecialSuit.Joker, Rank.BigJoker);
+  const sj = (): Card => c(SpecialSuit.Joker, Rank.SmallJoker);
+
+  it('所有未出的王都在我方 → 出级牌，不拆大王对', () => {
+    // 四张王全在手 → allUnseenJokersOnOurSide 为真；手里只剩一张级牌 S9 可吊。
+    const hand = [bj(), bj(), sj(), sj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand));
+    expect(show(r.cards)).toBe('S9');
+    expect(r.reason).toBe('吊主(级牌)');
+  });
+
+  it('有小王、大王全在我方 → 出小王，不拆大王对', () => {
+    // 大王对全在手；第 4 张王（小王）未出、可能对手有 → allUnseenJokersOnOurSide 为假，
+    // 但 allUnseenBigJokersOnOurSide 为真，应出安全的小王。
+    const hand = [bj(), bj(), sj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand));
+    expect(show(r.cards)).toBe('J15');
+    expect(r.reason).toBe('吊主(小王，大王全在我方)');
+  });
+
+  it('没有更低的安全王牌可吊时，仍出大王', () => {
+    const hand = [bj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand));
+    expect(show(r.cards)).toBe('J16');
+    expect(r.reason).toBe('吊主(大王)');
+  });
+
+  it('有大王对但有级牌对时 → 先出级牌对（Rule 3 仍排在吊王之前）', () => {
+    const hand = [bj(), bj(), sj(), c(S, 9), c(S, 9), c(C, 10)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand));
+    expect(show(r.cards)).toBe('S9,S9');
+    expect(r.reason).toBe('吊主(级牌对，对手无王对)');
+  });
+});
+
+describe('无主吊主：安全条件必须含对手已知的王（2026-11-23）', () => {
+  const bj = (): Card => c(SpecialSuit.Joker, Rank.BigJoker);
+  const sj = (): Card => c(SpecialSuit.Joker, Rank.SmallJoker);
+
+  it('对手已亮小王对 → 级牌单张不再安全，改出大王', () => {
+    // 旧实现只看「未见的王」：对手已公开的小王对不在 unseen 池里，标志空真，
+    // 会在对手仍持王时出级牌单张（导出实测：328 次被公开王盖）。
+    const hand = [bj(), bj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand, [{ playerIndex: 3, suit: null, strength: 3 }]));
+    expect(show(r.cards)).toBe('J16');
+    expect(r.reason).toBe('吊主(大王)');
+  });
+
+  it('对手已亮大王对，我无大王 → 退回基线吊小王，不把吊主降级成非主', () => {
+    // 安全低张不成立（对手有公开大王），但改动前这里本来就吊小王；保持吊主，
+    // 不因安全条件变成不吊。代价是与基线一样可能被那张公开大王盖。
+    const hand = [sj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand, [{ playerIndex: 3, suit: null, strength: 4 }]));
+    expect(show(r.cards)).toBe('J15');
+    expect(r.reason).toBe('吊主(小王，大王全在我方)');
+  });
+
+  it('队友已亮大王对 → 退回基线吊小王，而不是改出不吊', () => {
+    // 安全级牌不成立（队友持大王）；改动前的分支是小王，这里保持吊小王。
+    const hand = [sj(), sj(), c(S, 9), c(C, 10), c(C, 12)];
+    const r = aiLeadPlay(hand, ntCtx(9, hand, [{ playerIndex: 2, suit: null, strength: 4 }]));
+    expect(show(r.cards)).toBe('J15');
+    expect(r.reason).toBe('吊主(小王，大王全在我方)');
   });
 });
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-23 22:56
+
+### 无主吊主优先安全级牌/小王，换不了保持原吊主
+
+**问题**：NT 持大王时旧 Rule 4 一律先吊大王；目标是能安全换低张时改出级牌单张/小王，保留大王。早先的实现只用 `allUnseenJokersOnOurSide` / `allUnseenBigJokersOnOurSide` 判断：王全部亮主公开后两个标志会空真，1,884 次级牌单张里有 448 次对手仍持王，328 次改动墩被早已公开的王盖掉。另一种收窄又把安全条件同时用在「要不要吊主」上，568/1,168 个首差墩从吊主降级为非主，NT 吊主率比基线低 2.09pp。
+
+**修复**：Rule 4 改为「最低安全主单张优先」：除我之外三家都 `!canHaveJoker` 时出最小级牌单张（不拆级牌对）；有小王且除我之外三家都 `!canHaveBigJoker` 时出小王；否则有大王出大王。`canHaveJoker` / `canHaveBigJoker` 含已亮主公开的王。安全低张不成立时，退回改动前的小王条件与 Rule 2 兜底，保证改动前会吊主的决策仍然吊主，只换牌不降级。`STRATEGY.md` 同步。
+
+**验证（只统计实际改牌的发牌，两轮合并）**：发牌竞技场 A=改动后 ai-latest，B=改动前 ai-latest（HEAD 2026-11-22 19:17 的逐字节临时副本），6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter。第一轮 seed `0x2a1b`、50000 副；第二轮 seed `0x2a1c`、预算 500000 副，probe 受影响发牌显著后早停于 173000 副。条件为所有 NT 领出，两轮合计命中 7,109,583 次，实际改牌 170056 次、涉及发牌 52255 副（23.4%）、受影响三元组 112892 个。合并发牌多数决 A/B/平 = 1776/1084/49395，p̂=0.5066，99% Wilson 下界 0.5010，显著；合并受影响三元组 1946/1221/109725，胜率 0.5032（三元组不独立，仅报胜率）；均值 tierNorthStar +0.007、ptsNorthStar +0.26。合并整体发牌 p̂=0.5016、99% 下界 0.4988，未显著。
+
+**新增 7 项测试、修改 1 项测试**（generic-lead.test.ts：新增 7 项；strategy-fingerprint.test.ts：修改 1 项——镜像对决 oppLevel 178 → 179），引擎 1413 项 + arena 251 项 + CLI 87 项 + client 201 项 = 1952 项通过。
+
+- **影响文件**：`packages/engine/src/ai-latest/nt-trump.ts`、`packages/engine/src/ai-latest/STRATEGY.md`、`packages/engine/src/__tests__/generic-lead.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-11-22 19:17
 
 ### 删除 Deal 竞技场的 `--deal-filter` 与过滤器计数管线
