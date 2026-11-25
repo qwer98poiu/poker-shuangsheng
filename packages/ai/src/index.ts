@@ -9,20 +9,17 @@
 /** 快照基线：ai/ 在 be6026c（2026-09-29，NT 记牌器对子扣减修复）时的版本，Elo 刻度锚点。 */
 export * as ai0929 from './ai-0929/index.js';
 
-/** 快照基线：ai/ 在 bc38d6（2026-10-24，庄 4.5：主拖拉机先于通用 5 领出）时的版本。 */
-export * as ai1024 from './ai-1024/index.js';
-
 /** 快照基线：ai/ 在 accffd（2026-10-31，0b 队友对子检查与跟牌拆拖拉机改版）时的版本。 */
 export * as ai1031 from './ai-1031/index.js';
-
-/** 快照基线：ai/ 在 6c77d74（2026-11-06，庄家方统一领出阶梯落地）时的版本。 */
-export * as ai1106 from './ai-1106/index.js';
 
 /** 快照基线：ai/ 在 086ac7d（2026-11-08，第四家盖不过时不加分）时的版本。 */
 export * as ai1108 from './ai-1108/index.js';
 
 /** 快照基线：ai/ 在 b2b8ef2（2026-11-15，第二家吊主单张：能盖过才出最大，盖不过按结构选牌）时的版本。 */
 export * as ai1115 from './ai-1115/index.js';
+
+/** 快照基线：ai/ 在 d606bde（2026-11-22，第三/四家加分选牌器重写为 P1–P11 梯子）时的版本。 */
+export * as ai1122 from './ai-1122/index.js';
 
 // 当前策略（前向兼容）：真实代码仍在 engine，物理搬迁前由 src/ai-latest/ 转出。
 export {

@@ -71,7 +71,7 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --level LIST         等级（逗号分隔），默认 ${DEFAULT_LEVELS.map(levelLabel).join(',')}；all = 2..A（13 档）
   --declarer-seats S   庄家座位：0 / 0,2 / all（四庄位轮转），默认 0（固定 P0）
   --strategy-a NAME    策略 A，默认 ai-latest
-  --strategy-b NAME    策略 B，默认 ai-1115
+  --strategy-b NAME    策略 B，默认 ai-1122
   --probe-module PATH  启用 probe：临时模块导出 hit(decision) => boolean，
                        只统计条件命中且 A 实际改牌的发牌/三元组
   --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0；
@@ -104,7 +104,7 @@ function parseArgs(argv: string[]): Args {
     seed: randomSeed(),
     workers: defaultWorkerCount(),
     strategyA: 'ai-latest',
-    strategyB: 'ai-1115',
+    strategyB: 'ai-1122',
     levels: [...DEFAULT_LEVELS],
     declarerSeats: [...DEFAULT_DECLARER_SEATS],
     minDeals: 2500,

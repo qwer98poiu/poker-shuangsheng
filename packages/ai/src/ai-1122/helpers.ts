@@ -4,7 +4,7 @@
  * and card selection.
  */
 import type { Card, ComboClass } from '../types.js';
-import { Rank, isPointRank } from '../types.js';
+import { Rank, cardPointsFromRank, isPointRank } from '../types.js';
 import { isTrump, getEffectiveRank, playOf } from '../model.js';
 import { findAllPairs, detectTractors } from '../pattern/index.js';
 import type { AIContext } from './types.js';
@@ -13,8 +13,9 @@ import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
   visibleTrickPoints, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
-  type DiscardMode,
+  pickDiscards, type DiscardMode,
 } from './position-policy.js';
+import { planAddCards, pickAddTractor } from './add-planner.js';
 import { annotateReason } from './reason.js';
 
 // ---- Sorting helpers ----
@@ -273,8 +274,15 @@ export function padWithDiscards(
   const shouldAvoid = ((position === 'fourth' && !tmWin)
     || (position === 'second' && !tmWin && isMaxPattern(leadCombo, ctx))
     || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx);
-  nonTrump.sort(discardSort(!shouldAvoid && !!tmWin, ctx));
-  const cards = [...myTrump, ...nonTrump].slice(0, leadLen);
+  const need = Math.max(0, leadLen - myTrump.length);
+  // 队友大时按加分顺序送分；其余情况按第二家第 5 条 avoid 梯子整对消费，不拆对。
+  // 第三/四家走新规划器（padMode：P3/P4 用 NT 风格）；第二家保持旧行为。
+  const fillers = !shouldAvoid && tmWin
+    ? ((position === 'third' || position === 'fourth')
+        ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
+        : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
+    : pickDiscards(nonTrump, need, ctx, 'avoid');
+  const cards = [...myTrump, ...fillers].slice(0, leadLen);
   const addPts = !shouldAvoid && canAddPoints(tmWin, position, leadCombo, ctx);
   const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');
   const reason = annotateReason('主牌不够，垫副牌', cards, myTrump, myTrump,
@@ -284,9 +292,12 @@ export function padWithDiscards(
 
 // ---- Point-adding strategy ----
 
-/** 与位置无关的禁分档：庄家方（`!isAttacker`）下，闲家分已接近或正踩台阶时，
- *  即使领出本身可加分也不加——再加 5/10 分可能把闲家直接送过 80。
- *  两档：① 闲家 75–79（5 分即可跨线）；② 闲家得分 + 本墩已出分 = 70 或 75。 */
+/** 禁分档（庄家方，`!isAttacker`）：闲家分已接近或正踩台阶时，即使领出本身可加分
+ *  也不加——再加 5/10 分可能把闲家直接送过 80。
+ *  两档：① 闲家 75–79（5 分即可跨线）；② 闲家得分 + 本墩已出分 = 70 或 75。
+ *
+ *  前提是**本墩还可能被闲家赢走**（后面还有对手出牌，如第三家）。第四家队友大时
+ *  本墩已锁定、加进去的分不进闲家账，由 `canAddPoints` 先行放行，不查本函数。 */
 export function addPointsForbidden(ctx: AIContext, leadCombo: ComboClass): boolean {
   if (!ctx.isAttacker && ctx.attackerPoints >= 75 && ctx.attackerPoints < 80) return true;
   if (!ctx.isAttacker) {
@@ -322,8 +333,12 @@ function playedTrumps(ctx: AIContext): number {
  *  庄家方且闲家得分 + 本墩已出分为 70 或 75 时禁分。 */
 export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboClass, ctx: AIContext): boolean {
   if (!tmWin) return false;
-  if (addPointsForbidden(ctx, leadCombo)) return false;
+  // 第四家出完即结算：队友已大时本墩必归我队，加进去的分不可能进闲家账，
+  // 70/75/80 的禁分前提不成立（盖过队友也仍是本队赢墩）。
+  // 必须排在禁分之前——否则缺门持主时会因加分被禁而落到 trumpKill，
+  // 平白用主牌盖掉队友已经赢下的墩。
   if (position === 'fourth') return true;
+  if (addPointsForbidden(ctx, leadCombo)) return false;
   if (position === 'third') {
     // 0a/0b 领出：上一墩已验对手该花色对子已绝（0b）或三家整门已绝（0a），
     // 花色内无法被盖；仍可能被毙，按规格接受该风险 → 加分
@@ -331,6 +346,7 @@ export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboC
     if (detectTeammateSafeLead(ctx, leadCombo) !== null) return true;
     const isTrumpLead = leadCombo.cards.every(c => isTrump(c, ctx));
     if (isTrumpLead) {
+      if (leadCombo.hasTractor) return true; // 主拖拉机 → 加分（不要求 isTrumpMax）
       if (leadCombo.type === 'throw') return true; // 甩主牌 → 加分
       return isTrumpMax(leadCombo, ctx);
     }
@@ -357,6 +373,45 @@ export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboC
     }
   }
   return false;
+}
+
+/**
+ * 队友领出副牌单张/对子，仅凭**自己手牌**即可断定它已是本门顶牌。
+ *
+ * 两副牌每个点数 2 张；外面想盖过它需要更高的同型牌：
+ * - 单张：每个更高点数我都有 2 张（外面一张都没有）；
+ * - 对子：每个更高点数我至少有 1 张（外面凑不出更高对子）。
+ * 级牌是本门主牌，跳过；拖拉机/甩牌不在此判据。只看手牌，不查已出牌与底牌。
+ */
+export function teammateLeadIsTopByHand(
+  leadCombo: ComboClass, hand: Card[], ctx: AIContext,
+): boolean {
+  const cards = leadCombo.cards;
+  if (cards.length === 0) return false;
+  if (cards.some(c => isTrump(c, ctx))) return false;
+  const suit = cards[0].suit;
+  if (!cards.every(c => c.suit === suit)) return false;
+  const need = leadCombo.type === 'single' ? 2 : leadCombo.type === 'pair' ? 1 : 0;
+  if (need === 0) return false;
+  const leadRank = Math.max(...cards.map(c => c.rank));
+  for (let r = leadRank + 1; r <= Rank.Ace; r++) {
+    if (r === ctx.level) continue;
+    if (hand.filter(c => c.suit === suit && c.rank === r).length < need) return false;
+  }
+  return true;
+}
+
+/**
+ * 第三家队友大、领出副牌单张/对子时的加分判定：既有的顶张口径，或从自己手牌
+ * 可证该领出已是本门顶牌且未被 70/75 禁分。
+ */
+export function canAddOnTeammateTopLead(
+  tmWin: boolean, position: string, leadCombo: ComboClass, hand: Card[], ctx: AIContext,
+): boolean {
+  if (!tmWin) return false;
+  if (canAddPoints(tmWin, position, leadCombo, ctx)) return true;
+  if (position !== 'third') return false;
+  return !addPointsForbidden(ctx, leadCombo) && teammateLeadIsTopByHand(leadCombo, hand, ctx);
 }
 
 // ---- Pattern evaluation ----
@@ -418,6 +473,40 @@ export function attackerNearThreshold(ctx: AIContext, visiblePts = 0): boolean {
   return next - pts <= 10;
 }
 
+/** 40 分一档的台阶序号。 */
+export function attackerTier(points: number): number {
+  return Math.floor(points / 40);
+}
+
+function cardPointsOf(cards: Card[]): number {
+  return cards.reduce((sum, c) => sum + cardPointsFromRank(c.rank), 0);
+}
+
+/**
+ * 本墩在出候选牌之前已经落下的分数。
+ *
+ * 有完整 `trickPlays` 时逐手求和（能算上第三家非最大但带分的牌）；
+ * 测试或旧上下文只有 `bestSoFar` 时退化为“领出 + 当前最大”。
+ */
+function trickPointsBefore(ctx: AIContext, leadCards: Card[]): number {
+  if (ctx.trickPlays.length > 0) {
+    return ctx.trickPlays.reduce((sum, play) => sum + cardPointsOf(play.cards), 0);
+  }
+  let points = cardPointsOf(leadCards);
+  const best = ctx.bestSoFar;
+  if (best && best.cards.length > 0 && best.playerIndex !== ctx.leadPlayerIndex) {
+    points += cardPointsOf(best.cards);
+  }
+  return points;
+}
+
+/** 赢下本墩后闲家的总分（含候选牌）。 */
+export function attackerScoreAfterTrick(
+  ctx: AIContext, leadCards: Card[], candidate: Card[],
+): number {
+  return ctx.attackerPoints + trickPointsBefore(ctx, leadCards) + cardPointsOf(candidate);
+}
+
 // ---- Tractor matching ----
 
 export function tryMatchTractorSlots(
@@ -426,7 +515,7 @@ export function tryMatchTractorSlots(
   cardPool: Card[],
   leadLen: number,
   ctx: AIContext,
-  pointsStrategy?: 'add' | 'avoid',
+  pointsStrategy?: 'add' | 'avoid' | 'add-most-points',
 ): Card[] | null {
   const picked: Card[] = [];
   const usedIds = new Set<string>();
@@ -449,6 +538,15 @@ export function tryMatchTractorSlots(
       continue;
     }
     if (available.length > 0) {
+      if (pointsStrategy === 'add-most-points') {
+        // 加分：在满足 req 对的连续子段里取总分最多、同分取最小。
+        const chosen = pickAddTractor(available, req, ctx);
+        if (chosen) {
+          picked.push(...chosen);
+          chosen.forEach(c => usedIds.add(c.id));
+          continue;
+        }
+      }
       available.sort((a, b) => {
         if (pointsStrategy === 'add') {
           const aPts = a.some(c => isPointRank(c.rank)) ? 0 : 100;

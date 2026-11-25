@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Suit } from '@poker/engine';
 import { deckForHand } from '../rng.js';
 import { playHand } from '../match.js';
-import { engineStrategy, ai0929Strategy, ai1106Strategy } from '../strategies.js';
+import { engineStrategy, ai0929Strategy, ai1108Strategy } from '../strategies.js';
 import type { HandEvent, Strategy } from '../types.js';
 import {
   addDealSweep, createDealStats, dealStatsFromJSON, dealStatsToJSON,
@@ -313,14 +313,14 @@ describe('累加器', () => {
 describe('确定性、merge 与 JSON', () => {
   it('同 seed 同参数两次运行 JSON 完全一致', () => {
     const run = (): Record<string, unknown> => dealStatsToJSON(runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy,
+      7, 0, 1, [LEVEL], engineStrategy, ai1108Strategy,
     ));
     expect(run()).toEqual(run());
   });
 
   it('分段跑 == 一次跑：整数计数精确，均值桶用 toBeCloseTo', () => {
     const run = (start: number, count: number): ReturnType<typeof runDealDeals> =>
-      runDealDeals(7, start, count, [LEVEL], engineStrategy, ai1106Strategy);
+      runDealDeals(7, start, count, [LEVEL], engineStrategy, ai1108Strategy);
     const merged = mergeDealStats(run(0, 1), run(1, 1));
     const whole = run(0, 2);
     expect(merged.acceptedDeals).toBe(whole.acceptedDeals);
@@ -338,7 +338,7 @@ describe('确定性、merge 与 JSON', () => {
 
   it('JSON 往返保持场景、胜率配对桶与精确计数', () => {
     const acc = runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy, ALL_DECLARER_SEATS,
+      7, 0, 1, [LEVEL], engineStrategy, ai1108Strategy, ALL_DECLARER_SEATS,
     );
     const back = dealStatsFromJSON(dealStatsToJSON(acc, { includeInternal: true }));
     expect([...back.levels.keys()]).toEqual([LEVEL]);
@@ -355,7 +355,7 @@ describe('确定性、merge 与 JSON', () => {
 
   it('最终导出 JSON 不含内部 winRates 字段', () => {
     const acc = runDealDeals(
-      7, 0, 1, [LEVEL], engineStrategy, ai1106Strategy,
+      7, 0, 1, [LEVEL], engineStrategy, ai1108Strategy,
     );
     const exported = dealStatsToJSON(acc);
     expect(exported).not.toHaveProperty('winRates');

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-26 00:19
+
+### 提取 ai-1122 基线、归档 ai-1024 与 ai-1106
+
+**问题**：2026-11-22 17:11 的「第三/四家加分选牌器重写为 P1–P11 梯子」状态已实测 1374 分（2026-11-22 的 Elo 测量，锚 ai-0929=1263.8），但尚未冻结为基线；`ai-1024` 与 `ai-1106` 的用途已被更新基线覆盖，可归档以控制基线规模。
+
+**修复**：`git archive` 提取 2026-11-22 17:11 的 `ai-latest/` 为 `packages/ai/src/ai-1122/`（25 文件，含当时的 `STRATEGY.md`，逐字节保持快照），注册 `ai1122` 命名空间与竞技场 `ai1122Strategy`，合法性用例使用 pair 38/39。归档 `ai-1024` 与 `ai-1106`：删除两者的快照目录、`@poker/ai` 命名空间导出、`ai1024Strategy`/`ai1106Strategy` 与 `strategyByName` 分支、合法性用例；`deal-arena.test.ts` 里以 `ai1106Strategy` 作 B 的确定性用例改用 `ai1108Strategy`。`elo-matches.json` 中 `ai-latest` 的 3 条实测记录改归 `ai-1122`（该分数即 2026-11-22 实测的 1374），并删除所有含 `ai-1024` 或 `ai-1106` 的 7 条边；`elo-calc.ts` 重算后剩余图连通，锚点 `ai-0929` 可解（ai-1122 重算 1373.4，其余各行漂移 ≤1，按读数约定保留原值）。两个竞技场入口（`run.ts` 与 `deal-run.ts`）的 `--strategy-b` 默认值由 `ai-1115` 改为 `ai-1122`，`record.ts` 帮助、README 示例与参数表同步。README 中英历史基线列表、归档列表与 Elo 表同步：`ai-1122` 加入（1374），`ai-1024`、`ai-1106` 移入已归档移除，历史 Elo 行保留展示；`ai-latest` 因 2026-11-23 的无主吊主改动仍标待重测。
+
+**新增 1 项测试、删除 2 项测试**（historical-strategies.test.ts：新增 1 项、删除 2 项），引擎 1413 项 + arena 250 项 + CLI 87 项 + client 201 项 = 1951 项通过。
+
+- **影响文件**：`packages/ai/src/ai-1122/`（新目录，25 文件）、`packages/ai/src/ai-1024/`（删除）、`packages/ai/src/ai-1106/`（删除）、`packages/ai/src/index.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/record.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`、`packages/arena/src/__tests__/deal-arena.test.ts`、`packages/arena/scripts/elo-matches.json`、`README.md`
+
 ## 2026-11-23 22:56
 
 ### 无主吊主优先安全级牌/小王，换不了保持原吊主

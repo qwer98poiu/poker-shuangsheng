@@ -27,7 +27,7 @@ import { classify, findAllPairs, detectTractors } from '../pattern/index.js';
 import { suitGroup, validateThrow } from '../leading/index.js';
 import type { AIContext } from './types.js';
 import { createCard } from '../model.js';
-import { getTopOffSuitRank, suitLabelCn } from './utils.js';
+import { breaksPairIn, getTopOffSuitRank, levelSingleTiebreak, suitLabelCn } from './utils.js';
 import { rankLabelStr } from './reason.js';
 import { topRankForSuit } from './drain.js';
 import { worstCaseSuitHand } from './throw-detector.js';
@@ -126,11 +126,42 @@ export function tryTier6NTTrump(hand: Card[], ctx: AIContext): Proposal | null {
   return ntTrumpProposal(hand, ctx);
 }
 
-/** 通用 9：有主单张吊主（最小的 A 以下主单；不再判首次）。 */
+/**
+ * 通用 9：有主单张吊主（最小的 A 以下主单；不再判首次）。
+ *
+ * 不拆主对：最小主单属于对子（含拖拉机成员）时，若手里还有不成对、非分、
+ * A 以下的主单，改出其中最小的一张；没有替代才拆对。庄家对家的主对在
+ * 通用 7 被整体禁用，若本档再拆对，等于把 7 档保下来的对子又拆掉。
+ * 只换非分替代——分牌（5/10/K）留在手里，不为了保对白送分。
+ *
+ * 2026-11-21 追加：庄家对家手牌 ≥15 张时，即使没有非分替代也不拆主对，
+ * 本档直接放弃、交给通用 10–12。对家早期主对是 7 档刻意保下来的结构，
+ * 不值得为了吊一张主就拆掉；残局（<15 张）没有替代时允许拆对吊主。
+ * 庄家/闲家不受这条张数门槛影响，仍按上面的替代规则。
+ */
 export function tryTier9SuitedTrump(hand: Card[], ctx: AIContext): Proposal | null {
   if (ctx.trumpSuit === null) return null;
   const card = smallestSmallTrump(hand, ctx);
-  return card === null ? null : { cards: [card], reason: '吊主' };
+  if (card === null) return null;
+
+  const trump = trumpCardsOf(hand, ctx);
+  if (breaksPairIn(trump, card)) {
+    const ace = createCard(ctx.trumpSuit, Rank.Ace, 0);
+    const limit = getEffectiveRank(ace, ctx);
+    const alt = trump
+      .filter(c => c.id !== card.id
+        && c.rank < Rank.Ace
+        && !isPointRank(c.rank)
+        && getEffectiveRank(c, ctx) < limit
+        && !breaksPairIn(trump, c))
+      .sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)
+        || levelSingleTiebreak(a, b, trump, ctx));
+    if (alt.length > 0) return { cards: [alt[0]], reason: '吊主(保对)' };
+    // 对家早期：没有非分替代也保对，放弃本档（不拆对吊主）。
+    if (ctx.isDeclarerPartner && hand.length >= 15) return null;
+  }
+
+  return { cards: [card], reason: '吊主' };
 }
 
 /** 无主吊主是否延后到通用 9：仅 NT，且等级牌不是分牌（5/10/K）。 */
@@ -356,6 +387,7 @@ export function tryTier12LastHand(
 
   const card = [...hand].sort((a, b) =>
     getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)
+    || levelSingleTiebreak(a, b, hand, ctx)
     || String(a.suit).localeCompare(String(b.suit)))[0];
   return { cards: [card], reason: '出最小牌' };
 }

@@ -4,7 +4,7 @@
  * engine-side differential tests).
  */
 import { aiTryReveal, aiChooseBottomCards, aiLeadPlay, aiFollowPlay } from '@poker/ai';
-import { ai0929, ai1024, ai1031, ai1106, ai1108, ai1115 } from '@poker/ai';
+import { ai0929, ai1031, ai1108, ai1115, ai1122 } from '@poker/ai';
 import type { Strategy } from './types.js';
 
 export const engineStrategy: Strategy = {
@@ -26,16 +26,6 @@ export const ai0929Strategy: Strategy = {
   follow: (hand, lead, suit, config) => ai0929.aiFollowPlay(hand, lead, suit, config),
 };
 
-/** 快照基线：ai/ 在 bc38d6（2026-10-24，庄 4.5：主拖拉机先于通用 5 领出）时的版本。 */
-export const ai1024Strategy: Strategy = {
-  name: 'ai-1024',
-  revealsOnlyWhenEffective: true,
-  tryReveal: (hand, dealt, pi, level, cur) => ai1024.aiTryReveal(hand, dealt, pi, level, cur),
-  chooseBottom: (hand, config) => ai1024.aiChooseBottomCards(hand, config),
-  lead: (hand, config) => ai1024.aiLeadPlay(hand, config),
-  follow: (hand, lead, suit, config) => ai1024.aiFollowPlay(hand, lead, suit, config),
-};
-
 /** 快照基线：ai/ 在 accffd（2026-10-31，0b 队友对子检查与跟牌拆拖拉机改版）时的版本。 */
 export const ai1031Strategy: Strategy = {
   name: 'ai-1031',
@@ -44,16 +34,6 @@ export const ai1031Strategy: Strategy = {
   chooseBottom: (hand, config) => ai1031.aiChooseBottomCards(hand, config),
   lead: (hand, config) => ai1031.aiLeadPlay(hand, config),
   follow: (hand, lead, suit, config) => ai1031.aiFollowPlay(hand, lead, suit, config),
-};
-
-/** 快照基线：ai/ 在 6c77d74（2026-11-06，庄家方统一领出阶梯落地）时的版本。 */
-export const ai1106Strategy: Strategy = {
-  name: 'ai-1106',
-  revealsOnlyWhenEffective: true,
-  tryReveal: (hand, dealt, pi, level, cur) => ai1106.aiTryReveal(hand, dealt, pi, level, cur),
-  chooseBottom: (hand, config) => ai1106.aiChooseBottomCards(hand, config),
-  lead: (hand, config) => ai1106.aiLeadPlay(hand, config),
-  follow: (hand, lead, suit, config) => ai1106.aiFollowPlay(hand, lead, suit, config),
 };
 
 /** 快照基线：ai/ 在 086ac7d（2026-11-08，第四家盖不过时不加分）时的版本。 */
@@ -76,15 +56,23 @@ export const ai1115Strategy: Strategy = {
   follow: (hand, lead, suit, config) => ai1115.aiFollowPlay(hand, lead, suit, config),
 };
 
+/** 快照基线：ai/ 在 d606bde（2026-11-22，第三/四家加分选牌器重写为 P1–P11 梯子）时的版本。 */
+export const ai1122Strategy: Strategy = {
+  name: 'ai-1122',
+  revealsOnlyWhenEffective: true,
+  tryReveal: (hand, dealt, pi, level, cur) => ai1122.aiTryReveal(hand, dealt, pi, level, cur),
+  chooseBottom: (hand, config) => ai1122.aiChooseBottomCards(hand, config),
+  lead: (hand, config) => ai1122.aiLeadPlay(hand, config),
+  follow: (hand, lead, suit, config) => ai1122.aiFollowPlay(hand, lead, suit, config),
+};
 
-/** Resolve a strategy by name ('ai-latest' | 'ai-1115' | 'ai-1108' | 'ai-1106' | 'ai-1031' | 'ai-1024' | 'ai-0929'). */
+/** Resolve a strategy by name ('ai-latest' | 'ai-1122' | 'ai-1115' | 'ai-1108' | 'ai-1031' | 'ai-0929'). */
 export function strategyByName(name: string): Strategy {
   if (name === 'ai-latest') return engineStrategy;
+  if (name === 'ai-1122') return ai1122Strategy;
   if (name === 'ai-1115') return ai1115Strategy;
   if (name === 'ai-1108') return ai1108Strategy;
-  if (name === 'ai-1106') return ai1106Strategy;
   if (name === 'ai-1031') return ai1031Strategy;
-  if (name === 'ai-1024') return ai1024Strategy;
   if (name === 'ai-0929') return ai0929Strategy;
-  throw new Error(`未知策略: ${name}（可选: ai-latest, ai-1115, ai-1108, ai-1106, ai-1031, ai-1024, ai-0929）`);
+  throw new Error(`未知策略: ${name}（可选: ai-latest, ai-1122, ai-1115, ai-1108, ai-1031, ai-0929）`);
 }
