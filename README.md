@@ -58,15 +58,15 @@ Cards are played in patterns that must be **matched** by subsequent players:
 
 ## Repository Overview
 
-- **Engine** ([`packages/engine`](packages/engine/)) — Core game logic: card types, pattern classification, trick comparison, validation, AI strategies, and NT trump tracking (count-based deduction).
-- **AI baselines** ([`packages/ai`](packages/ai/)) — Historical AI strategy snapshots behind one facade; legacy snapshots still live in `engine` during the transition, while newly extracted baselines land here verbatim. The package also re-exports the current `ai-latest` strategy through a forward-compatibility shim (the strategy code still lives in `engine`).
+- **Engine** ([`packages/engine`](packages/engine/)) — Core game logic: card types, pattern classification, trick comparison, validation, dealing, bottom exchange, level advancement, and the game state machine.
+- **AI** ([`packages/ai`](packages/ai/)) — The live `ai-latest` strategy (including NT trump tracking) plus frozen historical strategy snapshots behind one facade; newly extracted baselines land here verbatim.
 - **CLI** ([`packages/cli`](packages/cli/)) — Terminal-based interactive play with full-color card display.
 - **Client** ([`packages/client`](packages/client/)) — React + Vite web frontend with Zustand state management (playable: south-seat human vs 3 AIs, or 4-AI spectator).
 - **Arena** ([`packages/arena`](packages/arena/)) — Headless strategy tournament: mirrored full matches (2→A, with 必打 K/A) and a per-deal arena (configurable declarer seats × three legs; fixed P0 by default), 99%-CI significance testing, and 17+ technical metrics.
 
 ### NT Trump Tracker
 
-In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2, level cards × 8) are tracked via a count-based deduction system that infers possible holdings from played cards, reveals, and pair-failure deductions — without peeking at other players' hands.
+In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2, level cards × 8) are tracked via a count-based deduction system that infers possible holdings from played cards, reveals, and pair-failure deductions — without peeking at other players' hands. It lives with the live strategy in `packages/ai`.
 
 ## Strategy Arena
 
@@ -277,7 +277,7 @@ The AI implements rule-based decision logic across all four play positions (lead
 - **Pair-Breaking Discipline** — Only break pairs when crossing a 40-point threshold (attackers); defenders never break pairs.
 - **Follow-Offsuit Point Management** — Add points only when partner is winning; guard against opponent thresholds.
 
-See [`packages/engine/src/ai-latest/STRATEGY.md`](packages/engine/src/ai-latest/STRATEGY.md) for the full strategy document (Chinese).
+See [`packages/ai/src/ai-latest/STRATEGY.md`](packages/ai/src/ai-latest/STRATEGY.md) for the full strategy document (Chinese).
 
 ## License
 
@@ -345,15 +345,15 @@ MIT — see [LICENSE](LICENSE).
 
 ## 仓库结构
 
-- **[`packages/engine`](packages/engine/)** — 核心引擎：牌型分类、比较、验牌、AI 出牌策略、NT 记牌器（基于计数的常主追踪）。
-- **[`packages/ai`](packages/ai/)** — 历史 AI 策略基线：统一 facade；过渡期存量快照仍在 `engine`，新提取的基线原样放入此包。当前策略 `ai-latest` 也经前向兼容 shim 从这里导出（策略代码仍在 `engine`）。
+- **[`packages/engine`](packages/engine/)** — 核心引擎：牌型分类、比较、验牌、发牌、扣底、升级与游戏状态机。
+- **[`packages/ai`](packages/ai/)** — AI 策略：现行 `ai-latest`（含 NT 记牌器）与冻结的历史基线，统一 facade；新提取的基线原样放入此包。
 - **[`packages/cli`](packages/cli/)** — 终端交互版，支持全色彩牌面显示。
 - **[`packages/client`](packages/client/)** — React 网页前端（可玩：南座人类 vs 3 AI，或 4 AI 观战）。
 - **[`packages/arena`](packages/arena/)** — 策略竞技场：完整对局（2→A，含必打 K/A）镜像对决，以及按发牌统计、庄位可配置（默认固定 P0）的三腿竞技场；99% 置信度显著性判定，输出 17+ 项技术指标。
 
 ### NT 记牌器
 
-无主模式下，12 张常主（大王 × 2、小王 × 2、级牌 × 8）通过基于计数的推理系统追踪可能分布。系统利用出牌记录、亮主信息和无对推断，在不查看其他玩家手牌的前提下推断常主归属。
+无主模式下，12 张常主（大王 × 2、小王 × 2、级牌 × 8）通过基于计数的推理系统追踪可能分布。系统利用出牌记录、亮主信息和无对推断，在不查看其他玩家手牌的前提下推断常主归属。它与现行策略一起位于 `packages/ai`。
 
 ## 策略竞技场
 
@@ -564,7 +564,7 @@ AI 采用规则驱动的出牌策略，覆盖四种出牌位置（领出、第�
 - **拆对纪律**——攻方仅当跨过 40 分阈值时才拆对；守方绝不拆对。
 - **缺门跟牌加分管理**——仅当队友已大时加分，并提防对手阈值。
 
-详见 [`packages/engine/src/ai-latest/STRATEGY.md`](packages/engine/src/ai-latest/STRATEGY.md)。
+详见 [`packages/ai/src/ai-latest/STRATEGY.md`](packages/ai/src/ai-latest/STRATEGY.md)。
 
 ## 开源协议
 

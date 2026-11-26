@@ -1,16 +1,12 @@
 # @poker/ai
 
-历史 AI 策略基线的统一入口。过渡期设计（2026-10-25 起）：
+AI 策略的统一入口：现行 `ai-latest` 策略 + 冻结的历史基线。
 
-- **存量基线**仍位于 `packages/engine/src/ai-XXXX/`；本包 `src/index.ts` 只做显式 re-export，engine 根导出保留作兼容。
-- **新提取的基线**直接放入 `src/ai-XXXX/`，从 `git archive` 原样落地，不改写 import。
-- `src/` 根下的 7 个 shim（`types.ts`、`model.ts`、`pattern/`、`comparing/`、`following/`、`leading/`、`revealing/`）把快照里的 `../xxx.js` 映射到 `@poker/engine` 的公开导出，保证快照文件逐字节保持原样。
-- 消费方（arena）只从本包导入基线；**engine 不得反向依赖本包**。
+- **现行策略**位于 `src/ai-latest/`（2026-11-26 从 `packages/engine/src/ai-latest/` 整体迁入），由 arena / cli / client 从 `@poker/ai` 导入。engine 只负责游戏流程，**不得反向依赖本包**。
+- **历史基线**位于 `src/ai-XXXX/`，从 `git archive` 原样落地，不改写 import；`src/index.ts` 以命名空间显式导出。
+- `src/` 根下的 7 个 shim（`types.ts`、`model.ts`、`pattern/`、`comparing/`、`following/`、`leading/`、`revealing/`）把 `../xxx.js` 映射到 `@poker/engine` 的公开导出。它们同时服务冻结快照与现行策略，保证两者的源码不动；shim 只做 `export *`，不要加逻辑。
+- 测试位于 `src/__tests__/`，用 `npm run test -w packages/ai` 运行；根目录 `npm run test:all` 已包含本包。
 
-每次提取新基线时归档一条最旧的存量基线；存量清零后本包成为唯一来源，届时删除 facade 行。
-
-## 当前策略的前向导出（shim）
-
-`src/ai-latest/index.ts` 是**前向兼容 shim**：它把当前策略的公开 API（`aiTryReveal`、`aiLeadPlay` 等，以及 `AIContext` 等类型）从 `@poker/engine` 转出，供 arena / cli / client 从 `@poker/ai` 导入。**真实策略代码仍在 `packages/engine/src/ai-latest/`，不要在这个 shim 或本包里改策略**。物理搬迁时，`src/ai-latest/` 由真实代码整体替换，包根 `index.ts` 无需改动；engine 新增 AI 导出时要同步补 shim 的清单。
+每次提取新基线时归档一条最旧的基线；冻结快照只读，提取流程见 `extract-ai-baseline` skill。
 
 > 拉取本包后先跑一次 `npm install`：`node_modules/@poker/ai` 的工作区链接由它建立，`check-commits` 的 worktree 垫片也依赖该链接。

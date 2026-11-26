@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-26 19:39
+
+### 将现行 AI 策略从 engine 迁入 @poker/ai
+
+**问题**：engine 仍承载现行 AI 策略：`packages/engine/src/ai-latest/` 的 24 个模块、`STRATEGY.md` 与 19 个测试文件都留在 engine，engine 根导出与 `@poker/ai` 的前向兼容 shim 并存。engine 与 AI 的边界只靠 shim 维持，物理搬迁是过渡设计的最后一步。
+
+**修复**：用 `git mv` 将 `packages/engine/src/ai-latest/`（24 个 `.ts` + `STRATEGY.md`）整体迁入 `packages/ai/src/ai-latest/`，替换掉原来的前向兼容 shim；19 个 AI 测试迁入 `packages/ai/src/__tests__/`。除 `revealing.test.ts` 的 `tryReveal`/`finalizeReveal` 改从 `@poker/engine` 导入外，策略源码与测试的相对导入均不改——`packages/ai/src/` 根下已有的 7 个路径 shim 同时服务冻结基线与现行策略。engine 根删除 `ai-latest` 导出；arena `match.ts` 的 `buildAIContext`、client `playable.ts` 的 `computeBestSoFar` 改从 `@poker/ai` 导入。`@poker/ai` 新增 vitest 配置与 `test` 脚本并纳入 `test:all`；删除已无用户的 `packages/engine/scripts/gen-bottom-tests.ts`、`packages/engine/tsconfig.scripts.json` 与 engine 的 scripts typecheck。`CLAUDE.md`、README 中英、`packages/ai/README.md`、策略指纹与 baseline facade 注释同步。策略行为不变，策略指纹数值未动。
+
+**删除 1126 项测试、新增 1126 项测试**（ai-add-planner.test.ts：删除 33 项、新增 33 项；ai-bottom-strategy.test.ts：删除 35 项、新增 35 项；ai-context.test.ts：删除 7 项、新增 7 项；ai-flush-detector.test.ts：删除 257 项、新增 257 项；ai-follow.test.ts：删除 237 项、新增 237 项；ai-leading.test.ts：删除 26 项、新增 26 项；ai-nt-tracking.test.ts：删除 72 项、新增 72 项；ai-position-follow.test.ts：删除 114 项、新增 114 项；ai-position-policy.test.ts：删除 46 项、新增 46 项；ai-throw-detector.test.ts：删除 40 项、新增 40 项；ai-tractor-split.test.ts：删除 44 项、新增 44 项；attacker-lead.test.ts：删除 10 项、新增 10 项；bottom-controls.test.ts：删除 13 项、新增 13 项；drain.test.ts：删除 23 项、新增 23 项；generic-lead.test.ts：删除 64 项、新增 64 项；lead-general-ladder.test.ts：删除 14 项、新增 14 项；mandatory-follow.test.ts：删除 21 项、新增 21 项；revealing.test.ts：删除 58 项、新增 58 项；suit-memory.test.ts：删除 12 项、新增 12 项），引擎 287 项 + ai 1126 项 + arena 250 项 + CLI 87 项 + client 201 项 = 1951 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/`（含 STRATEGY.md）、`packages/ai/src/__tests__/`、`packages/ai/src/index.ts`、`packages/ai/package.json`、`packages/ai/vitest.config.ts`、`packages/ai/README.md`、`packages/engine/src/ai-latest/`（删除）、`packages/engine/src/__tests__/`（删除 AI 测试）、`packages/engine/src/index.ts`、`packages/engine/package.json`、`packages/engine/scripts/gen-bottom-tests.ts`（删除）、`packages/engine/tsconfig.scripts.json`（删除）、`package.json`、`package-lock.json`、`packages/arena/src/match.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`packages/arena/src/__tests__/baseline-facade.test.ts`、`packages/client/src/components/game/playable.ts`、`CLAUDE.md`、`README.md`
+
 ## 2026-11-26 00:19
 
 ### 提取 ai-1122 基线、归档 ai-1024 与 ai-1106

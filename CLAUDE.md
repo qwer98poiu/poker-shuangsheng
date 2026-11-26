@@ -16,9 +16,9 @@
 
 ## 共用
 
-- **项目结构**：`packages/engine/` 核心引擎（牌型、比较、验牌、AI）；`packages/ai/` 历史基线 + 当前策略前向导出（策略代码仍在 engine）；`packages/client/` React 前端；`packages/cli/` CLI；`packages/arena/` 策略竞技场。
-- **架构边界**：arena/cli/client 从 `@poker/ai` 导入 AI，engine 根导出仅作兼容；**engine 不得反向依赖 `@poker/ai`**。新增 AI 导出时同步补 `packages/ai/src/ai-latest/index.ts` 的 shim 清单。
-- **冻结快照**：`packages/{engine,ai}/src/ai-XXXX/` 是 `git archive` 产物，**只读**。提取/归档流程见 `extract-ai-baseline` skill。
+- **项目结构**：`packages/engine/` 核心引擎（牌型、比较、验牌、发牌、扣底、升级、游戏流程）；`packages/ai/` AI 策略（当前 `ai-latest/` + 历史基线）；`packages/client/` React 前端；`packages/cli/` CLI；`packages/arena/` 策略竞技场。
+- **架构边界**：arena/cli/client 从 `@poker/ai` 导入 AI；engine 不导出 AI，**不得反向依赖 `@poker/ai`**。AI 代码通过 `packages/ai/src/` 根下的 7 个路径 shim 使用 engine 的公开导出。
+- **冻结快照**：`packages/ai/src/ai-XXXX/` 是 `git archive` 产物，**只读**。提取/归档流程见 `extract-ai-baseline` skill。
 - **命名**：内部编号 P0-P3（P0=玩家1、P1=AI-2、P2=AI-3、P3=AI-4，不存在 P4）；外部显示用 `playerLabel(idx)` 生成 `玩家1` / `AI-2`；测试注释优先 P0-P3 或 `P2(AI-3)` 同时标注。
 - **依赖**：tsx 钉在 `~4.16.5`，**不要升到 4.17+**，区间必须写 `~`（原因见 memory `tsx-pin-esbuild`）。
 - **删除符号链接路径下的内容前先 `ls -la`/`readlink`**：worktree 复用依赖时 `node_modules/@poker/*` 指向主仓库，顺着链接删会删掉真身。
@@ -47,7 +47,7 @@
 
 | 改动 | 连带义务 |
 |---|---|
-| `packages/engine/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（99% Wilson 下界 > 0.5）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
+| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（99% Wilson 下界 > 0.5）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
 | 共享引擎代码（`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌） | README 中英「现行刻度」表全表重测（口径变了另开一表） |
 | GUI 组件位置 | 跑 `layout-regression` skill |
 | 提取/归档 AI 基线 | `extract-ai-baseline` skill |
@@ -61,7 +61,7 @@
 ### 3. 改代码与测试
 
 - 测试断言优先精确值（`toBe(n)`），避免 `toBeGreaterThan` 等模糊匹配，除非值本身受外部因素影响。
-- 基础模块（如记牌器）逐项穷举：所有视角 × 目标玩家 × 所有 suit-rank × 精确张数，不允许只验证部分卡牌（见 `packages/engine/src/__tests__/ai-nt-tracking.test.ts`）。
+- 基础模块（如记牌器）逐项穷举：所有视角 × 目标玩家 × 所有 suit-rank × 精确张数，不允许只验证部分卡牌（见 `packages/ai/src/__tests__/ai-nt-tracking.test.ts`）。
 - 测试场景的庄家（`declarerIndex`）与亮主者（reveal 的 `playerIndex`）必须与真实游戏一致——设错会测到另一条分支而测试照样绿。
 - 策略指纹集中在一个文件，不要把这类数字散落在 client/arena 的其他测试里。
 - 不要用 `as any` 消音；类型对不上用最小 cast（`as CardSuit`）。`Suit`/`SpecialSuit` 是 `as const` 联合，`Suit.Spades` 与 `'S'` 都合法。
@@ -69,11 +69,11 @@
 ### 4. 本地验证
 
 - 根目录 `npm run typecheck` 零错误（engine → ai → arena → cli → client → skills）。
-- 根目录 `npm run test:all` 全绿（engine → arena → cli → client）。
+- 根目录 `npm run test:all` 全绿（engine → ai → arena → cli → client）。
 - **改了 client 时**额外跑 `npm run build -w packages/client`（`tsc && vite build`）——typecheck 不覆盖打包，测试也不覆盖。
 - 单包用 `npm run test -w packages/<pkg>`；**不要从仓库根用 `npx vitest run <包路径>` 统计测试数**（会混入其他包）。根目录 `npm run test` 只跑 engine。
-- `packages/ai` 无独立测试套件，不要在 Changelog 里给它列测试数。
-- `packages/*/scripts/` 不在包 tsconfig 的 `include` 内；新增含 scripts 的包要补 `tsconfig.scripts.json`（engine/arena/client 已有）。`.claude/skills/` 由根 `tsconfig.skills.json` 自动覆盖。
+- `packages/ai` 有独立测试套件，纳入 `test:all` 与 Changelog 的测试数行。
+- `packages/*/scripts/` 不在包 tsconfig 的 `include` 内；新增含 scripts 的包要补 `tsconfig.scripts.json`（arena/client 已有）。`.claude/skills/` 由根 `tsconfig.skills.json` 自动覆盖。
 - 本地 typecheck 看不见未提交/被忽略的文件，`check-commits` 的 T2 在干净 worktree 里跑——两者不可互替。
 
 ### 5. 写 Changelog
@@ -91,14 +91,14 @@
 
 **修复**：<修复描述>
 
-**新增 N 项测试**（file.ts：M 项），引擎 X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过。
+**新增 N 项测试**（file.ts：M 项），引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过。
 
 - **影响文件**：`path/to/file.ts`
 ```
 
 - 测试数行按文件列出改动（`file.test.ts：新增 N 项`），明细括号内**不得嵌套括号**；末小节同一行附子包分项与总数；无新增写 `无新增测试`，删除写 `删除 N 项测试`；client 无测试时省略该项。
 - 多小节条目：同一时间下可有多个 `###`；只有最后一个小节写总数，前面的只写分项。新条目置顶，按时间倒序。
-- 取数：`npm run test:all 2>&1 | grep -E "^> @poker/.* test$|Tests +[0-9]+ passed"`（四包顺序 = engine + arena + CLI + client）。
+- 取数：`npm run test:all 2>&1 | grep -E "^> @poker/.* test$|Tests +[0-9]+ passed"`（五包顺序 = engine + ai + arena + CLI + client）。
 - 详细格式以 `check-commits` 的 T10 为准。
 
 ### 6. 提交
@@ -167,7 +167,7 @@ Co-Authored-By: DeepSeek V4.1 Flash (Claude Code) <noreply@deepseek.com>
 
 ## 参考
 
-- AI 策略说明：`packages/engine/src/ai-latest/STRATEGY.md`
+- AI 策略说明：`packages/ai/src/ai-latest/STRATEGY.md`
 - 提取/归档基线：`extract-ai-baseline` skill
 - 布局回归：`layout-regression` skill
 - Elo 失效判定与重测：`elo-measure` skill

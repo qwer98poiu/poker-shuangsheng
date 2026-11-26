@@ -19,16 +19,5 @@ export * from './scoring/index.js';
 // State machine (glue layer)
 export * from './game/index.js';
 
-// AI (current strategy; transition: consumers import from `@poker/ai`'s ai-latest
-// shim — this export only backs that shim and goes away on the physical move)
-export * from './ai-latest/index.js';
-
-// Strategy arena baselines: ai/ as of historical commits
-// (archived & removed: ai-0707/ai-0712/ai-0726 on 2026-08-07, ai-0801 on 2026-09-16,
-//  ai-0719 on 2026-09-16, ai-0808 on 2026-09-27, ai-0809 on 2026-10-01,
-//  ai-0802 on 2026-10-06, ai-0927/ai-1002 on 2026-10-18, ai-1005 on 2026-10-31,
-//  ai-0816 on 2026-11-07, ai-1018 on 2026-11-12, ai-0907 on 2026-11-16 — their
-//  Elo scores stay in the README for reference; @poker/ai now holds every snapshot)
-
 // Serialization (reusing old model/serialize.ts)
 export * from './model/serialize.js';

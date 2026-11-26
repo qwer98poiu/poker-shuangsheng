@@ -16,8 +16,9 @@
 import {
   createInitialState, GamePhase, tryReveal, finalizeReveal, playCards,
   classify, bottomMultiplier, countBottomPoints, finalizeAttackerPoints,
-  buildAIContext, canRevealOrOverride,
+  canRevealOrOverride,
 } from '@poker/engine';
+import { buildAIContext } from '@poker/ai';
 import type { Card, CardSuit, GameState, PlayerState, Suit, TrumpDeclaration } from '@poker/engine';
 import { Suit as SuitEnum, isPointRank } from '@poker/engine';
 import { deckStream } from './rng.js';

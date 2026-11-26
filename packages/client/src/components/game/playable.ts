@@ -1,8 +1,9 @@
 import type { Card, CardSuit, GameState, Trick, TrumpDeclaration } from '@poker/engine';
 import {
   GamePhase, computeFollowableCards, computeMandatoryFollow, validateFollow,
-  classify, isTrump, findAllPairs, detectTractors, sortHand, computeBestSoFar,
+  classify, isTrump, findAllPairs, detectTractors, sortHand,
 } from '@poker/engine';
+import { computeBestSoFar } from '@poker/ai';
 
 /**
  * 可出牌集合（不符合规则的牌灰色不可选）——委托引擎 computeFollowableCards

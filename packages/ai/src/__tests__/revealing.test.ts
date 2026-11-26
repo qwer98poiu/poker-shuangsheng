@@ -6,7 +6,7 @@ import {
   getRevealOptions, canOverride, revealStrength, canSelfReinforce, canRevealOrOverride,
 } from '../revealing/index.js';
 import { aiTryReveal, buildAIContext } from '../ai-latest/index.js';
-import { tryReveal, finalizeReveal } from '../game/index.js';
+import { tryReveal, finalizeReveal } from '@poker/engine';
 
 describe('Revealing — getRevealOptions', () => {
   it('returns NT with strength 4 for pair of BigJokers', () => {

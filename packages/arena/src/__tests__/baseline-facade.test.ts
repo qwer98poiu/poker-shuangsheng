@@ -3,9 +3,8 @@ import * as engine from '@poker/engine';
 import * as baselines from '@poker/ai';
 
 /**
- * 过渡期不变量：engine 仍导出的每个 aiXXXX 快照，都必须在
- * `@poker/ai` 以同一对象身份可达。归档存量基线时同步更新
- * 下面的期望集合；新基线进入 ai-baselines 后不会出现在 engine 中。
+ * 终态不变量：engine 不再导出任何 aiXXXX 快照（现行策略与基线都在
+ * `@poker/ai`）。若将来有人把基线重新挂回 engine，期望集合会先失败。
  */
 describe('baseline facade', () => {
   it('engine 的每个 aiXXXX 命名空间都由 @poker/ai 同身份导出', () => {
