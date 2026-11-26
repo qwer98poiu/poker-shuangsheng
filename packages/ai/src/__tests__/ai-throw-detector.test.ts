@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { Suit } from '../types.js';
 import { createCard } from '../model.js';
-import { findThrowableOffSuitCombos, worstCaseSuitHand } from '../ai-latest/throw-detector.js';
+import { findThrowableOffSuitCombos, findThrowableSuitCards, worstCaseSuitHand } from '../ai-latest/throw-detector.js';
+import { extractComponents, cardGreater } from '../comparing/index.js';
+import { classify } from '../pattern/index.js';
 import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
 
 function c(s: CardSuit, r: number, idx: number): Card {
@@ -599,5 +601,207 @@ describe('worstCaseSuitHand — static suit deck cache', () => {
       .toHaveLength(21);
     // 上一次带 exclude 的调用不能影响后续无 exclude 的结果
     expect(worstCaseSuitHand(hand, 'H', cfg)).toHaveLength(23);
+  });
+});
+
+// ================================================================
+// 等价性：点数汇总实现 vs 旧「建最坏手再分解」实现
+// ================================================================
+
+type Components = ReturnType<typeof extractComponents>;
+
+function refMaxCard(cards: Card[], config: TrumpDeclaration): Card {
+  return cards.reduce((best, x) => cardGreater(x, best, config) ? x : best);
+}
+
+function refBestTractorOfLength(
+  tractors: Card[][],
+  pairCount: number,
+  config: TrumpDeclaration,
+): Card | null {
+  let best: Card | null = null;
+  for (const t of tractors) {
+    if (t.length / 2 >= pairCount) {
+      const m = refMaxCard(t.slice(0, pairCount * 2), config);
+      if (best === null || cardGreater(m, best, config)) best = m;
+    }
+  }
+  return best;
+}
+
+function refBestPairOrTractorCard(
+  comps: Components,
+  config: TrumpDeclaration,
+): Card | null {
+  let best: Card | null = null;
+  for (const p of comps.pairs) {
+    if (best === null || cardGreater(p[0], best, config)) best = p[0];
+  }
+  for (const t of comps.tractors) {
+    for (const x of t) {
+      if (best === null || cardGreater(x, best, config)) best = x;
+    }
+  }
+  return best;
+}
+
+/** 改动前的实现，仅作为等价性 oracle 保留在测试里。 */
+function referenceFindThrowableSuitCards(
+  suitCards: Card[],
+  suit: Suit,
+  config: TrumpDeclaration,
+  exclude: readonly Card[] = [],
+): Card[] {
+  const worstCase = worstCaseSuitHand(suitCards, suit, config, exclude);
+  const myComps = extractComponents(suitCards, config);
+  const worstComps = extractComponents(worstCase, config);
+  const result: Card[] = [];
+  const usedIds = new Set<string>();
+
+  for (const myTr of myComps.tractors) {
+    if (myTr.some(x => usedIds.has(x.id))) continue;
+    const n = myTr.length / 2;
+    const worstMax = refBestTractorOfLength(worstComps.tractors, n, config);
+    if (worstMax === null || !cardGreater(worstMax, refMaxCard(myTr, config), config)) {
+      myTr.forEach(x => usedIds.add(x.id));
+      result.push(...myTr);
+    }
+  }
+
+  for (const myPair of myComps.pairs) {
+    if (myPair.some(x => usedIds.has(x.id))) continue;
+    const worstMax = refBestPairOrTractorCard(worstComps, config);
+    if (worstMax === null || !cardGreater(worstMax, myPair[0], config)) {
+      myPair.forEach(x => usedIds.add(x.id));
+      result.push(...myPair);
+    }
+  }
+
+  for (const s of myComps.singles) {
+    if (usedIds.has(s.id)) continue;
+    if (!worstCase.some(x => cardGreater(x, s, config))) {
+      usedIds.add(s.id);
+      result.push(s);
+    }
+  }
+
+  return result;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const OFFSET_CASES: { suit: Suit; config: TrumpDeclaration }[] = [
+  { suit: Suit.Hearts, config: CFG.lv5Spade },
+  { suit: Suit.Spades, config: CFG.lvAHeart },
+  { suit: Suit.Clubs, config: CFG.lvKHeart },
+  { suit: Suit.Diamonds, config: CFG.nt2 },
+  { suit: Suit.Hearts, config: CFG.ntA },
+  { suit: Suit.Spades, config: CFG.ntK },
+];
+
+interface RandomSuitState {
+  mine: Card[];
+  exclude: Card[];
+}
+
+/**
+ * 随机一手该门副牌 + 已知出局集。张数按点数取 0..2，exclude 只取我手里
+ * 没有的副本；另外偶尔掺入外花色与级牌——两者都不得影响结果。
+ */
+function randomSuitState(
+  rng: () => number,
+  suit: Suit,
+  config: TrumpDeclaration,
+): RandomSuitState {
+  const mine: Card[] = [];
+  const exclude: Card[] = [];
+  let idx = 0;
+  for (let r = 2; r <= 14; r++) {
+    if (r === config.level) continue;
+    const mineCount = Math.floor(rng() * 3); // 0..2
+    for (let i = 0; i < mineCount; i++) mine.push(c(suit, r, idx++));
+    const exclCount = Math.floor(rng() * (2 - mineCount + 1));
+    for (let i = 0; i < exclCount; i++) exclude.push(c(suit, r, idx++));
+  }
+  if (rng() < 0.5) {
+    const foreign = (['S', 'H', 'C', 'D'] as Suit[]).find(s => s !== suit)!;
+    exclude.push(c(foreign, 14, 80), c(foreign, 13, 81));
+  }
+  if (rng() < 0.5) exclude.push(c(suit, config.level, 90));
+  return { mine, exclude };
+}
+
+const cardIds = (cards: readonly Card[]): string[] => cards.map(x => x.id);
+
+describe('findThrowableSuitCards — equivalent to the previous worst-case decomposition', () => {
+  it('matches the reference implementation on 12,000 random off-suit states', () => {
+    const rng = mulberry32(0x5eed);
+    let empty = 0;
+    let throwable = 0;
+    for (let i = 0; i < 12000; i++) {
+      const { suit, config } = OFFSET_CASES[i % OFFSET_CASES.length];
+      const { mine, exclude } = randomSuitState(rng, suit, config);
+      const got = findThrowableSuitCards(mine, suit, config, exclude);
+      const want = referenceFindThrowableSuitCards(mine, suit, config, exclude);
+      expect(cardIds(got)).toEqual(cardIds(want));
+      if (want.length === 0) empty++;
+      if (want.length >= 3) throwable++;
+    }
+    // 确定性的抽样，锁定覆盖度，防止退化成功
+    expect(empty).toBe(913);
+    expect(throwable).toBe(9955);
+  });
+
+  it('keeps a pair throwable when the top card is a single that unpairs the worst case (AKK)', () => {
+    const result = findThrowableSuitCards(
+      [c('H', 14, 0), c('H', 13, 0), c('H', 13, 1)], 'H', CFG.lv5Spade,
+    );
+    expect(result.map(x => x.rank)).toEqual([13, 13, 14]);
+  });
+
+  it('keeps a tractor throwable under a higher pair in the worst case (KKQQJJ vs AA)', () => {
+    const result = findThrowableSuitCards([
+      c('H', 13, 0), c('H', 13, 1),
+      c('H', 12, 0), c('H', 12, 1),
+      c('H', 11, 0), c('H', 11, 1),
+    ], 'H', CFG.lv5Spade);
+    expect(result.map(x => x.rank)).toEqual([13, 13, 12, 12, 11, 11]);
+    // 纯三连对本身是拖拉机牌型；作为「可甩成分」由调用方组合。
+    expect(classify(result, CFG.lv5Spade).type).toBe('tractor');
+  });
+
+  it('allows an all-singles throw when exclusions empty every higher rank', () => {
+    const mine = [c('H', 12, 0), c('H', 11, 0), c('H', 10, 0)];
+    const bottom = [
+      c('H', 13, 0), c('H', 13, 1), c('H', 14, 0), c('H', 14, 1),
+      c('H', 12, 1), c('H', 11, 1),
+    ];
+    const result = findThrowableSuitCards(mine, 'H', CFG.lv5Spade, bottom);
+    expect(result.map(x => x.rank)).toEqual([12, 11, 10]);
+    const combo = classify(result, CFG.lv5Spade);
+    expect(combo.type).toBe('throw');
+    expect(combo.hasTractor).toBe(false);
+  });
+
+  it('ignores exclusions from other suits and level cards', () => {
+    const hand = [c('H', 14, 0), c('H', 13, 0), c('H', 13, 1)];
+    const foreign = [c('S', 14, 0), c('S', 14, 1), c('H', 5, 0), c('H', 5, 1)];
+    const plain = findThrowableSuitCards(hand, 'H', CFG.lv5Spade);
+    const masked = findThrowableSuitCards(hand, 'H', CFG.lv5Spade, foreign);
+    expect(cardIds(masked)).toEqual(cardIds(plain));
+    expect(masked.map(x => x.rank)).toEqual([13, 13, 14]);
+  });
+
+  it('returns nothing when every component is blocked', () => {
+    const result = findThrowableSuitCards([c('H', 13, 0), c('H', 9, 0)], 'H', CFG.lv5Spade);
+    expect(result).toEqual([]);
   });
 });

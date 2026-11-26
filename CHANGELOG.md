@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-26 23:04
+
+### 甩牌检测：按点数剩余量汇总最坏手，不再建牌与分解
+
+**问题**：`findThrowableSuitCards` 每次调用都按「该门所有未现身牌集中在一家」构造 14–23 张的最坏手，再对它做一次 `extractComponents`。200 场 CPU profile 中 `ai-latest` 侧该函数 inclusive 2.38s，而最大对 / 最大拖拉机 / 最大单张本来就只由点数剩余量决定，建牌与分解是多余的。
+
+**修复**：改为按点数统计剩余张数 `rem = 2 − 我持张数 − 已知出局张数`（级牌不在该门，两侧点数在连续段中视为相邻），一次 13 点扫描直接导出最坏手的最大对、段长 ≥n 的最高拖拉机顶张与最大单张；三条判据与旧实现逐项等价（对子看 rem ≥ 2 的最高点数，n 连对看段长 ≥ n 的最高段顶，单张看最高剩余点数）。保留 `extractComponents(suitCards)` 与「拖拉机 → 对子 → 单张」的结果顺序；`worstCaseSuitHand` 仍导出，供 `validateThrow` 使用。同 seed `--benchmark 200 --workers 1 --strategy-a ai-latest --strategy-b ai-latest`（5,978 小局，各 2 次）22.79s → 19.61s（−13.9%）；同 seed record 400 手的 `.bin` 与改动前逐字节一致。
+
+**新增 6 项测试**（ai-throw-detector.test.ts：新增 6 项），引擎 288 项 + ai 1134 项 + arena 251 项 + CLI 87 项 + client 201 项 = 1961 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/throw-detector.ts`、`packages/ai/src/__tests__/ai-throw-detector.test.ts`
+
 ## 2026-11-26 21:09
 
 ### 性能第二轮：数值排序比较器、静态牌组缓存与发牌期原地更新

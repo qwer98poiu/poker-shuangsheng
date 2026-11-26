@@ -1,10 +1,12 @@
 /**
  * Throw detector - finds guaranteed off-suit throw combinations.
  *
- * Algorithm: for each off-suit, construct a "worst-case" hand containing
- * all remaining cards of that suit (not in my hand) concentrated in one player.
- * Then check which of my singles/pairs/tractors beat the corresponding
- * patterns in that worst-case hand.
+ * Algorithm: the "worst-case" hand contains all remaining cards of that suit
+ * (not in my hand, not known out of play) concentrated in one player. Instead
+ * of materialising and decomposing that hand, the analysis runs on per-rank
+ * remaining counts: a pair exists wherever ≥2 copies remain, tractors on
+ * consecutive such ranks, singles anywhere a copy remains. Then check which
+ * of my singles/pairs/tractors beat the corresponding worst-case component.
  */
 import type { Card } from '../types.js';
 import { Suit, SUIT_ORDER } from '../types.js';
@@ -73,14 +75,11 @@ export function findThrowableSuitCards(
   config: TrumpDeclaration,
   exclude: readonly Card[] = [],
 ): Card[] {
-  const worstCase = worstCaseSuitHand(suitCards, suit, config, exclude);
-
-  // Extract components from both my cards and worst case
+  // 最坏手只用来比较大小，不必真的建牌再分解：按点数统计剩余张数，
+  // 已足以确定它的最大对、最大拖拉机与最大单张。见 worstCaseSummary。
+  const worst = worstCaseSummary(suitCards, suit, config, exclude);
   const myComps = extractComponents(suitCards, config);
-  const worstComps = extractComponents(worstCase, config);
-
-  // Find which of my components can beat the worst case
-  return findThrowableInSuit(suitCards, myComps, worstComps, worstCase, config);
+  return findThrowableInSuit(myComps, worst, config);
 }
 
 /**
@@ -150,47 +149,116 @@ function getAllSuitCards(suit: Suit, level: number): Card[] {
 }
 
 /**
+ * 最坏手在比较里只以三种形状出现：对子（rem ≥ 2 的点数）、拖拉机
+ * （rem ≥ 2 的连续点数段）、单张（rem > 0 的任意点数）。最坏手就是
+ * 「该门所有未现身牌」，所以只按点数统计剩余张数就能完全确定它，
+ * 不需要建出 14–23 张牌的数组再做一次牌型分解。
+ *
+ * `rem[r]` 由 2 减去我持张数与已知出局张数得到；级牌是主、不在该门，
+ * 两侧点数在连续段里视为相邻（与 `areConsecutiveSameSuit` 的非级牌规则一致）。
+ */
+interface WorstCaseSummary {
+  /** 最坏手最大对的点数；0 = 没有对。 */
+  readonly bestPairRank: number;
+  /** 最坏手最大单张的点数；0 = 该门已空。 */
+  readonly maxRemainingRank: number;
+  /**
+   * `bestTractorTop[n]` = 点数段长 ≥ n 对的最坏拖拉机里最高的顶张点数；
+   * 0 = 不存在。与旧实现的 `findBestTractorOfLength` 等价：它取每段前 n 对
+   * 的最大牌，而拖拉机按点数降序排列，前 n 对的最大牌就是整段的顶张。
+   */
+  readonly bestTractorTop: Uint8Array;
+}
+
+function worstCaseSummary(
+  suitCards: readonly Card[],
+  suit: Suit,
+  config: TrumpDeclaration,
+  exclude: readonly Card[],
+): WorstCaseSummary {
+  const rem = new Uint8Array(15);
+  for (let r = 2; r <= 14; r++) {
+    if (r !== config.level) rem[r] = 2;
+  }
+  // 与 worstCaseSuitHand 同口径：先扣我的牌、再扣已知出局牌，每张实体牌只扣一次。
+  for (const c of suitCards) {
+    if (rem[c.rank] > 0) rem[c.rank]--;
+  }
+  for (const c of exclude) {
+    if (c.suit !== suit) continue;
+    if (rem[c.rank] > 0) rem[c.rank]--;
+  }
+
+  let bestPairRank = 0;
+  let maxRemainingRank = 0;
+  const exactRunTop = new Uint8Array(15);
+  let runPairs = 0;
+  let runTop = 0;
+  const closeRun = (): void => {
+    if (runPairs >= 2) exactRunTop[runPairs] = Math.max(exactRunTop[runPairs], runTop);
+    runPairs = 0;
+  };
+  for (let r = 2; r <= 14; r++) {
+    if (r === config.level) continue; // 级牌不存在于该门，不打断连续段
+    const left = rem[r];
+    if (left > 0) maxRemainingRank = r;
+    if (left >= 2) {
+      runPairs++;
+      runTop = r;
+      bestPairRank = r;
+    } else {
+      closeRun();
+    }
+  }
+  closeRun();
+
+  // 前缀最大：段长 ≥ n 的最高顶张。
+  const bestTractorTop = new Uint8Array(15);
+  let running = 0;
+  for (let n = 14; n >= 2; n--) {
+    if (exactRunTop[n] > running) running = exactRunTop[n];
+    bestTractorTop[n] = running;
+  }
+  return { bestPairRank, maxRemainingRank, bestTractorTop };
+}
+
+/**
  * Find which cards in my hand can be thrown.
- * Check singles, pairs, and tractors from highest to lowest -
- * anything that beats the worst case is throwable.
+ * Check tractors, pairs, and singles in that order - a component is
+ * throwable unless the worst case has a strictly higher component of the
+ * same shape (singles are blocked by any higher remaining card).
  */
 function findThrowableInSuit(
-  _myCards: Card[],
   myComps: ReturnType<typeof extractComponents>,
-  worstComps: ReturnType<typeof extractComponents>,
-  worstCase: Card[],
+  worst: WorstCaseSummary,
   config: TrumpDeclaration,
 ): Card[] {
   const result: Card[] = [];
   const usedIds = new Set<string>();
 
-  // Check tractors: not throwable only if worst case has a strictly higher tractor
+  // 拖拉机：只有更大的同对数拖拉机才能盖。
   for (const myTr of myComps.tractors) {
     if (myTr.some(c => usedIds.has(c.id))) continue;
     const n = myTr.length / 2;
-    const worstMax = findBestTractorOfLength(worstComps.tractors, n, config);
-    if (worstMax === null || !cardGreater(worstMax, maxCard(myTr, config), config)) {
+    if (worst.bestTractorTop[n] <= maxCard(myTr, config).rank) {
       myTr.forEach(c => usedIds.add(c.id));
       result.push(...myTr);
     }
   }
 
-  // Check pairs: not throwable only if worst case has a strictly higher pair
+  // 对子：最坏手的最大对（含拖拉机内部的牌）更高才被盖。
   for (const myPair of myComps.pairs) {
     if (myPair.some(c => usedIds.has(c.id))) continue;
-    const worstMax = findBestPairOrTractorCard(worstComps, myPair[0], config);
-    if (worstMax === null || !cardGreater(worstMax, myPair[0], config)) {
+    if (worst.bestPairRank <= myPair[0].rank) {
       myPair.forEach(c => usedIds.add(c.id));
       result.push(...myPair);
     }
   }
 
-  // Check singles: any worst-case card (even from pairs/tractors) can
-  // be played as a single to block the throw. Must check ALL worst cards.
+  // 单张：最坏手任何更大的牌都能当单张压。
   for (const s of myComps.singles) {
     if (usedIds.has(s.id)) continue;
-    const blocked = worstCase.some(c => cardGreater(c, s, config));
-    if (!blocked) {
+    if (worst.maxRemainingRank <= s.rank) {
       usedIds.add(s.id);
       result.push(s);
     }
@@ -201,39 +269,4 @@ function findThrowableInSuit(
 
 function maxCard(cards: Card[], config: TrumpDeclaration): Card {
   return cards.reduce((best, c) => cardGreater(c, best, config) ? c : best);
-}
-
-function findBestTractorOfLength(
-  tractors: Card[][],
-  pairCount: number,
-  config: TrumpDeclaration,
-): Card | null {
-  let best: Card | null = null;
-  for (const t of tractors) {
-    if (t.length / 2 >= pairCount) {
-      const sub = t.slice(0, pairCount * 2);
-      const m = maxCard(sub, config);
-      if (best === null || cardGreater(m, best, config)) best = m;
-    }
-  }
-  return best;
-}
-
-function findBestPairOrTractorCard(
-  comps: ReturnType<typeof extractComponents>,
-  _myCard: Card,
-  config: TrumpDeclaration,
-): Card | null {
-  let best: Card | null = null;
-  // Check standalone pairs
-  for (const p of comps.pairs) {
-    if (best === null || cardGreater(p[0], best, config)) best = p[0];
-  }
-  // Check cards in tractors (they're part of pairs too)
-  for (const t of comps.tractors) {
-    for (const c of t) {
-      if (best === null || cardGreater(c, best, config)) best = c;
-    }
-  }
-  return best;
 }
