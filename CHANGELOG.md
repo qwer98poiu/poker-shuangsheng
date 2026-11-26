@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-26 21:09
+
+### 性能第二轮：数值排序比较器、静态牌组缓存与发牌期原地更新
+
+**问题**：2026-10-29 的第一轮缓存落地后，`extractComponents` / `computeOffSuitControls` 已分别命中 84% / 70%，但剩余成本转到缓存键构造与绕开缓存的路径：`findAllPairs` 的 `localeCompare` 排序占 self 6.3%、`worstCaseSuitHand` 每次调用重建 24 张冻结牌，竞技场发牌期每发一张牌就深拷贝整个 state（inclusive 6.4%）。2026-11-26 的 CPU profile 中这三处合计约 15%。
+
+**修复**：三处无行为变更的改动。①`findAllPairs` 排序比较器由 `localeCompare` 改为花色字符序 + 点数降序——花色均为单字符大写 ASCII，排序结果与历史完全一致；②`ai-latest` 的 `getAllSuitCards` 按（花色, 级牌）缓存静态牌组，`worstCaseSuitHand` 的重复调用不再重建冻结对象；③arena `dealAndReveal` 让发牌期手牌直接引用增长的 `dealt` 数组，发完一次性拍 `dealtCards` 快照，不再逐张克隆 state。同 seed 单进程 arena 实测 4.38 → 3.64–3.67 ms/小局（−16%）；同 seed record 4,000 手的 `.bin/.idx` 与改动前逐字节一致，策略指纹未变。
+
+**新增 4 项测试**（pattern.test.ts：新增 1 项；ai-throw-detector.test.ts：新增 2 项；record-hooks.test.ts：新增 1 项），引擎 288 项 + ai 1128 项 + arena 251 项 + CLI 87 项 + client 201 项 = 1955 项通过。
+
+- **影响文件**：`packages/engine/src/pattern/index.ts`、`packages/engine/src/__tests__/pattern.test.ts`、`packages/ai/src/ai-latest/throw-detector.ts`、`packages/ai/src/__tests__/ai-throw-detector.test.ts`、`packages/arena/src/match.ts`、`packages/arena/src/__tests__/record-hooks.test.ts`
+
 ## 2026-11-26 19:39
 
 ### 将现行 AI 策略从 engine 迁入 @poker/ai

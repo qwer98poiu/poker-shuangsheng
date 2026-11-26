@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Suit } from '../types.js';
 import { createCard } from '../model.js';
-import { classify, detectTractors} from '../pattern/index.js';
+import { classify, detectTractors, findAllPairs } from '../pattern/index.js';
 import type { CardSuit, TrumpDeclaration } from '../types.js';
 
 const trump5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 5 };
@@ -94,5 +94,21 @@ describe('Pattern — tractors', () => {
     const t = detectTractors([c('H', 5, 0), c('H', 5, 1), c('S', 14, 2), c('S', 14, 3), c('S', 13, 4), c('S', 13, 5)], trump5);
     const six = t.find(x => x.length === 6);
     expect(six?.map(c => c.id).sort()).toEqual(['H-5-0', 'H-5-1', 'S-13-4', 'S-13-5', 'S-14-2', 'S-14-3']);
+  });
+});
+
+describe('Pattern — findAllPairs order', () => {
+  // 排序键是花色字符（C < D < H < J < S，与历史 localeCompare 等价），
+  // 同花色内按点数降序。顺序会进入 Components.pairs，影响后续选中哪一对。
+  it('groups by suit C<D<H<S then rank descending', () => {
+    const pairs = findAllPairs([
+      c('S', 5, 0), c('S', 5, 1),
+      c('H', 5, 2), c('H', 5, 3),
+      c('C', 14, 4), c('C', 14, 5),
+      c('D', 5, 6), c('D', 5, 7),
+      c('S', 14, 8), c('S', 14, 9),
+    ]);
+    expect(pairs.map(p => `${p[0].suit}${p[0].rank}`))
+      .toEqual(['C14', 'D5', 'H5', 'S14', 'S5']);
   });
 });

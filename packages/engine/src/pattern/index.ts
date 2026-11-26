@@ -69,7 +69,12 @@ function hasUniqueCards(tractor: Card[]): boolean {
 
 export function findAllPairs(cards: Card[]): Card[][] {
   const res: Card[][] = [];
-  const s = [...cards].sort((a, b) => String(a.suit).localeCompare(String(b.suit)) || b.rank - a.rank);
+  // Suits are single uppercase ASCII letters (S/H/C/D/J), so code-unit order
+  // equals the historical localeCompare order (C < D < H < J < S) without the
+  // ICU cost. Equal suits fall back to rank descending; ties keep input order.
+  const s = [...cards].sort((a, b) => (
+    a.suit === b.suit ? b.rank - a.rank : (a.suit < b.suit ? -1 : 1)
+  ));
   for (let i = 0; i < s.length - 1; i++) {
     if (s[i].suit === s[i + 1].suit && s[i].rank === s[i + 1].rank) { res.push([s[i], s[i + 1]]); i++; }
   }

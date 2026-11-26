@@ -130,14 +130,16 @@ function dealAndReveal(
   onReveal?: PlayHandOptions['onReveal'],
 ): GameState {
   const dealt: Card[][] = [[], [], [], []];
+  // The state is built fresh by the caller and not observed while dealing
+  // (`tryReveal` only reads `players[p].hand`), so the hands can reference the
+  // growing deal arrays in place; the final snapshot copies them once.
+  state = {
+    ...state,
+    players: state.players.map((p, j) => ({ ...p, hand: dealt[j] })) as unknown as typeof state.players,
+  };
   for (let i = 0; i < 100; i++) {
     const pi = i % 4;
     dealt[pi].push(deck[i]);
-    state = {
-      ...state,
-      dealtCards: dealt.map(a => [...a]) as unknown as Card[][],
-      players: state.players.map((p, j) => ({ ...p, hand: [...dealt[j]] })) as unknown as typeof state.players,
-    };
     for (let pj = 0; pj < 4; pj++) {
       const s = strategies[pj % 2];
       // 内置策略保证只在能生效时返回；此时规则上不可能生效就直接跳过，
@@ -169,6 +171,7 @@ function dealAndReveal(
   }
   state = {
     ...state,
+    dealtCards: dealt.map(a => [...a]) as unknown as Card[][],
     bottomCards: deck.slice(100, 108),
     dealingComplete: true,
     phase: GamePhase.Revealing,

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Suit } from '../types.js';
 import { createCard } from '../model.js';
-import { findThrowableOffSuitCombos } from '../ai-latest/throw-detector.js';
+import { findThrowableOffSuitCombos, worstCaseSuitHand } from '../ai-latest/throw-detector.js';
 import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
 
 function c(s: CardSuit, r: number, idx: number): Card {
@@ -572,5 +572,32 @@ describe('worst-case singles blocked by pairs', () => {
       c('H', 13, 0), c('H', 13, 1), // KK — tractor with AA
     ];
     expectThrow(findThrowableOffSuitCombos(hand, cfg), 4);
+  });
+});
+
+// ================================================================
+// Static suit deck cache (getAllSuitCards)
+// ================================================================
+describe('worstCaseSuitHand — static suit deck cache', () => {
+  const cfg = CFG.lv5Spade;
+
+  // 静态牌组按（花色, 级牌）缓存：同点数多重集、不同牌 id 的调用必须得到
+  // 同一份最坏情形；exclude 只从缓存牌组里过滤，不能污染缓存。
+  it('same rank multiset with different card ids yields the same worst-case hand', () => {
+    const a = worstCaseSuitHand([c('H', 14, 0), c('H', 13, 2)], 'H', cfg);
+    const b = worstCaseSuitHand([c('H', 14, 1), c('H', 13, 3)], 'H', cfg);
+    expect(b.map(x => x.id)).toEqual(a.map(x => x.id));
+    expect(a).toHaveLength(22); // 24 non-level hearts - 我手里的 A - K
+    expect(a.filter(x => x.rank === 14)).toHaveLength(1); // 另一张 A 仍在
+    expect(a.filter(x => x.rank === 13)).toHaveLength(1); // 另一张 K 仍在
+  });
+
+  it('exclude removes copies without mutating the cached deck', () => {
+    const hand = [c('H', 14, 0)];
+    expect(worstCaseSuitHand(hand, 'H', cfg)).toHaveLength(23);
+    expect(worstCaseSuitHand(hand, 'H', cfg, [c('H', 13, 1), c('H', 13, 2)]))
+      .toHaveLength(21);
+    // 上一次带 exclude 的调用不能影响后续无 exclude 的结果
+    expect(worstCaseSuitHand(hand, 'H', cfg)).toHaveLength(23);
   });
 });

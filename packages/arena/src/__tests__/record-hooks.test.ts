@@ -114,6 +114,21 @@ describe('playHand capture hooks', () => {
     expect(final.trumpDeclaration?.trumpSuit).toBe('S');
   });
 
+  it('onComplete state keeps the full round-robin deal snapshot', () => {
+    const deck = createFullDeck();
+    let finalState: GameState | null = null;
+    const ev = play({ deck, onComplete: s => { finalState = s; } });
+    expect(ev.errors).toBe(0);
+    if (!finalState) throw new Error('onComplete 未触发');
+    const final = finalState as GameState;
+    expect(final.dealtCards.map(h => h.length)).toEqual([25, 25, 25, 25]);
+    for (let j = 0; j < 4; j++) {
+      expect(final.dealtCards[j].map(c => c.id)).toEqual(
+        deck.slice(0, 100).filter((_, i) => i % 4 === j).map(c => c.id),
+      );
+    }
+  });
+
   it('onThrowFailure logs the attempted throw and actual penalty delta', () => {
     const [s2] = cardCopies(Suit.Spades, Rank.Two);
     const [s3] = cardCopies(Suit.Spades, Rank.Three);

@@ -125,8 +125,17 @@ export function worstCaseSuitHand(
 /**
  * Generate all cards of a given suit at the given level.
  * Handles the fact that level cards of this suit are trump (excluded).
+ *
+ * The deck is immutable (每张牌 Object.freeze，且只被 worstCaseSuitHand 的
+ * filter 读取)，按（花色, 级牌）缓存后反复调用不再重建 24 张牌。调用方只读：
+ * 返回数组本身不得原地修改。
  */
+const suitDeckCache = new Map<string, Card[]>();
+
 function getAllSuitCards(suit: Suit, level: number): Card[] {
+  const key = `${suit}|${level}`;
+  const hit = suitDeckCache.get(key);
+  if (hit !== undefined) return hit;
   const cards: Card[] = [];
   let idx = 0;
   // 2 decks
@@ -136,6 +145,7 @@ function getAllSuitCards(suit: Suit, level: number): Card[] {
       cards.push(createCard(suit, r, idx++));
     }
   }
+  suitDeckCache.set(key, cards);
   return cards;
 }
 
