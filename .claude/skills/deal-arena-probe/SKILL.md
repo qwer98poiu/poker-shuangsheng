@@ -116,7 +116,8 @@ Seeds 与记录：
 ```bash
 git log --oneline <main 父提交>..HEAD
 git diff <main 父提交>..HEAD --stat
-git diff <main 父提交>..HEAD -- packages/engine/src/ai-latest
+# 2026-11-26 起策略在 packages/ai；更早的提交改用 packages/engine/src/ai-latest
+git diff <main 父提交>..HEAD -- packages/ai/src/ai-latest
 ```
 
 列出所有可能改牌的决策路径（领出/跟牌/对子/拖拉机/无主）。基线 = 该提交在 main 上的父提交，
@@ -128,14 +129,18 @@ git diff <main 父提交>..HEAD -- packages/engine/src/ai-latest
 - 否则从提交解出临时快照并注册（**不提交**）：
 
 ```bash
+# 2026-11-26 起用 packages/ai/src/ai-latest；更早的提交改用 packages/engine/src/ai-latest
+AI_LATEST=packages/ai/src/ai-latest
 rm -rf /tmp/base-ai && mkdir -p /tmp/base-ai
-git archive <baseline-sha> packages/engine/src/ai-latest | tar -x -C /tmp/base-ai
-rm -rf packages/engine/src/ai-probe-base
-cp -R /tmp/base-ai/packages/engine/src/ai-latest packages/engine/src/ai-probe-base
+git archive <baseline-sha> "$AI_LATEST" | tar -x -C /tmp/base-ai
+rm -rf packages/ai/src/ai-probe-base
+cp -R "/tmp/base-ai/$AI_LATEST" packages/ai/src/ai-probe-base
 ```
 
-在 `packages/arena/src/strategies.ts` 加一个临时 adapter 和 `strategyByName` 分支（名字如 `probe-base`）。
-注意：arena 的 `rootDir` 不覆盖 `../../engine/src/...`，临时注册期间 `npm run typecheck` 会报 TS6059，
+在 `packages/arena/src/strategies.ts` 加一个临时 adapter 和 `strategyByName` 分支（名字如 `probe-base`），
+import 路径写 `../../ai/src/ai-probe-base/index.js`。临时快照放在 `packages/ai/src/` 下，它的
+`../types.js` 会像现行策略一样解析到 `@poker/ai` 的 shim。
+注意：arena 的 `rootDir` 不覆盖 `../../ai/src/...`，临时注册期间 `npm run typecheck` 会报 TS6059，
 属预期；收口时撤销。
 
 ### 3. 粗筛与分流

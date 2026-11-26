@@ -17,24 +17,30 @@ description: 把某历史提交时刻的 AI 策略冻结为竞技场基线（ai-
   ```bash
   TZ=UTC0 git show -s --format="%ad" --date=format-local:%Y-%m-%d <commit>
   ```
-- **新基线**目录：`packages/ai/src/ai-XXXX/`；命名空间：`aiXXXX`；竞技场策略名：`ai-XXXX`。
-- **存量基线**（过渡期）仍在 `packages/engine/src/ai-XXXX/`；它们由 `@poker/ai` facade 显式 re-export。每次提取新基线时归档一条最旧的基线（优先 engine 存量）；存量清零后新包成为唯一来源。
+- **基线**目录统一在 `packages/ai/src/ai-XXXX/`；命名空间：`aiXXXX`；竞技场策略名：`ai-XXXX`。engine 中已无任何 AI 基线。
+- 每次提取新基线时归档一条最旧的基线，基线总数保持不变。
 
 ## 操作步骤
 
 1. **确认来源提交**（策略冻结点）与文件数：
 
    ```bash
-   git ls-tree --name-only <commit> packages/engine/src/ai-latest/   # 2026-11 改名前的提交用 `src/ai/`
+   # 2026-11-26 起策略在 @poker/ai；更早的提交仍在 engine
+   git ls-tree --name-only <commit> packages/ai/src/ai-latest/
+   git ls-tree --name-only <commit> packages/engine/src/ai-latest/
    git show -s --format="%h %ai %s" <commit>
    ```
+   两者只有一个存在：按提交年代选路径。2026-11 包名改名前更早的提交用 `packages/engine/src/ai/`。
 
 2. **提取快照**（必须在仓库内执行，`/tmp` 下 git archive 需 `--output`；不能复制当前 ai/）：
 
    ```bash
-   mkdir -p /tmp/ai-extract && git archive --output=/tmp/ai-XXXX.tar <commit> packages/engine/src/ai-latest
+   # 2026-11-26 起用 packages/ai/src/ai-latest；更早的提交改用
+   # packages/engine/src/ai-latest（2026-11 改名前的更早提交用 packages/engine/src/ai）
+   AI_LATEST=packages/ai/src/ai-latest
+   mkdir -p /tmp/ai-extract && git archive --output=/tmp/ai-XXXX.tar <commit> "$AI_LATEST"
    tar -xf /tmp/ai-XXXX.tar -C /tmp/ai-extract
-   mv /tmp/ai-extract/packages/engine/src/ai-latest packages/ai/src/ai-XXXX
+   mv "/tmp/ai-extract/$AI_LATEST" packages/ai/src/ai-XXXX
    ```
 
    **不要改写快照里的 import**。`packages/ai/src/` 根下的 7 个 shim（`types.ts`、`model.ts`、`pattern/index.ts`、`comparing/index.ts`、`following/index.ts`、`leading/index.ts`、`revealing/index.ts`）会把快照的 `../xxx.js` 映射到 `@poker/engine` 的公开导出；这样快照文件保持 `git archive` 原样。若该历史 `ai/` 依赖了这 7 个之外的父模块，先补对应 shim。
@@ -58,23 +64,21 @@ description: 把某历史提交时刻的 AI 策略冻结为竞技场基线（ai-
 7. **类型检查**：`cd packages/ai && npx tsc --noEmit`。历史快照可能含旧代码的编译错误（如 ai-0808 的 helpers.ts TS2367 死代码比较）——**同步死代码清理**（注释注明「行为与 <commit> 快照一致，仅消除 TS2367」），不得做其他修改（基线必须保留历史行为）。**不得为了修类型而改写 import**；需要新名字就补 shim。
 
 8. **验证与提交**：
-   - `npm run test -w packages/arena`（arena 总数 +1；`ai` 无独立测试套件）
-   - 提交类型 `feat:`；提交信息含测试数行（`新增 1 项测试，引擎 X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过。`）
+   - `npm run test -w packages/ai && npm run test -w packages/arena`（arena 总数 +1）
+   - 提交类型 `feat:`；提交信息含测试数行（`新增 1 项测试，引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过。`）
    - **Changelog 时间 = 提交时刻**（写 Changelog 前先 `date "+%Y-%m-%d %H:%M"`，或用提交后的 author date 对齐）
 
 ## 归档基线（与提取成对）
 
 「归档」= **从代码库移除**（不是移进某个归档目录）。提取新基线后通常在同一次提交里归档最旧的一条，基线总数保持不变。
 
-先判断基线位置：存量在 `packages/engine/src/ai-XXXX/`，新基线在 `packages/ai/src/ai-XXXX/`。要动的文件：
+基线一律在 `packages/ai/src/ai-XXXX/`。要动的文件：
 
-1. **删除快照目录**（按位置二选一）。
-2. **删除注册**：
-   - engine 存量：`packages/engine/src/index.ts` 删命名空间导出，并把名字写进「archived & removed」注释（日期用当天）；同时删 `packages/ai/src/index.ts` 的 facade 行。
-   - 包内新基线：只删 `packages/ai/src/index.ts` 的命名空间导出。
+1. **删除快照目录**。
+2. **删除注册**：删 `packages/ai/src/index.ts` 的命名空间导出。
 3. **`packages/arena/src/strategies.ts`**：删 import、`aiXXXXStrategy`、`strategyByName` 分支与抛错信息里的可选列表。
 4. **`packages/arena/src/__tests__/historical-strategies.test.ts`**：删该基线的合法性用例。
-5. **`packages/arena/src/__tests__/baseline-facade.test.ts`**：若归档的是 engine 存量，更新期望的 engine 基线集合（该集合必须与 engine 根导出一致）。这属于修改既有断言——按 T8，提交信息与 Changelog 的测试数行要写「修改 1 项测试（arena 1）」，不要只写新增。
+5. **`packages/arena/src/__tests__/baseline-facade.test.ts`**：该用例断言 engine 不导出任何 `aiXXXX` 快照；归档包内基线不需要改它。
 6. **`packages/arena/scripts/elo-matches.json`：删掉所有 `a` 或 `b` 等于该基线名的行**——两个方向的边都要删，不能只删一侧。删完运行 `npx tsx packages/arena/scripts/elo-calc.ts`，确认剩余图仍连通、锚点仍能解出（矩阵奇异会直接报错）；若归档的恰好是 `ANCHOR`，先按 Elo 章节的决策流程换锚点，不能直接删。README 的 Elo 行可以保留展示（历史分数），但 JSON 里的测量记录不再保留。
 7. **README（中英同步）**：从「历史基线策略」列表移入「已归档移除」（日期用当天），`--strategy-a` 可选列表去掉它。
 
@@ -83,10 +87,10 @@ Changelog 的「影响文件」必须列 `packages/arena/scripts/elo-matches.jso
 ## 注意事项
 
 - 提取必须用 `git archive` 精确还原历史文件（含当时的 STRATEGY.md），不要复制当前 ai-latest/ 目录。
-- 当前策略代码仍在 `packages/engine/src/ai-latest/`；`@poker/ai` 里的 `src/ai-latest/` 只是前向兼容 shim（转出 engine 的公开面），提取快照与它无关，不要从那里取源。
+- 当前策略代码在 `packages/ai/src/ai-latest/`（2026-11-26 从 engine 迁入）；提取新基线时按提交年代选源路径，不要复制工作区的 ai-latest。
 - **快照文件逐字节保持原样**：只允许编译错误清理（死代码，行为不变）与注释；import 改写由 `packages/ai/src/` 的 shim 承担。任何行为修改都会污染基线对比。
 - `engine` 不得反向依赖 `@poker/ai`；否则形成环。
-- 每次提取都要归档一条最旧的基线（engine 存量优先），直到 engine 中的基线清零；届时应删除 facade 行，此后按同样节奏归档包内最旧基线。
+- 每次提取都要归档一条最旧的包内基线，基线总数保持不变。
 - `check-commits` 的 S14 现在同时保护 `packages/{engine,ai}/src/ai-XXXX/`；跨根搬迁必须逐字节一致，否则报 error。
 - README 的 Elo 归属是易错点：提取时刻测量的是「当时的 ai」，提取后该分数归新基线名；当前 ai 若已有策略变更则标「待重测」，不要沿用旧分数。
 - 竞技场测试的 pair 号避免与现有基线重复（可查测试文件）。

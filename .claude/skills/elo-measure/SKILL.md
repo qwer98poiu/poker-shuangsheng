@@ -14,7 +14,7 @@ description: README Elo 表的失效判定与重测——改动波及哪一行�
 
 | 改了什么 | 失效范围 | 处理 |
 |---|---|---|
-| `packages/engine/src/ai-latest/` 策略代码 | 仅 `ai-latest` 一行 | 该格改 `待重测`；基线行与锚点不动 |
+| `packages/ai/src/ai-latest/` 策略代码 | 仅 `ai-latest` 一行 | 该格改 `待重测`；基线行与锚点不动 |
 | 共享引擎代码——`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌 | **整张表**（含锚点） | 全表重测；口径变了另开一表 |
 | 冻结快照 `ai-XXXX/` | 该基线 | 不应改动——快照是 `git archive` 产物 |
 | 策略接线（`packages/arena/src/strategies.ts`） | 被改接线的那些行 | 名字必须继续指同一份代码；换实现 = 换策略 |
