@@ -13,7 +13,7 @@ description: 逐提交校验提交序列是否满足 CLAUDE.md 规范——每�
 
 ## 这个技能解决什么
 
-`CLAUDE.md` 的提交规范里有大量**数值断言**——「新增 N 项测试」「引擎 X 项 + arena X 项 + …… = X 项通过」「影响文件：……」——但没有任何自动化在事后验证它们。vitest 经 esbuild 转译不做类型检查，`test:all` 只在提交前手工跑一次。
+`CLAUDE.md` 的提交规范里有大量**数值断言**——「新增 N 项测试」「引擎 X 项 + ai X 项 + arena X 项 + …… = X 项通过」「影响文件：……」——但没有任何自动化在事后验证它们。vitest 经 esbuild 转译不做类型检查，`test:all` 只在提交前手工跑一次。
 
 更关键的是：**历史改写（`edit-history`）之后没有任何复查机制**。提交被前移/合并/回填后，author date 变了、测试数变了，而 Changelog 里的数字和引用还停在改写前的那条历史线上。
 
@@ -44,7 +44,7 @@ npx tsx .claude/skills/check-commits/check-commits.ts --no-tests --no-typecheck
 
 退出码：有 error → `1`，否则 `0`；检查器自身出错 → `2`。
 
-**耗时**：每个提交要跑四包测试 + 类型检查（T7 会再逐包跑一遍 `tsc --noUnusedLocals`，`--typecheck` 那一段的耗时大致翻倍），实测（4 核机器、`--jobs 2`）约 1.5~2 分钟/个；默认范围 18 个提交里 14 个要实测，整体约 20~25 分钟。改过 `.ts` 的纯文档提交（`skill:` 改技能代码）也要实测，但只跑 typecheck 那一档、不跑四包测试——技能不在测试范围内，为它跑一遍纯属白跑。结果按 sha 缓存在 `.git/cc-check-cache/`，重跑秒回——改了实测口径（命令、解析方式、垫片）时把脚本里的 `CACHE_VERSION` 加一即可作废旧缓存，不必手动删目录。急着看结构问题就先跑 `--no-tests --no-typecheck`，秒级出结果。
+**耗时**：每个提交要跑五包测试 + 类型检查（T7 会再逐包跑一遍 `tsc --noUnusedLocals`，`--typecheck` 那一段的耗时大致翻倍），实测（4 核机器、`--jobs 2`）约 1.5~2 分钟/个；默认范围 18 个提交里 14 个要实测，整体约 20~25 分钟。改过 `.ts` 的纯文档提交（`skill:` 改技能代码）也要实测，但只跑 typecheck 那一档、不跑五包测试——技能不在测试范围内，为它跑一遍纯属白跑。结果按 sha 缓存在 `.git/cc-check-cache/`，重跑秒回——改了实测口径（命令、解析方式、垫片）时把脚本里的 `CACHE_VERSION` 加一即可作废旧缓存，不必手动删目录。急着看结构问题就先跑 `--no-tests --no-typecheck`，秒级出结果。
 
 **实测范围会比提交数多**：除范围内每个提交的「基准」外，还会额外实测**范围首个提交的父提交**，否则首提交的 T3 增量无从计算（结果里能看到「实测 N 个提交」比提交数多 1）。此外，**改过 `.ts` 的纯文档提交自身**也要实测（T7 的基准链要求，见下），并可能再牵出范围外的一个 T7 基准——所以实测数可能比提交数多不止 1。
 
@@ -79,10 +79,10 @@ npx tsx .claude/skills/check-commits/check-commits.ts --no-tests --no-typecheck
 
 | # | 检查 | 级别 |
 |---|---|---|
-| T1 | 每个非纯文档提交，四包测试全绿 | error |
+| T1 | 每个非纯文档提交，五包测试全绿（engine / ai / arena / CLI / client） | error |
 | T2 | 有 `typecheck` 脚本的提交，`npm run typecheck` 零错误 | error |
 | T3 | 提交信息声明的测试增量 == 实测 Δ（逐包） | error |
-| T4 | Changelog「引擎 X + arena X + CLI X + client X = X 项通过」逐项等于实测，且总和自洽 | error |
+| T4 | Changelog「引擎 X + ai X + arena X + CLI X + client X = X 项通过」逐项等于实测，且总和自洽；实测到 `ai` 计数时不得漏写该包 | error |
 | T5 | Changelog 的测试增量声明与提交信息一致 | warn |
 | T6 | 「影响文件」列出的路径本次确有改动（漏列的文件仅 info） | error / info |
 | T7 | 本提交**新引入**的未使用声明（`tsc --noUnusedLocals` 的 TS6133/TS6196）不得留在被检查范围的**末端**——冻结快照 `ai-XXXX/` 除外；末端之前已被清掉的记 info | error / info |
@@ -93,9 +93,9 @@ npx tsx .claude/skills/check-commits/check-commits.ts --no-tests --no-typecheck
 
 **T3 的基准**是「最近的非纯文档祖先」，不是父提交——纯文档提交不改代码，测试数必然等于其祖先。范围首提交的父提交会被额外实测一次，所以首提交也会被检查。
 
-**T7 的增量口径**：拿「上一个可能改动过实测集合的提交」（`nearestT7`）的未使用声明集合做差，只判**本提交新引入**的那些（含「删掉最后一处使用后留下的空壳」这种形态：import 还在、局部变量还在，只是再没人读）。老提交里本来就有的不追溯，否则一旦历史上有一处，后面每个提交都会连坐。冻结快照 `packages/{engine,ai}/src/ai-XXXX/` 排除在外——它们是 `git archive` 产物、S14 规定只读，本就含大量未使用声明（不排除的话每个提交都刷屏）。`ai` 无测试套件、不在 `PKGS` 中，因此它的 tsconfig 不参与 T7；该包目前只有 re-export shim 与冻结快照（后者按 `ai-XXXX/` 路径排除），若将来加入非快照代码，需显式把其 tsconfig 加进 `TS_CONFIGS`。它跟 T2 一样要跑 tsc，因此 `--no-typecheck` 一并跳过它；**pre-push 门禁用的正是 `--no-tests --no-typecheck`，所以 T7 只在这一技能的事后复查里生效**，不是提交前门禁。
+**T7 的增量口径**：拿「上一个可能改动过实测集合的提交」（`nearestT7`）的未使用声明集合做差，只判**本提交新引入**的那些（含「删掉最后一处使用后留下的空壳」这种形态：import 还在、局部变量还在，只是再没人读）。老提交里本来就有的不追溯，否则一旦历史上有一处，后面每个提交都会连坐。冻结快照 `packages/{engine,ai}/src/ai-XXXX/` 排除在外——它们是 `git archive` 产物、S14 规定只读，本就含大量未使用声明（不排除的话每个提交都刷屏）。`ai` 有独立测试套件、在 `PKGS` 中，其 `tsconfig.json` / `tsconfig.scripts.json` 随 `TS_CONFIGS` 参与 T7；冻结快照仍按 `ai-XXXX/` 路径排除。T7 跟 T2 一样要跑 tsc，因此 `--no-typecheck` 一并跳过它；**pre-push 门禁用的正是 `--no-tests --no-typecheck`，所以 T7 只在这一技能的事后复查里生效**，不是提交前门禁。
 
-**T7 的基准链不走 `nearestNonDoc`（与 T3 不同）**：T7 的实测含 `tsconfig.skills.json`（`TS_CONFIGS`），而 `nearestNonDoc` 会跳过 `skill:` 提交（`DOC_PREFIXES` 含它）——两者相乘会把技能代码里的未使用声明算到**下一个非文档提交**头上。所以 T7 自己按**事实**判「这次动没动 `.ts`/`.tsx`」（`t7Relevant`）：非纯文档提交一律算；纯文档提交里只有改技能代码的 `skill:` 会命中，它因此既是自己的被检查者、也是后面提交的基准。这一类只跑 typecheck 那一档实测（技能不在四包测试范围内）。
+**T7 的基准链不走 `nearestNonDoc`（与 T3 不同）**：T7 的实测含 `tsconfig.skills.json`（`TS_CONFIGS`），而 `nearestNonDoc` 会跳过 `skill:` 提交（`DOC_PREFIXES` 含它）——两者相乘会把技能代码里的未使用声明算到**下一个非文档提交**头上。所以 T7 自己按**事实**判「这次动没动 `.ts`/`.tsx`」（`t7Relevant`）：非纯文档提交一律算；纯文档提交里只有改技能代码的 `skill:` 会命中，它因此既是自己的被检查者、也是后面提交的基准。这一类只跑 typecheck 那一档实测（技能不在五包测试范围内）。
 
 **T7 的级别按「末端还在不在」分**：端点是**被检查范围的最后一个提交**所在那棵树（`commits` 末尾；纯文档提交不改代码，取它自己或其最近 `t7Relevant` 祖先的实测即可）。新引入的声明**还在末端 → error**（可行动：在末端删掉即可）；**已在范围内被后续提交清掉 → info**（记录在案、无需处理——那笔债在范围内已经还了）。归因不变，两种都报在**引入它的那个提交**上。这条是为了让「已经还掉的旧账」不再以 error 挂着：`origin/main..HEAD` 里常有「引入 → 同一段里清掉」的成对提交，按绝对口径它们会因末端之外的旧账连坐，按纯增量口径又会永远挂着无法清零的 error。末端集合取不到实测时退化为空集（全部按 info）——宁可不拦，也不凭一个取不到的集合误报 error。
 
@@ -111,7 +111,7 @@ npx tsx .claude/skills/check-commits/check-commits.ts --no-tests --no-typecheck
 
 ```
 提交信息：新增 14 项测试（engine）、删除 40 项测试（engine）、修改 6 项测试（engine 5 + arena 1）。
-Changelog：**新增 1 项测试、修改 2 项测试**（ai-follow.test.ts：新增 1 项、修改 1 项；strategy-fingerprint.test.ts：修改 1 项——…），引擎 1317 项 + arena 248 项 + CLI 87 项 + client 201 项 = 1853 项通过。
+Changelog：**新增 1 项测试、修改 2 项测试**（ai-follow.test.ts：新增 1 项、修改 1 项；strategy-fingerprint.test.ts：修改 1 项——…），引擎 287 项 + ai 1126 项 + arena 250 项 + CLI 87 项 + client 201 项 = 1951 项通过。
 ```
 
 - 提交信息：测试数行不写总量，且必须以全角句号「。」结尾（`无新增测试` 不合格，`无新增测试。` 合格）。
@@ -149,7 +149,7 @@ Changelog：**新增 1 项测试、修改 2 项测试**（ai-follow.test.ts：�
 
 ## 报告解读
 
-- 每个提交一行摘要 + 四包实测数；下面缩进列出该提交的每个非 PASS 发现，**失败项都带期望值 vs 实测值**，可直接拿去改。
+- 每个提交一行摘要 + 五包实测数；下面缩进列出该提交的每个非 PASS 发现，**失败项都带期望值 vs 实测值**，可直接拿去改。
 - `范围级检查` 是 S7/S8 这类整文件检查（不属于某个提交）。
 - 末尾 `汇总` 按 error/warn 分组，便于一次看完要改什么。
 - **error 与 warn 一并清零**：复查未推送范围时，用户要的是这段历史整体干净，不是「门禁不拦就算过」。汇报时两类都列出并给修复方案。

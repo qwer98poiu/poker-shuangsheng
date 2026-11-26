@@ -17,7 +17,7 @@ import * as path from 'node:path';
 // 常量
 // ────────────────────────────────────────────────────────────
 
-const PKGS = ['engine', 'arena', 'cli', 'client'] as const;
+const PKGS = ['engine', 'ai', 'arena', 'cli', 'client'] as const;
 type Pkg = (typeof PKGS)[number];
 
 const VALID_PREFIXES = ['fix', 'feat', 'strategy', 'refactor', 'test', 'docs', 'chore', 'skill'];
@@ -926,8 +926,9 @@ const SNAPSHOT_ANYWHERE_RE = /(?:^|\/)(ai-\d{4})\//;
  * v2 → v3：垫片补上 `packages/<pkg>/node_modules`（漏掉它会让 client 的 playwright-core
  *           解析不到，把干净的提交误判成 typecheck 失败）。
  * v3 → v4：新增 `unused`（T7 的未使用声明实测），旧缓存没有该字段。
+ * v4 → v5：`PKGS` 增加第五个测试包 `ai`，旧缓存的 counts 里没有它。
  */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 function cacheFile(sha: string, runTests: boolean, runTypecheck: boolean): string {
   return path.join(
@@ -1256,19 +1257,19 @@ const CHANGING_VERBS = ['新增', '删除', '移除'];
 
 /**
  * 解析括号里的逐包分解。
- *   `engine 2 + arena 2` → {engine:2, arena:2}
- *   `engine`             → 裸包名，表示该子句的全部项数都归这个包（返 sum=null 由调用方补）
+ *   `engine 2 + ai 2` → {engine:2, ai:2}
+ *   `engine`          → 裸包名，表示该子句的全部项数都归这个包（返 sum=null 由调用方补）
  *   其它（如按文件名细分的 `x.test.ts：新增 10 项；…`）→ null
  */
 function parseBreakdown(inner: string): { per: Partial<Record<Pkg, number>>; sum: number; bare: Pkg | null } | null {
   const trimmed = inner.trim();
-  if (/^(engine|arena|cli|client)$/.test(trimmed)) {
+  if (/^(engine|ai|arena|cli|client)$/.test(trimmed)) {
     return { per: {}, sum: -1, bare: trimmed as Pkg };
   }
   const per: Partial<Record<Pkg, number>> = {};
   const parts = trimmed.split(/[+＋]/);
   for (const part of parts) {
-    const pm = part.trim().match(/^(engine|arena|cli|client)\s*(\d+)\s*项?$/);
+    const pm = part.trim().match(/^(engine|ai|arena|cli|client)\s*(\d+)\s*项?$/);
     if (!pm) return null;
     per[pm[1] as Pkg] = (per[pm[1] as Pkg] ?? 0) + Number(pm[2]);
   }
@@ -1395,7 +1396,7 @@ function parseTestDelta(text: string): TestDelta | null {
 // T8：被修改的测试必须被声明
 // ────────────────────────────────────────────────────────────
 
-const TEST_FILE_RE = /^packages\/(engine|arena|cli|client)\/(?:.+\/)?[^/]+\.(?:test|spec)\.tsx?$/;
+const TEST_FILE_RE = /^packages\/(engine|ai|arena|cli|client)\/(?:.+\/)?[^/]+\.(?:test|spec)\.tsx?$/;
 const TEST_DECL_RE = /^\s*(?:it|test)(?:\.(?:each|skip|only|todo|concurrent|fails))?\s*\(/;
 const EXPECT_CALL_RE = /(^|[^.\w])expect\s*\(/;
 
@@ -1534,13 +1535,13 @@ interface TestLineClause {
 
 const VERB_ITEM_RE = /^(新增|删除|修改|重写|移除)\s*(\d+)\s*项测试/;
 
-/** 解析 `engine 5 + arena 1` 这类子包括号；不是合法子包列表时返回 null */
+/** 解析 `engine 5 + ai 1` 这类子包括号；不是合法子包列表时返回 null */
 function parsePkgList(inner: string): { name: Pkg; count: number | null }[] | null {
   const parts = inner.split(/[+＋、，,]/).map((p) => p.trim()).filter((p) => p.length > 0);
   if (parts.length === 0) return null;
   const out: { name: Pkg; count: number | null }[] = [];
   for (const part of parts) {
-    const m = part.match(/^(engine|arena|cli|client)(?:\s*(\d+)\s*项?)?$/);
+    const m = part.match(/^(engine|ai|arena|cli|client)(?:\s*(\d+)\s*项?)?$/);
     if (!m) return null;
     out.push({ name: m[1] as Pkg, count: m[2] === undefined ? null : Number(m[2]) });
   }
@@ -1591,7 +1592,7 @@ function messageTestLineError(line: string): string | null {
       if (!pm) return '测试数行的括号里不能再嵌套括号';
       pkgs = parsePkgList(pm[1]);
       if (pkgs === null) {
-        return `括号内应为子包名（engine/arena/cli/client），或用「+」连接的多子包：「${pm[1]}」`;
+        return `括号内应为子包名（engine/ai/arena/cli/client），或用「+」连接的多子包：「${pm[1]}」`;
       }
       rest = rest.slice(pm[0].length);
     }
@@ -1751,7 +1752,7 @@ function checkStrictTestLines(c: CommitInfo): void {
         MODE.ERROR,
         c.short,
         `小节 \`## ${sec.time}\` 缺少子包总量`,
-        '末小节必须写「引擎 X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过」',
+        '末小节必须写「引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过」',
       );
     }
     if (testLines.length === 0) {
@@ -1825,14 +1826,19 @@ function checkStrictTestLines(c: CommitInfo): void {
           MODE.ERROR,
           c.short,
           `小节 \`## ${sec.time}\` 的测试数行缺少子包总量`,
-          `末小节的测试数行要同时写「引擎 X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过」\n实际：${line}`,
+          `末小节的测试数行要同时写「引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过」\n实际：${line}`,
         );
       }
     }
   }
 }
 
-/** Changelog 里的测试数行：`引擎 X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过` */
+/**
+ * Changelog 里的测试数行：
+ * `引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过`。
+ * `ai` 是 2026-11 起的第五个测试包；旧的四包行（引擎 + arena + CLI + client）
+ * 仍按同一正则解析，T4 只在实测存在 ai 计数时要求写它。
+ */
 interface ClCounts {
   counts: Partial<Record<Pkg, number>>;
   total: number;
@@ -1840,16 +1846,17 @@ interface ClCounts {
 
 function parseChangelogCounts(section: string): ClCounts | null {
   const m = section.match(
-    /引擎\s*(\d+)\s*项\s*\+\s*arena\s*(\d+)\s*项\s*\+\s*CLI\s*(\d+)\s*项(?:\s*\+\s*client\s*(\d+)\s*项)?\s*=\s*(\d+)\s*项通过/,
+    /引擎\s*(\d+)\s*项\s*\+\s*(?:ai\s*(\d+)\s*项\s*\+\s*)?arena\s*(\d+)\s*项\s*\+\s*CLI\s*(\d+)\s*项(?:\s*\+\s*client\s*(\d+)\s*项)?\s*=\s*(\d+)\s*项通过/,
   );
   if (!m) return null;
   const counts: Partial<Record<Pkg, number>> = {
     engine: Number(m[1]),
-    arena: Number(m[2]),
-    cli: Number(m[3]),
+    arena: Number(m[3]),
+    cli: Number(m[4]),
   };
-  if (m[4] !== undefined) counts.client = Number(m[4]);
-  return { counts, total: Number(m[5]) };
+  if (m[2] !== undefined) counts.ai = Number(m[2]);
+  if (m[5] !== undefined) counts.client = Number(m[5]);
+  return { counts, total: Number(m[6]) };
 }
 
 interface Section {
@@ -2311,6 +2318,14 @@ async function main(): Promise<number> {
       if (isLast && curM && opts.runTests) {
         if (parsed === null) {
           report('T4', MODE.ERROR, c.short, `小节 \`## ${sec.time}\` 缺少「引擎 X 项 + … = X 项通过」测试数行`);
+        } else if (curM.counts.ai !== undefined && parsed.counts.ai === undefined) {
+          report(
+            'T4',
+            MODE.ERROR,
+            c.short,
+            `小节 \`## ${sec.time}\` 的测试数行缺少 ai 包`,
+            '该提交已有 packages/ai 的 test 脚本，末小节须写「引擎 X 项 + ai X 项 + arena X 项 + CLI X 项 + client X 项 = X 项通过」',
+          );
         } else {
           const mismatched = PKGS.filter(
             (p) => parsed.counts[p] !== undefined && parsed.counts[p] !== (curM.counts[p] ?? -1),
