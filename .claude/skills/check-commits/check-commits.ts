@@ -888,6 +888,55 @@ function checkS15(c: CommitInfo): void {
   }
 }
 
+/**
+ * 已知不是测量值的浮点形态：三段式版本号（`4.16.5`、`17.5.0`）、版本区间
+ * （`4.17+`、`~4.16`）、领出阶梯的层级标识（`tier 4.5`）。先剥掉它们，
+ * 剩下的浮点才作为「疑似测试数据」报出来。
+ */
+const NON_MEASURE_FLOAT_RE = /\d+\.\d+\.\d+(?:[-+][\w.-]+)?|\d+\.\d+\+|~\d+\.\d+(?![\w.])|\btiers?\s+\d+\.\d+\b/gi;
+/**
+ * 疑似测量值的浮点：前后只排除「半个数字/标识符」（前一个字符不能是字母数字或点，
+ * 后一个字符不能是数字）。**不排除字母后缀**——`56.8s`、`2.96M`、`39.6%` 正是要抓的
+ * 形态；版本号已在 `NON_MEASURE_FLOAT_RE` 里剥掉。
+ */
+const FLOAT_TOKEN_RE = /(?<![\w.])\d+\.\d+(?!\d)/g;
+
+/** 提交信息里疑似测试数据的浮点 token（跳过署名 trailer）。 */
+function measuredDataTokens(message: string): string[] {
+  // 署名里的 `V4.1` 不是测试数据；不剔除 trailer 会让每个提交都命中。
+  const text = message.split('\n')
+    .filter((line) => !/^Co-Authored-By:/i.test(line))
+    .join('\n')
+    .replace(NON_MEASURE_FLOAT_RE, ' ');
+  return [...new Set([...text.matchAll(FLOAT_TOKEN_RE)].map((m) => m[0]))];
+}
+
+/**
+ * S16 的生效基线：该提交自己的树里已经含有 S16 规则（同 T8 的自描述门禁），
+ * 不追溯引入之前的提交。
+ */
+function hasS16Rule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkS16MeasuredData');
+}
+
+/**
+ * S16：提交信息不写测试数据（浮点数为疑似信号）。
+ *
+ * 规范要求测量值（耗时、p̂/CI、胜率、Elo、样本量）写 Changelog，提交信息只写改动本身。
+ * 机器判不了「这个数是不是测量值」，因此按 **info** 报出浮点 token 供作者反思：
+ * 确认不是测试数据（版本、层级名等）可忽略。只检查改代码的提交——`docs:` 的 Elo 表
+ * 更新以 subject 记录实测值，且纯文档提交不写 Changelog，数值没有别处可放。
+ * 已知漏报：Elo、样本量、测试数常是整数，浮点检测覆盖不到；本项只作提示，不是穷尽。
+ */
+function checkS16MeasuredData(c: CommitInfo): void {
+  if (!hasS16Rule(c.sha) || codeFilesOf(c.files).length === 0) return;
+  for (const token of measuredDataTokens(c.body)) {
+    report('S16', MODE.INFO, c.short, `提交信息含浮点数 \`${token}\`，疑似测试数据`,
+      '测量值（耗时、p̂/CI、胜率、Elo、样本量）写 Changelog；确认不是测试数据可忽略');
+  }
+}
+
 // ────────────────────────────────────────────────────────────
 // 实测：worktree 隔离跑测试 / 类型检查
 // ────────────────────────────────────────────────────────────
@@ -2110,6 +2159,7 @@ async function main(): Promise<number> {
     checkS12(c);
     checkS14(c);
     checkS15(c);
+    checkS16MeasuredData(c);
     checkS6(c, readFileAt(c.sha, 'CHANGELOG.md'));
     checkT8ModifiedTests(c);
     checkStrictTestLines(c);
