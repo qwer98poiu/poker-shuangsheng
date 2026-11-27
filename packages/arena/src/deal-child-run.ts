@@ -29,6 +29,7 @@ async function main(): Promise<void> {
   const probePath = process.argv[7] ?? '';
   const probe: ProbeModule | undefined = probePath
     ? await loadProbeModule(probePath) : undefined;
+  const followVerify = process.argv[8] !== '0';
 
   process.stdout.write(JSON.stringify({ type: 'ready' }) + '\n');
 
@@ -38,7 +39,7 @@ async function main(): Promise<void> {
     const task = JSON.parse(line) as Task;
     const stats = runDealDeals(
       seed, task.dealStart, task.dealCount, levels, strategyA, strategyB,
-      declarerSeats, probe,
+      declarerSeats, probe, followVerify,
     );
     process.stdout.write(JSON.stringify({
       id: task.id,

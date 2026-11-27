@@ -189,6 +189,7 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
 | `--strategy-b NAME` | `ai-1122` | Strategy B |
 | `--benchmark N` | — | Run N matches for speed measurement, then exit |
 | `--detail-pair N` | — | Print the mirrored upgrade log of 对决 N, then exit |
+| `--skip-follow-verify` | — | Formal runs only (rejected with `--benchmark` / `--detail-pair`): skip `validateFollow` on follows; lead and throw validation stay. Speeds up large runs at the cost of losing the follow-legality check; JSON/checkpoint record `followVerify: false` |
 | `--out PATH` | `results/arena-<ts>.json` | JSON report path |
 | `--no-json` | — | Skip JSON export |
 
@@ -233,6 +234,7 @@ Aborted hands are **settled, not voided** (this applies to the general arena too
 | `--max-deals N` | 10000 | Accepted-deal cap |
 | `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; the report adds affected-only deals/triples where A actually plays a different card. After `--min-deals`, the run also stops early when the affected deals become significant (99% Wilson lower bound > 0.5) |
 | `--probe-check N` | 200 | Before the run, compare A/B at every decision for the first N deals; abort if the condition misses any actual card change (false negative). `0` skips the check — debugging only |
+| `--skip-follow-verify` | — | Formal large-sample runs only: skip `validateFollow` on follows; lead and throw validation stay. Do not pass it for the 2,500-deal coarse screen or the pilot. JSON metadata records `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1122` |
 
 As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection, and Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
@@ -476,6 +478,7 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
 | `--strategy-b NAME` | `ai-1122` | 策略 B |
 | `--benchmark N` | — | 跑 N 场测速后退出 |
 | `--detail-pair N` | — | 输出第 N 个对决的镜像升级记录后退出 |
+| `--skip-follow-verify` | — | 仅正式跑可用（与 `--benchmark` / `--detail-pair` 同用会报错）：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。用于大样本提速，代价是失去跟牌合法性检查；JSON/checkpoint 记录 `followVerify: false` |
 | `--out PATH` | `results/arena-<时间>.json` | JSON 报告导出路径 |
 | `--no-json` | — | 不导出 JSON |
 
@@ -520,6 +523,7 @@ npm run arena:deal -w packages/arena -- --min-deals 2500 --seed 42
 | `--max-deals N` | 10000 | 有效发牌数上限 |
 | `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；报告增加「实际改牌」的受影响发牌/三元组统计；达到 `--min-deals` 后，受影响发牌显著（99% Wilson 下界 > 0.5）也会早停 |
 | `--probe-check N` | 200 | 正式跑前在前 N 副的每个决策对比 A/B；条件漏判（假阴性）非 0 直接中止。`0` = 跳过，仅调试用 |
+| `--skip-follow-verify` | — | 仅正式大样本可用：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。粗筛（2500 副）与 pilot 不得传。JSON 元数据记录 `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1122` |
 
 与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`）；Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。

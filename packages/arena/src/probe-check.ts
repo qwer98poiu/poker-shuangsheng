@@ -21,6 +21,8 @@ export interface ProbeCheckOptions {
   strategyB: Strategy;
   declarerSeats: readonly DeclarerIdx[];
   probe: ProbeModule;
+  /** false = 跳过跟牌验牌；probe 条件自检本身不依赖验牌，默认保留。 */
+  followVerify?: boolean;
 }
 
 export function runProbeCheck(o: ProbeCheckOptions): ProbeCheckStats {
@@ -33,6 +35,7 @@ export function runProbeCheck(o: ProbeCheckOptions): ProbeCheckStats {
       seed: o.seed, dealIndex: k, deck, levels: o.levels,
       strategyA: a, strategyB: b,
       declarerSeats: o.declarerSeats,
+      followVerify: o.followVerify,
     });
   }
   return stats;

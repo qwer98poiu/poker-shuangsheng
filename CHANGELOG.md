@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-27 20:15
+
+### 竞技场可选跳过跟牌验牌（正式大样本提速）
+
+**问题**：2026-11-27 的 CPU profile 中，引擎出牌验牌占进程总时长约 4.6%–4.9%，其中跟牌 `validateFollow` 一项约 3.6%–4.0%（self 2.8%），领出与甩牌判据合计约 1.2%。大样本竞技场与正式 probe 的主要成本是策略决策，但跟牌验牌对合法策略是纯兜底——它不是游戏机制：领出/甩牌的失败、罚分与强制降级必须保留，跟牌的合法性检查则可以由调用方保证。
+
+**修复**：`playCards` 新增可选 `{ verifyFollow?: false }`，只跳过 `validateFollow`，`validateLead`、`validateThrow` 与甩牌罚分/降级完全不变。两个竞技场新增 `--skip-follow-verify`：对局竞技场只允许正式跑，与 `--benchmark` / `--detail-pair` 同用会报错；Deal 竞技场透传到 worker、`runDealDeals`、`runProbeCheck`。结果 JSON 与 checkpoint 记 `followVerify: false`，启动时打印警告；粗筛/pilot 不传该开关的边界写入 `deal-arena-probe` skill。同 seed 200 对决（400 场、单进程、ai-latest 对 ai-latest）实测 32.83s → 31.27s（−4.8%）。同 seed 对局与 Deal 的统计在两种口径下逐项相等。
+
+**新增 5 项测试**（play-verify-options.test.ts：新增 3 项；follow-verify.test.ts：新增 2 项），引擎 291 项 + ai 1134 项 + arena 253 项 + CLI 87 项 + client 201 项 = 1966 项通过。
+
+- **影响文件**：`packages/engine/src/game/index.ts`、`packages/engine/src/__tests__/play-verify-options.test.ts`（新）、`packages/arena/src/match.ts`、`packages/arena/src/run-pairs.ts`、`packages/arena/src/run.ts`、`packages/arena/src/child-run.ts`、`packages/arena/src/progress.ts`、`packages/arena/src/deal-arena.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/deal-child-run.ts`、`packages/arena/src/probe-check.ts`、`packages/arena/src/__tests__/follow-verify.test.ts`（新）、`packages/arena/src/__tests__/progress.test.ts`、`README.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-11-26 23:04
 
 ### 甩牌检测：按点数剩余量汇总最坏手，不再建牌与分解

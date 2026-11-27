@@ -65,8 +65,18 @@ function removeFromHand(hand: Card[], cards: Card[]): Card[] {
   return hand.filter(c => !ids.has(c.id));
 }
 
+export interface PlayCardsOptions {
+  /**
+   * false = 跳过跟牌验牌（调用方保证跟牌合法）。
+   * 领出验牌与甩牌判据不受影响：出牌张数/牌在手里/同门/甩牌失败仍由引擎裁决。
+   */
+  readonly verifyFollow?: boolean;
+}
+
 /** Play cards from a player's hand.  Validates, classifies, and advances state. */
-export function playCards(state: GameState, playerIndex: number, cards: Card[]): PlayResult {
+export function playCards(
+  state: GameState, playerIndex: number, cards: Card[], options: PlayCardsOptions = {},
+): PlayResult {
   if (state.currentPlayerIndex !== playerIndex) {
     return { error: '不是你的回合', state };
   }
@@ -78,7 +88,7 @@ export function playCards(state: GameState, playerIndex: number, cards: Card[]):
   if (isLeading) {
     return playLead(state, playerIndex, cards, player.hand, config);
   }
-  return playFollow(state, playerIndex, cards, player.hand, config);
+  return playFollow(state, playerIndex, cards, player.hand, config, options.verifyFollow !== false);
 }
 
 function playLead(
@@ -140,12 +150,14 @@ function playLead(
 
 function playFollow(
   state: GameState, playerIndex: number, cards: Card[],
-  hand: Card[], config: TrumpDeclaration,
+  hand: Card[], config: TrumpDeclaration, verifyFollow: boolean,
 ): PlayResult {
   const leadPlay = state.trickPlays[0];
 
-  const v = validateFollow(cards, hand, leadPlay.cards, leadPlay.pattern, leadPlay.leadSuit, config);
-  if (!v.valid) return { error: v.error, state };
+  if (verifyFollow) {
+    const v = validateFollow(cards, hand, leadPlay.cards, leadPlay.pattern, leadPlay.leadSuit, config);
+    if (!v.valid) return { error: v.error, state };
+  }
 
   const pattern = classify(cards, config);
   const play: PlayedCards = { cards, pattern, leadSuit: leadPlay.leadSuit };

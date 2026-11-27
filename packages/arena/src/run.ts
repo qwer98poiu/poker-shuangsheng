@@ -54,6 +54,8 @@ interface Args {
   strategyB: string;
   out: string | null;   // null = 默认路径; '' = 不导出
   untilSignificant: boolean; // 不设最小样本：任一显著即停（与 --pairs 互斥）
+  /** 正式跑跳过跟牌验牌（只跳过 validateFollow）；benchmark/detail-pair 不允许。 */
+  skipFollowVerify: boolean;
 }
 
 function printUsage(): void {
@@ -66,6 +68,8 @@ function printUsage(): void {
   --workers W        worker 进程数，默认 min(8, 物理核数)（1 = 进程内）
   --benchmark N      跑 N 场对局测速后退出
   --detail-pair N    输出第 N 个对决的镜像两场升级记录后退出
+  --skip-follow-verify 正式跑跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
+                     仅供提速样本，不能与 --benchmark / --detail-pair 同用
   --strategy-a NAME  策略 A，默认 ai-latest
   --strategy-b NAME  策略 B，默认 ai-1122
   --out PATH         JSON 导出路径，默认 results/arena-<时间>.json
@@ -92,6 +96,7 @@ function parseArgs(argv: string[]): Args {
     strategyB: 'ai-1122',
     out: null,
     untilSignificant: false,
+    skipFollowVerify: false,
   };
   let pairsGiven = false;
   for (let i = 0; i < argv.length; i++) {
@@ -111,6 +116,7 @@ function parseArgs(argv: string[]): Args {
       case '--workers': args.workers = parseInt(val(), 10); break;
       case '--benchmark': args.benchmark = parseInt(val(), 10); break;
       case '--detail-pair': args.detailPair = parseInt(val(), 10); break;
+      case '--skip-follow-verify': args.skipFollowVerify = true; break;
       case '--strategy-a': args.strategyA = val(); break;
       case '--strategy-b': args.strategyB = val(); break;
       case '--out': args.out = val(); break;
@@ -133,6 +139,12 @@ function parseArgs(argv: string[]): Args {
   if (args.maxMatches < 2 * args.pairs) throw new Error(`--max-matches (${args.maxMatches}) 必须 ≥ 2×pairs (${2 * args.pairs})`);
   if (args.workers < 1) throw new Error('--workers 必须 ≥ 1');
   if (args.stepMatches < 2) throw new Error('--step-matches 必须 ≥ 2（镜像对决按对计数）');
+  if (args.skipFollowVerify && args.benchmark > 0) {
+    throw new Error('--skip-follow-verify 不能与 --benchmark 同用：基准测量保留验牌');
+  }
+  if (args.skipFollowVerify && args.detailPair !== null) {
+    throw new Error('--skip-follow-verify 不能与 --detail-pair 同用：升级记录保留验牌');
+  }
   return args;
 }
 
@@ -243,7 +255,7 @@ async function runBenchmark(args: Args, stratA: ReturnType<typeof strategyByName
     if (args.workers > 1) {
       pool = await ChildPool.create(
         args.workers, 'child-run.ts',
-        [String(args.seed), args.strategyA, args.strategyB],
+        [String(args.seed), args.strategyA, args.strategyB, '1'],
         { describeTask: t => `对决 ${t.pairStart}..${t.pairStart + t.pairCount - 1}` },
       );
       const results = await Promise.all(
@@ -273,6 +285,10 @@ async function main(): Promise<void> {
   if (args.benchmark > 0) {
     await runBenchmark(args, stratA, stratB);
     return;
+  }
+
+  if (args.skipFollowVerify) {
+    console.log('⚠️ 跟牌验牌已关闭（只跳过 validateFollow）；结果仅供提速样本，不应作为全验牌口径的证据。');
   }
 
   if (args.detailPair !== null) {
@@ -315,6 +331,7 @@ async function main(): Promise<void> {
         untilSignificant: args.untilSignificant,
         maxMatches: args.maxMatches,
         stepMatches: args.stepMatches,
+        followVerify: !args.skipFollowVerify,
         startedAt,
       },
       pairsDone,
@@ -339,6 +356,7 @@ async function main(): Promise<void> {
         untilSignificant: args.untilSignificant,
         maxMatches: args.maxMatches,
         stepMatches: args.stepMatches,
+        followVerify: !args.skipFollowVerify,
         createdAt: startedAt,
         partial,
       },
@@ -380,10 +398,11 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', onInterrupt);
 
+  const followVerify = !args.skipFollowVerify;
   pool = args.workers > 1
     ? await ChildPool.create(
         args.workers, 'child-run.ts',
-        [String(args.seed), args.strategyA, args.strategyB],
+        [String(args.seed), args.strategyA, args.strategyB, followVerify ? '1' : '0'],
         { describeTask: t => `对决 ${t.pairStart}..${t.pairStart + t.pairCount - 1}` },
       )
     : null;
@@ -400,7 +419,7 @@ async function main(): Promise<void> {
       if (pool) {
         tasks.push(pool.submit({ pairStart: start, pairCount: count }));
       } else {
-        const { statsA, statsB } = runPairs(args.seed, start, count, stratA, stratB);
+        const { statsA, statsB } = runPairs(args.seed, start, count, stratA, stratB, followVerify);
         tasks.push(Promise.resolve({ id: 0, statsA: toJSON(statsA) as Record<string, any>, statsB: toJSON(statsB) as Record<string, any> }));
       }
     }

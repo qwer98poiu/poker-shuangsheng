@@ -38,6 +38,8 @@ export interface MatchConfig {
   maxHands?: number;
   captureEvents?: boolean;
   onHand?: (ev: HandEvent) => void;
+  /** false = 跳过跟牌验牌（调用方保证跟牌合法）；领出与甩牌判据保留。 */
+  followVerify?: boolean;
 }
 
 export interface PlayHandOptions {
@@ -48,6 +50,8 @@ export interface PlayHandOptions {
   attackerLevel: number;
   isFirstHand: boolean;
   strategies: [Strategy, Strategy];
+  /** false = 跳过跟牌验牌（调用方保证跟牌合法）；默认 true。 */
+  followVerify?: boolean;
   /**
    * Override the declaration the reveal produced. Used by the NT arena, which
    * sweeps every seat × level over the same deal and always plays no-trump —
@@ -201,6 +205,7 @@ export function naturalDeclaration(
 /** Play one hand (小局) from a pre-shuffled deck. Returns the stat event. */
 export function playHand(opts: PlayHandOptions): HandEvent {
   const { deck, handIndex, declarerIdx, level, attackerLevel, isFirstHand, strategies } = opts;
+  const playOpts = { verifyFollow: opts.followVerify !== false };
 
   let state = createInitialState(makePlayers(), declarerIdx, level, false);
 
@@ -294,7 +299,7 @@ export function playHand(opts: PlayHandOptions): HandEvent {
 
     const beforePts = state.attackerPoints;
     const trickIndex = state.trickHistory.length;
-    const res = playCards(state, cp, cards);
+    const res = playCards(state, cp, cards, playOpts);
     if (res.forcedPlay) {
       opts.onThrowFailure?.({
         trickIndex,
@@ -306,10 +311,10 @@ export function playHand(opts: PlayHandOptions): HandEvent {
     } else if (res.error) {
       errors += 1; // 策略出了非法牌，引擎验牌回退
       const want = isLeading ? 1 : (state.trickPlays[0]?.cards.length ?? 1);
-      const fb = playCards(state, cp, player.hand.slice(0, want));
+      const fb = playCards(state, cp, player.hand.slice(0, want), playOpts);
       if (fb.error) {
         errors += 1;
-        const fb2 = playCards(state, cp, [player.hand[0]]);
+        const fb2 = playCards(state, cp, [player.hand[0]], playOpts);
         if (fb2.error) { aborted = true; abortPlayerIdx = cp; break; }
         state = fb2.state;
       } else {
@@ -415,6 +420,7 @@ export function playMatch(cfg: MatchConfig): MatchResult {
       deck, handIndex, declarerIdx, level, attackerLevel,
       isFirstHand: handIndex === 0,
       strategies: cfg.strategies,
+      followVerify: cfg.followVerify,
     });
     if (cfg.onHand) cfg.onHand(ev);
 

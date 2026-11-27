@@ -23,13 +23,14 @@ export function runPair(
   pairIndex: number,
   strategyA: Strategy,
   strategyB: Strategy,
+  followVerify = true,
 ): PairStats {
   const statsA = createStats();
   const statsB = createStats();
 
   for (const swapped of [false, true]) {
     const strategies: [Strategy, Strategy] = swapped ? [strategyB, strategyA] : [strategyA, strategyB];
-    const result = playMatch({ seed, pairIndex, strategies });
+    const result = playMatch({ seed, pairIndex, strategies, followVerify });
     addMatchOutcome(statsA, result.winnerTeam, swapped ? 1 : 0, result.finalLevels);
     addMatchOutcome(statsB, result.winnerTeam, swapped ? 0 : 1, result.finalLevels);
     for (const ev of result.events) {
@@ -47,11 +48,12 @@ export function runPairs(
   pairCount: number,
   strategyA: Strategy,
   strategyB: Strategy,
+  followVerify = true,
 ): PairStats {
   let accA = createStats();
   let accB = createStats();
   for (let k = pairStart; k < pairStart + pairCount; k++) {
-    const { statsA, statsB } = runPair(seed, k, strategyA, strategyB);
+    const { statsA, statsB } = runPair(seed, k, strategyA, strategyB, followVerify);
     accA = mergeStats(accA, statsA);
     accB = mergeStats(accB, statsB);
   }

@@ -108,6 +108,10 @@ Seeds 与记录：
    报告趋势与样本，**不扩大样本**。严格固定预算时用 `--min-deals = --max-deals`（逐次检查的 99% 是名义值）。
    判据：99% Wilson 下界 > 0.5。
 5. **A==B 冒烟**：先跑 `--strategy-a ai-latest --strategy-b ai-latest`，probe 的「实际改牌」必须为 0。
+6. **提速开关**：`--skip-follow-verify` 只允许出现在正式候选的大样本 run（全场景确认 / 正式 probe）；
+   粗筛（2500 副）与 pilot（1000/2500 副）**不得传**。它只跳过 `validateFollow`，领出与甩牌判据保留，
+   但会失去跟牌合法性的兜底；JSON 的 `meta.followVerify=false` 标明该结果。pilot 用不同 seed，
+   不能替代正式 seed 的合法性检查。
 
 ## 步骤
 
@@ -195,6 +199,7 @@ npm run arena:deal -- --min-deals 10000 --max-deals 20000 --seed <S3> \
 ```
 
 - 必须显式写 `--strategy-b`（默认值通常不是你要的基线）。
+- 大样本可加 `--skip-follow-verify` 提速；粗筛与 pilot 不要加（见口径第 6 条）。
 - 达到 `--min-deals` 后，受影响发牌显著即停；到 20000 未显著也停，不自行加样本。
 - `--workers` 可用；probe 统计跨 worker 合并，注意 worker 数一般不超过开发机物理核数。
 - 中断会写 `"partial": true` 的 JSON，probe 统计包含已跑部分；固定预算重跑用同一 seed。

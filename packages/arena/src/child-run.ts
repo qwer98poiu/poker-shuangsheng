@@ -25,6 +25,7 @@ interface Task {
 const seed = normalizeSeed(process.argv[2] ?? '');
 const strategyA = strategyByName(process.argv[3]);
 const strategyB = strategyByName(process.argv[4]);
+const followVerify = process.argv[5] !== '0';
 
 process.stdout.write(JSON.stringify({ type: 'ready' }) + '\n');
 
@@ -32,6 +33,6 @@ process.stdout.write(JSON.stringify({ type: 'ready' }) + '\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: 100 });
 rl.on('line', (line: string) => {
   const task = JSON.parse(line) as Task;
-  const { statsA, statsB } = runPairs(seed, task.pairStart, task.pairCount, strategyA, strategyB);
+  const { statsA, statsB } = runPairs(seed, task.pairStart, task.pairCount, strategyA, strategyB, followVerify);
   process.stdout.write(JSON.stringify({ id: task.id, statsA: toJSON(statsA), statsB: toJSON(statsB) }) + '\n');
 });

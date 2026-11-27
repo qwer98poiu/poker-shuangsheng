@@ -57,6 +57,8 @@ interface Args {
   probeModule?: string;
   /** 正式跑前的逐决策自检副数；0 = 跳过（仅调试用）。 */
   probeCheck: number;
+  /** 正式跑跳过跟牌验牌（只跳过 validateFollow）；粗筛/pilot 不应传。 */
+  skipFollowVerify: boolean;
 }
 
 function printUsage(): void {
@@ -81,6 +83,8 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 250
   --max-deals N        有效发牌数上限（单位：副），默认 10000
   --workers N          子进程数，默认 min(8, 物理核数)；1 = 进程内
+  --skip-follow-verify 正式大样本跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
+                       粗筛与 pilot 不应传，仅供正式跑提速
   --out PATH           结果 JSON 输出路径，默认 results/deal-arena-<时间>.json
   --no-json            不导出 JSON
   -h, --help           显示帮助
@@ -113,6 +117,7 @@ function parseArgs(argv: string[]): Args {
     noJson: false,
     untilSignificant: false,
     probeCheck: 200,
+    skipFollowVerify: false,
   };
   let minDealsGiven = false;
   let probeCheckGiven = false;
@@ -133,6 +138,7 @@ function parseArgs(argv: string[]): Args {
       case '--no-json': args.noJson = true; break;
       case '--probe-module': args.probeModule = val(argv, i, a); i++; break;
       case '--probe-check': args.probeCheck = parseInt(val(argv, i, a), 10); probeCheckGiven = true; i++; break;
+      case '--skip-follow-verify': args.skipFollowVerify = true; break;
       case '-h': case '--help': printUsage(); process.exit(0); break;
       default: throw new Error(`未知参数: ${a}（--help 查看用法）`);
     }
@@ -168,6 +174,10 @@ async function main(): Promise<void> {
   const stratA = strategyByName(args.strategyA);
   const stratB = strategyByName(args.strategyB);
 
+  if (args.skipFollowVerify) {
+    console.log('⚠️ 跟牌验牌已关闭（只跳过 validateFollow）；粗筛/pilot 应保留验牌，此结果用于正式大样本提速。');
+  }
+
   let probe: ProbeModule | undefined;
   if (args.probeModule) {
     try {
@@ -185,6 +195,7 @@ async function main(): Promise<void> {
       seed: args.seed, dealCount: args.probeCheck, levels: args.levels,
       strategyA: stratA, strategyB: stratB,
       declarerSeats: args.declarerSeats, probe,
+      followVerify: !args.skipFollowVerify,
     });
     console.log(`  自检 ${checkStats.comparisons} 个决策：真阳性 ${checkStats.truePositive}，`
       + `假阳性 ${checkStats.falsePositive}，假阴性 ${checkStats.falseNegative}`);
@@ -222,6 +233,7 @@ async function main(): Promise<void> {
         [
           String(args.seed), args.strategyA, args.strategyB, levelsArg,
           args.declarerSeats.join(','), args.probeModule ?? '',
+          args.skipFollowVerify ? '0' : '1',
         ],
         { describeTask: t => `发牌 ${t.dealStart}..${t.dealStart + t.dealCount - 1}` },
       )
@@ -283,6 +295,7 @@ async function main(): Promise<void> {
         createdAt: new Date().toISOString(), partial,
         probeModule: args.probeModule ?? null,
         probeCheckDeals: probe ? args.probeCheck : 0,
+        followVerify: !args.skipFollowVerify,
       },
       outcome: {
         verdict, leader: state.outcome.leader, significant: state.outcome.significant,
@@ -342,7 +355,7 @@ async function main(): Promise<void> {
             .then(m => dealStatsFromJSON(m.stats as Record<string, any>))
         : Promise.resolve(runDealDeals(
             args.seed, dealStart, dealCount, args.levels, stratA, stratB,
-            args.declarerSeats, probe,
+            args.declarerSeats, probe, !args.skipFollowVerify,
           )),
       elapsedMs: () => Date.now() - t0,
       lines,

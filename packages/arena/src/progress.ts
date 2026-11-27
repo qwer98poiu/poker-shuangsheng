@@ -77,6 +77,8 @@ export interface CheckpointMeta {
   untilSignificant: boolean;
   maxMatches: number;
   stepMatches: number;
+  /** false = 本次正式跑跳过了跟牌验牌（--skip-follow-verify）。 */
+  followVerify: boolean;
   startedAt: string;
 }
 

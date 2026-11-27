@@ -57,6 +57,7 @@ describe('buildCheckpointDoc', () => {
       untilSignificant: false,
       maxMatches: 100_000,
       stepMatches: 1000,
+      followVerify: true,
       startedAt: '2026-08-02T02:00:00.000Z',
     };
     const doc = buildCheckpointDoc(meta, 1500, { handsPlayed: 100 }, { handsPlayed: 100 }, '2026-08-02T02:05:00.000Z') as any;

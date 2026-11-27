@@ -183,6 +183,8 @@ export interface DealRunConfig {
   declarerSeats?: readonly DeclarerIdx[];
   /** 可选 probe 条件：只统计命中且 A 实际改牌的发牌/三元组。 */
   probe?: ProbeModule;
+  /** false = 跳过跟牌验牌（调用方保证跟牌合法）；领出与甩牌判据保留。 */
+  followVerify?: boolean;
 }
 
 export interface DealSweepOptions extends DealRunConfig {
@@ -288,12 +290,15 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
       };
       const eventAB = playHand({
         ...base, strategies: strategiesForLeg(declarerIdx, 'AB', stratA, o.strategyB),
+        followVerify: o.followVerify,
       });
       const eventBA = playHand({
         ...base, strategies: strategiesForLeg(declarerIdx, 'BA', stratA, o.strategyB),
+        followVerify: o.followVerify,
       });
       const eventBB = playHand({
         ...base, strategies: strategiesForLeg(declarerIdx, 'BB', stratA, o.strategyB),
+        followVerify: o.followVerify,
       });
 
       let settledHands = 0;
@@ -678,6 +683,7 @@ export function runDealDeals(
   strategyB: Strategy,
   declarerSeats: readonly DeclarerIdx[] = DEFAULT_DECLARER_SEATS,
   probe?: ProbeModule,
+  followVerify = true,
 ): DealStats {
   const acc = createDealStats(levels, declarerSeats);
   // 顺序流：先快进到 dealStart，再连续取牌；与逐 dealIndex 重放等价。
@@ -686,7 +692,7 @@ export function runDealDeals(
   for (let k = dealStart; k < dealStart + dealCount; k++) {
     addDealSweep(acc, runDealSweep({
       seed, dealIndex: k, deck: nextDeck(), levels, strategyA, strategyB,
-      declarerSeats, probe,
+      declarerSeats, probe, followVerify,
     }));
   }
   return acc;
