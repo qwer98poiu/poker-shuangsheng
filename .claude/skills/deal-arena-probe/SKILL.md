@@ -83,6 +83,13 @@ Seeds 与记录：
 
 - `arena:deal --probe-module PATH`：A 侧包装器只在 `hit(decision)` 命中时再调用 B 并比较牌；
   只有「实际改牌」的发牌/三元组进入 probe 统计。
+- **单腿短路**（probe 模式下默认开启，`--no-skip-legs` 关闭）：每（副, 等级, 庄位）先打 `[B,B]`，
+  沿这条轨迹对两个奇偶座位影子调用 A：领出/跟牌只在 `hit` 命中时比较，**亮主与扣底无条件比较**。
+  影子判定未改牌的腿直接用 `[B,B]` 的事件合成平局，不再真打 `[A,B]`/`[B,A]`；改牌的腿照常真打。
+  `probe.hits/changedDecisions` 与不短路时同口径；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
+  `stats.skippedLegs/skippedTriples` 记合成量。合成腿与真打逐字段相同，统计口径不变。
+  **代价**：跳过判定依赖条件无假阴性——条件漏掉的改牌会把非平局静默记成平局（不只是样本偏小）。
+  因此短路开启时 `--probe-check 0` 会被拒绝。
 - 早停：达到 `--min-deals` 后，若受影响发牌的 99% Wilson 下界 > 0.5，样本阶梯提前停止。
   这是 leader 口径——B 领先也会停（有害改动无需继续），报告与采纳前必须检查 `leader === 'A'`
   或直接算 A 的分数。
@@ -92,6 +99,9 @@ Seeds 与记录：
   - 假阳性：命中但同牌（无害，只说明条件偏宽）
   - 真阴性
   假阴性 > 0 时 arena 打印样例并以非零码退出。
+- `--probe-check` 同时做**影子真打校验**（短路开启时）：自检不短路、全部真打，逐三元组断言
+  「影子判等价的腿 ⇒ 真打事件与 `[B,B]` 逐字段一致」。输出 `短路校验：影子等价 X 条腿，真打不一致 0`，
+  不一致 > 0 时打印样例并以非零码退出。
 - probe 统计跨 worker 合并，最终写入结果 JSON 的 `probe` 字段，并在控制台打印：
   命中 / 实际改牌 / 受影响发牌与三元组 / A-B-平 / 发牌 p̂ 与 99% Wilson 下界 / 三元组胜率 / 均值 tier、pts。
   三元组的 99% Wilson 也会打印，但仅作诊断——三元组之间不独立，不是显著性单位。
@@ -103,6 +113,7 @@ Seeds 与记录：
 1. **基线**：写进 Changelog 的数据必须用该提交在 main 上的**父提交**作 B；合成基线（A 去掉某处改动）
    只用于探索，Changelog 不写，或明确标注不可从 main 复现。
 2. **覆盖**：一个提交里有多处行为改动时，条件必须覆盖全部改动的并集；窄条件会把真实改牌漏掉（假阴性）。
+   短路开启时这条是**正确性**要求：漏掉的改牌会让影子把那条腿合成平局，而不只是缩小样本。
 3. **只统计实际改牌**：A/B/平在受影响发牌/三元组上算；**显著性只对受影响发牌**（发牌是独立单位；三元组共享牌局，不独立）。全量 arena 的数字是另一个口径，别混用。
 4. **固定预算**：正式 probe `--min-deals 10000 --max-deals 20000`，到上限即停；未显著但有趋势时
    报告趋势与样本，**不扩大样本**。严格固定预算时用 `--min-deals = --max-deals`（逐次检查的 99% 是名义值）。
@@ -185,9 +196,11 @@ npm run arena:deal -- --min-deals 250 --max-deals 250 --seed 0x... \
 ```
 
 - 假阴性必须为 0；有样例会打印发牌号、墩、座位、手牌与 A/B 出牌。
+- 短路开启时还会打印 `短路校验：影子等价 X 条腿，真打不一致 0`；不一致 > 0 说明影子判定错了，
+  不能用这次正式跑。想先确认短路开销/行为可用 `--no-skip-legs` 跑同一 seed 做差分（统计应逐项相同）。
 - `--probe-check 600` 在 6 级下约 100 个牌组；小 pilot（1000 副）用 `--probe-check 1000`。
 - 自检前缀没碰到稀有分支不代表覆盖：必要时加大 `--probe-check N`，或先看命中数。
-- `--probe-check 0` 只用于调试，正式测量不要跳过。
+- `--probe-check 0` 只用于调试，正式测量不要跳过；短路开启时会被直接拒绝。
 
 ### 6. 正式跑（10k–20k，允许早停）
 
@@ -217,7 +230,10 @@ Probe: /tmp/poker-probe-xxx.ts (name)
   均值 tierNorthStar …  ptsNorthStar …
 ```
 
-JSON 的 `probe` 字段同时含 `check`（自检计数与假阴性样例）与 `dealSignificance` / `tripleSignificance`。
+JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影子校验
+`shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`。
+`stats.skippedLegs/skippedTriples` 是短路合成量；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
+不能再用「handPlayed = 3 × 三元组」反推三元组数。
 `tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组胜率。
 `dealSignificance.pHat` 与 `ciLower` 是 **leader** 口径；要报告「A 是否更好」，用
 `p̂_aff = (dealA + 0.5*dealDraw) / affectedDeals` 与 `leader` 一起判断。
@@ -254,6 +270,9 @@ JSON 的 `probe` 字段同时含 `check`（自检计数与假阴性样例）与 
 - **多改动提交**：例如同时含「能盖过才出最大」和「按结构选牌」时，条件要覆盖两者；
   只写「盖不过分支」会漏掉前者（假阴性）。
 - **`--probe-check` 必要但不充分**：它只检查前 N 副；稀有分支可能没出现。看命中数，必要时加大 N。
+- **短路把假阴性的后果放大了**：不短路时条件漏判只是样本偏小；短路开启时，漏判的改牌会让影子
+  把非平局合成为平局，静默写进全量统计。条件要「宁可宽」；`shadowMismatches > 0` 或 pilot 里
+  `--no-skip-legs` 差分出现统计差异时，先修条件再跑正式。
 - **临时注册会导致 typecheck 报 TS6059**：arena 的 `rootDir` 不覆盖 engine 源码；这是临时状态，别提交。
 - **默认 `--strategy-b` 不是你的基线**：必须显式指定。
 - **A==B 冒烟**：实际改牌必须为 0，否则说明条件/包装器有问题。
