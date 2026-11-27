@@ -25,7 +25,7 @@ import {
 } from './deal-ladder.js';
 import type { DealLadderState } from './deal-ladder.js';
 import { DEFAULT_LEVELS, parseLevels } from './levels.js';
-import { loadProbeModule, probeSignificance } from './probe.js';
+import { canShadowLegs, loadProbeModule, probeSignificance } from './probe.js';
 import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
 
@@ -59,6 +59,8 @@ interface Args {
   probeCheck: number;
   /** 正式跑跳过跟牌验牌（只跳过 validateFollow）；粗筛/pilot 不应传。 */
   skipFollowVerify: boolean;
+  /** probe 短路：影子判定未改牌的腿直接合成 [B,B]（默认开启；此开关关闭它）。 */
+  noSkipLegs: boolean;
 }
 
 function printUsage(): void {
@@ -76,8 +78,9 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --strategy-b NAME    策略 B，默认 ai-1122
   --probe-module PATH  启用 probe：临时模块导出 hit(decision) => boolean，
                        只统计条件命中且 A 实际改牌的发牌/三元组
-  --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0；
-                       默认 200，0 = 跳过（仅调试用）
+  --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0，
+                       并真打校验影子等价；默认 200，短路开启时不能为 0
+  --no-skip-legs       probe 短路关闭：影子判定等价的腿也照常真打（默认开启短路）
   --min-deals N        起跑有效发牌数下限，默认 2500
   --until-significant  不设最小样本：任一次检查显著即停（与 --min-deals 互斥）
   --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 250
@@ -118,6 +121,7 @@ function parseArgs(argv: string[]): Args {
     untilSignificant: false,
     probeCheck: 200,
     skipFollowVerify: false,
+    noSkipLegs: false,
   };
   let minDealsGiven = false;
   let probeCheckGiven = false;
@@ -139,6 +143,7 @@ function parseArgs(argv: string[]): Args {
       case '--probe-module': args.probeModule = val(argv, i, a); i++; break;
       case '--probe-check': args.probeCheck = parseInt(val(argv, i, a), 10); probeCheckGiven = true; i++; break;
       case '--skip-follow-verify': args.skipFollowVerify = true; break;
+      case '--no-skip-legs': args.noSkipLegs = true; break;
       case '-h': case '--help': printUsage(); process.exit(0); break;
       default: throw new Error(`未知参数: ${a}（--help 查看用法）`);
     }
@@ -157,6 +162,10 @@ function parseArgs(argv: string[]): Args {
   }
   if (!Number.isInteger(args.probeCheck) || args.probeCheck < 0) {
     throw new Error('--probe-check 必须 ≥ 0');
+  }
+  if (args.probeModule && !args.noSkipLegs && args.probeCheck === 0) {
+    throw new Error('probe 短路开启时 --probe-check 不能为 0（否则没有真打校验）；'
+      + '用 --no-skip-legs 关闭短路，或给 --probe-check N');
   }
   return args;
 }
@@ -188,6 +197,12 @@ async function main(): Promise<void> {
       return;
     }
   }
+  const shadowCapable = canShadowLegs(stratA, stratB);
+  const skipLegs = probe !== undefined && !args.noSkipLegs && shadowCapable;
+  if (probe && !args.noSkipLegs && !shadowCapable) {
+    console.log('⚠️ 短路已关闭：A/B 的 revealsOnlyWhenEffective 不一致（亮主调用时机不同）。');
+  }
+
   let checkStats: ProbeCheckStats | null = null;
   if (probe && args.probeCheck > 0) {
     console.log(`\nProbe 自检：前 ${args.probeCheck} 副逐决策对比 A/B…`);
@@ -196,6 +211,7 @@ async function main(): Promise<void> {
       strategyA: stratA, strategyB: stratB,
       declarerSeats: args.declarerSeats, probe,
       followVerify: !args.skipFollowVerify,
+      verifyShadow: skipLegs,
     });
     console.log(`  自检 ${checkStats.comparisons} 个决策：真阳性 ${checkStats.truePositive}，`
       + `假阳性 ${checkStats.falsePositive}，假阴性 ${checkStats.falseNegative}`);
@@ -210,6 +226,20 @@ async function main(): Promise<void> {
       process.exit(1);
       return;
     }
+    if (skipLegs) {
+      console.log(`  短路校验：影子等价 ${checkStats.shadowChecks} 条腿，`
+        + `真打不一致 ${checkStats.shadowMismatches}`);
+      if (checkStats.shadowMismatches > 0) {
+        for (const e of checkStats.shadowExamples) {
+          console.log(`  ✗ 发牌 ${e.dealIndex} 等级 ${e.level} P${e.declarerIdx} ${e.leg}`
+            + ` 真打 [${e.actual}] vs 期望 [${e.expected}]`);
+        }
+        console.error(`❌ 影子短路校验失败：${checkStats.shadowMismatches} 条腿`
+          + '影子判等价但真打与 [B,B] 不一致；不要用带短路的正式跑。');
+        process.exit(1);
+        return;
+      }
+    }
   } else if (probe) {
     console.log('⚠️ 已跳过 probe 自检（--probe-check 0）；条件可能漏判。');
   }
@@ -222,6 +252,9 @@ async function main(): Promise<void> {
     : `轮转 ${args.declarerSeats.map(s => `P${s}`).join(',')}`;
   console.log(`Deal 竞技场  seed=${args.seed}`);
   console.log(`A: ${args.strategyA}  B: ${args.strategyB}  workers=${args.workers}`);
+  if (probe) {
+    console.log(`probe 短路: ${skipLegs ? '开（影子判定未改牌的腿合成 [B,B]）' : '关'}`);
+  }
   console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}`);
   console.log(args.untilSignificant
     ? `样本阶梯: 不设最小样本，任一次检查显著即停；上限 ${args.maxDeals} 副\n`
@@ -233,7 +266,7 @@ async function main(): Promise<void> {
         [
           String(args.seed), args.strategyA, args.strategyB, levelsArg,
           args.declarerSeats.join(','), args.probeModule ?? '',
-          args.skipFollowVerify ? '0' : '1',
+          args.skipFollowVerify ? '0' : '1', skipLegs ? '1' : '0',
         ],
         { describeTask: t => `发牌 ${t.dealStart}..${t.dealStart + t.dealCount - 1}` },
       )
@@ -296,6 +329,7 @@ async function main(): Promise<void> {
         probeModule: args.probeModule ?? null,
         probeCheckDeals: probe ? args.probeCheck : 0,
         followVerify: !args.skipFollowVerify,
+        skipLegs,
       },
       outcome: {
         verdict, leader: state.outcome.leader, significant: state.outcome.significant,
@@ -332,6 +366,11 @@ async function main(): Promise<void> {
       console.log(`  均值 tierNorthStar ${(sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0).toFixed(3)}  `
         + `ptsNorthStar ${(sig.tripleN > 0 ? p.ptsSum / sig.tripleN : 0).toFixed(2)}`);
     }
+    if (skipLegs) {
+      console.log(`\nprobe 短路：跳过 ${state.acc.skippedLegs} 条腿`
+        + `（涉及 ${state.acc.skippedTriples}/${state.acc.overall.outcome.n} 个三元组），`
+        + '均按 [B,B] 记平局；handsPlayed 只计实际执行的腿。');
+    }
   };
 
   // SIGINT 优雅退出：先打印部分报告 + JSON，再退出，不丢数据。
@@ -355,7 +394,7 @@ async function main(): Promise<void> {
             .then(m => dealStatsFromJSON(m.stats as Record<string, any>))
         : Promise.resolve(runDealDeals(
             args.seed, dealStart, dealCount, args.levels, stratA, stratB,
-            args.declarerSeats, probe, !args.skipFollowVerify,
+            args.declarerSeats, probe, !args.skipFollowVerify, skipLegs,
           )),
       elapsedMs: () => Date.now() - t0,
       lines,

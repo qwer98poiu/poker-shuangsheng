@@ -49,6 +49,7 @@ function addDeal(acc: ReturnType<typeof createDealStats>, triples: Triple[], dea
     dealIndex, triples,
     handsPlayed: triples.length * 3, abortedHands: 0, settledHands: 0,
     settledByBanker: 0, settledByAttacker: 0, tricksPlayed: triples.length * 48,
+    skippedLegs: 0, skippedTriples: 0,
   };
   addDealSweep(acc, res);
 }

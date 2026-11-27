@@ -39,9 +39,9 @@ import type { TierBucket } from './tier.js';
 import { emptyPaired, addPaired, mergePaired } from './intervals.js';
 import type { PairedBucket } from './intervals.js';
 import {
-  ProbeTracker, emptyProbeStats, mergeProbeStats,
+  LegShadowTracker, ProbeTracker, canShadowLegs, emptyProbeStats, mergeProbeStats,
 } from './probe.js';
-import type { ProbeModule, ProbeStats } from './probe.js';
+import type { LegShadowStats, ProbeModule, ProbeStats } from './probe.js';
 
 export const ALL_DECLARER_SEATS: readonly DeclarerIdx[] = [0, 1, 2, 3];
 /** 默认固定 P0 坐庄：每副每等级 1 个三元组，等手数下有 4 倍独立发牌。 */
@@ -97,6 +97,8 @@ export interface Triple {
   eventBB: HandEvent;
   /** 该三元组里已结算的中止腿数。 */
   settledHands: number;
+  /** probe 影子判定；未启用 probe 或短路/校验时为 undefined。 */
+  shadow?: { ab: LegShadowStats; ba: LegShadowStats };
 }
 
 export type ScenarioSuit = 'overall' | 'suited' | 'nt';
@@ -185,6 +187,23 @@ export interface DealRunConfig {
   probe?: ProbeModule;
   /** false = 跳过跟牌验牌（调用方保证跟牌合法）；领出与甩牌判据保留。 */
   followVerify?: boolean;
+  /**
+   * probe 短路：影子判定未改牌的腿直接合成 [B,B] 的结果（需要 probe）。
+   * 依赖 probe 条件无假阴性，正式跑前必须有 --probe-check 真打校验。
+   */
+  skipLegs?: boolean;
+  /** 校验模式：不短路，但把影子判定随三元组返回（probe-check 真打校验用）。 */
+  verifyShadow?: boolean;
+  /**
+   * 影子判定里 A 面用的策略；默认 strategyA。probe-check 传原始 A，
+   * 避免影子调用触发自检 wrapper 的重复计数。
+   */
+  shadowStrategyA?: Strategy;
+  /**
+   * 影子判定用的条件模块；默认 probe。probe-check 单独传入，
+   * 避免为了影子而启用真实腿上的 ProbeTracker（会重复计数自检比较）。
+   */
+  shadowProbe?: ProbeModule;
 }
 
 export interface DealSweepOptions extends DealRunConfig {
@@ -199,12 +218,17 @@ export interface DealSweepOptions extends DealRunConfig {
 export interface DealSweepResult {
   dealIndex: number;
   triples: Triple[];
+  /** 实际执行的腿数（短路合成的腿不计入）。 */
   handsPlayed: number;
   abortedHands: number;
   settledHands: number;
   settledByBanker: number;
   settledByAttacker: number;
   tricksPlayed: number;
+  /** 被短路合成为 [B,B] 结果的腿数。 */
+  skippedLegs: number;
+  /** 至少有一条腿被短路的三元组数。 */
+  skippedTriples: number;
   /** probe 计数；未启用时为 undefined（测试里的合成结果也可省略）。 */
   probe?: ProbeStats;
 }
@@ -264,11 +288,30 @@ function emptySweep(dealIndex: number): DealSweepResult {
     dealIndex, triples: [],
     handsPlayed: 0, abortedHands: 0, settledHands: 0,
     settledByBanker: 0, settledByAttacker: 0, tricksPlayed: 0,
+    skippedLegs: 0, skippedTriples: 0,
     probe: emptyProbeStats(),
   };
 }
 
-/** 跑一副牌的全部等级、配置庄位、三腿。同一副牌只发一次。 */
+/** 把一条实际执行的腿计入执行量诊断。 */
+function countPlayedHand(out: DealSweepResult, ev: HandEvent): void {
+  out.handsPlayed += 1;
+  out.tricksPlayed += ev.tricksPlayed;
+  if (!ev.aborted) return;
+  out.abortedHands += 1;
+  if (!ev.settled) return;
+  out.settledHands += 1;
+  if (ev.abortCause === 'banker') out.settledByBanker += 1;
+  else out.settledByAttacker += 1;
+}
+
+/**
+ * 跑一副牌的全部等级、配置庄位。每个三元组先打 [B,B]（公共基准），再打 [A,B]/[B,A]。
+ *
+ * probe 短路（`skipLegs`）时，[B,B] 的同一趟还兼任影子对局：按座位奇偶把每个决策归到
+ * AB/BA 的 A 面，在 BB 状态上调用 A 与 B 比较。判定未改牌的腿直接用 [B,B] 的事件合成，
+ * 不实际执行——等价前提见 `LegShadowTracker`。
+ */
 export function runDealSweep(o: DealSweepOptions): DealSweepResult {
   const deck = o.deck ?? deckForHand(o.seed, 0, o.dealIndex);
   const declarerSeats = o.declarerSeats ?? DEFAULT_DECLARER_SEATS;
@@ -276,8 +319,14 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
   const out = emptySweep(o.dealIndex);
   const probeStats = emptyProbeStats();
   out.probe = probeStats;
-  const tracker = o.probe ? new ProbeTracker(o.probe, o.strategyB, probeStats) : null;
-  const stratA = tracker ? tracker.wrap(o.strategyA) : o.strategyA;
+  const probe = o.probe;
+  const shadowProbe = o.shadowProbe ?? probe;
+  const shadowA = o.shadowStrategyA ?? o.strategyA;
+  // 影子的亮主调用时机必须与真打一致；不一致时退化为完整三腿（不短路）。
+  const shadowEnabled = shadowProbe !== undefined
+    && (o.skipLegs === true || o.verifyShadow === true)
+    && canShadowLegs(shadowA, o.strategyB);
+  const skipLegs = shadowEnabled && probe !== undefined && o.skipLegs === true;
   /** 本副所有三元组的胜负（不受是否改牌影响），供发牌多数决。 */
   let allTripleA = 0;
   let allTripleB = 0;
@@ -288,45 +337,54 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
       const base = {
         deck, handIndex: level, declarerIdx, level, attackerLevel: level, isFirstHand: false,
       };
-      const eventAB = playHand({
-        ...base, strategies: strategiesForLeg(declarerIdx, 'AB', stratA, o.strategyB),
-        followVerify: o.followVerify,
-      });
-      const eventBA = playHand({
-        ...base, strategies: strategiesForLeg(declarerIdx, 'BA', stratA, o.strategyB),
-        followVerify: o.followVerify,
-      });
+      const shadow = shadowEnabled
+        ? new LegShadowTracker(shadowProbe!, shadowA, declarerIdx)
+        : null;
       const eventBB = playHand({
-        ...base, strategies: strategiesForLeg(declarerIdx, 'BB', stratA, o.strategyB),
+        ...base,
+        strategies: strategiesForLeg(declarerIdx, 'BB', o.strategyA, shadow ? shadow.wrap(o.strategyB) : o.strategyB),
         followVerify: o.followVerify,
       });
+      countPlayedHand(out, eventBB);
 
-      let settledHands = 0;
-      for (const ev of [eventAB, eventBA, eventBB]) {
-        out.handsPlayed += 1;
-        if (ev.aborted) {
-          out.abortedHands += 1;
-          if (ev.settled) {
-            settledHands += 1;
-            out.settledHands += 1;
-            if (ev.abortCause === 'banker') out.settledByBanker += 1;
-            else out.settledByAttacker += 1;
-          }
+      const playLeg = (leg: 'AB' | 'BA'): { ev: HandEvent; changed: boolean; skipped: boolean } => {
+        if (skipLegs && shadow && shadow.clean(leg)) {
+          // 合成腿没有 A 的真实决策：用影子沿 BB 轨迹的命中数补齐 probe.hits 口径，
+          // 使同一 seed 的 hits/changedDecisions 与不短路时一致（changed 恒为 0）。
+          probeStats.hits += shadow.hits(leg);
+          return { ev: { ...eventBB }, changed: false, skipped: true };
         }
-        out.tricksPlayed += ev.tricksPlayed;
-      }
+        const tracker = probe ? new ProbeTracker(probe, o.strategyB, probeStats) : null;
+        const stratA = tracker ? tracker.wrap(o.strategyA) : o.strategyA;
+        const ev = playHand({
+          ...base, strategies: strategiesForLeg(declarerIdx, leg, stratA, o.strategyB),
+          followVerify: o.followVerify,
+        });
+        return { ev, changed: tracker?.takeChanged() ?? false, skipped: false };
+      };
 
-      const metrics = tripleMetrics(eventAB.finalPts, eventBA.finalPts, eventBB.finalPts);
+      const ab = playLeg('AB');
+      const ba = playLeg('BA');
+      if (!ab.skipped) countPlayedHand(out, ab.ev);
+      if (!ba.skipped) countPlayedHand(out, ba.ev);
+      if (ab.skipped) out.skippedLegs += 1;
+      if (ba.skipped) out.skippedLegs += 1;
+      if (ab.skipped || ba.skipped) out.skippedTriples += 1;
+
+      const metrics = tripleMetrics(ab.ev.finalPts, ba.ev.finalPts, eventBB.finalPts);
+      const settledHands = [ab.ev, ba.ev, eventBB]
+        .filter(ev => ev.aborted && ev.settled).length;
       out.triples.push({
         level, declarerIdx,
-        ab: eventAB.finalPts, ba: eventBA.finalPts, bb: eventBB.finalPts,
-        metrics, eventAB, eventBA, eventBB, settledHands,
+        ab: ab.ev.finalPts, ba: ba.ev.finalPts, bb: eventBB.finalPts,
+        metrics, eventAB: ab.ev, eventBA: ba.ev, eventBB, settledHands,
+        shadow: shadow ? { ab: { ...shadow.ab }, ba: { ...shadow.ba } } : undefined,
       });
 
       if (metrics.tierNorthStar > 0) allTripleA += 1;
       else if (metrics.tierNorthStar < 0) allTripleB += 1;
 
-      if (tracker?.takeChanged()) {
+      if (ab.changed || ba.changed) {
         sweepChanged = true;
         probeStats.affectedTriples += 1;
         if (metrics.tierNorthStar > 0) probeStats.tripleA += 1;
@@ -404,6 +462,10 @@ export interface DealStats {
   settledByBanker: number;
   settledByAttacker: number;
   tricksPlayed: number;
+  /** 被短路合成 [B,B] 结果的腿数（仅 probe 短路时非零）。 */
+  skippedLegs: number;
+  /** 至少有一条腿被短路的三元组数。 */
+  skippedTriples: number;
 }
 
 const emptySplit = (): DealSplitStats => ({
@@ -464,6 +526,8 @@ export function createDealStats(
     settledByBanker: 0,
     settledByAttacker: 0,
     tricksPlayed: 0,
+    skippedLegs: 0,
+    skippedTriples: 0,
   };
 }
 
@@ -626,6 +690,8 @@ export function addDealSweep(acc: DealStats, res: DealSweepResult): void {
   acc.settledByBanker += res.settledByBanker;
   acc.settledByAttacker += res.settledByAttacker;
   acc.tricksPlayed += res.tricksPlayed;
+  acc.skippedLegs += res.skippedLegs;
+  acc.skippedTriples += res.skippedTriples;
 
   const triples = res.triples;
   if (triples.length === 0) return; // 理论上不会：keep 的等级总会产出 4 个三元组
@@ -684,6 +750,7 @@ export function runDealDeals(
   declarerSeats: readonly DeclarerIdx[] = DEFAULT_DECLARER_SEATS,
   probe?: ProbeModule,
   followVerify = true,
+  skipLegs = false,
 ): DealStats {
   const acc = createDealStats(levels, declarerSeats);
   // 顺序流：先快进到 dealStart，再连续取牌；与逐 dealIndex 重放等价。
@@ -692,7 +759,7 @@ export function runDealDeals(
   for (let k = dealStart; k < dealStart + dealCount; k++) {
     addDealSweep(acc, runDealSweep({
       seed, dealIndex: k, deck: nextDeck(), levels, strategyA, strategyB,
-      declarerSeats, probe, followVerify,
+      declarerSeats, probe, followVerify, skipLegs,
     }));
   }
   return acc;
@@ -783,6 +850,8 @@ export function mergeDealStats(a: DealStats, b: DealStats): DealStats {
     settledByBanker: a.settledByBanker + b.settledByBanker,
     settledByAttacker: a.settledByAttacker + b.settledByAttacker,
     tricksPlayed: a.tricksPlayed + b.tricksPlayed,
+    skippedLegs: a.skippedLegs + b.skippedLegs,
+    skippedTriples: a.skippedTriples + b.skippedTriples,
   };
 }
 
@@ -909,6 +978,8 @@ export function dealStatsToJSON(
     settledByBanker: s.settledByBanker,
     settledByAttacker: s.settledByAttacker,
     tricksPlayed: s.tricksPlayed,
+    skippedLegs: s.skippedLegs,
+    skippedTriples: s.skippedTriples,
   };
 }
 
@@ -955,5 +1026,7 @@ export function dealStatsFromJSON(j: Record<string, any>): DealStats {
     settledByBanker: j.settledByBanker,
     settledByAttacker: j.settledByAttacker,
     tricksPlayed: j.tricksPlayed,
+    skippedLegs: j.skippedLegs ?? 0,
+    skippedTriples: j.skippedTriples ?? 0,
   };
 }

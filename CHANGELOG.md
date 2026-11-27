@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-27 22:12
+
+### Deal 竞技场 probe 短路：影子判定未改牌的腿不再真打
+
+**问题**：probe 跑对每个（副, 等级, 庄位）都完整打 [A,B]、[B,A]、[B,B] 三腿，但 probe 只统计 A 实际改牌的决策——绝大多数发牌上 A 与 B 的决策完全相同，两条改动腿的结果必然等于 [B,B]，却仍要付出两局完整模拟与两倍 B 决策。
+
+**修复**：每个三元组先打 [B,B]，并让这条真打轨迹兼任影子对局：按座位奇偶把每个决策归到 AB/BA 的 A 面，领出/跟牌只在 probe 条件命中时调用 A 比较，亮主与扣底无条件比较（它们不在条件模块语义内，不比较无法保证等价）。影子判定无差异的腿直接用 [B,B] 的事件合成平局，不再真打；有差异的腿照常真打并进入 probe 统计。probe 口径不变：合成腿的命中数由影子补齐，同一 seed 的 `hits/changedDecisions/affectedDeals/affectedTriples` 与不短路逐项相同。执行量单独记录：`handsPlayed/tricksPlayed` 只计实际执行的腿，新增 `stats.skippedLegs/skippedTriples`。短路在 probe 模式下默认开启，`--no-skip-legs` 关闭；A/B 的 `revealsOnlyWhenEffective` 不一致（亮主调用时机不同）时自动退化。`--probe-check` 在短路开启时不再允许 0：自检本身不短路、全部真打，逐三元组断言「影子判等价 ⇒ 真打事件与 [B,B] 逐字段一致」，不一致打印样例并非零退出。条件是正确性前提——条件漏判会把非平局静默记成平局，`deal-arena-probe` skill 已同步。
+
+同 seed（`0x5`、1000 副、6 级、固定 P0、4 workers、A=B=ai-latest、命中所有决策的条件，即全部腿可合成）短路开 34.3s、关 56.8s（−39.6%）；两次的统计字段（除执行量）逐项相同，probe 统计逐字节相同。另以 A=ai-latest、B=ai-1122、同一条件跑 50 副：有 47 个改牌决策、33 个受影响三元组，短路与不短路的统计与 probe 数字仍逐项相同。
+
+**新增 8 项测试**（leg-skip.test.ts：新增 8 项），引擎 291 项 + ai 1134 项 + arena 261 项 + CLI 87 项 + client 201 项 = 1974 项通过。
+
+- **影响文件**：`packages/arena/src/probe.ts`、`packages/arena/src/deal-arena.ts`、`packages/arena/src/probe-check.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/deal-child-run.ts`、`packages/arena/src/__tests__/leg-skip.test.ts`（新）、`packages/arena/src/__tests__/deal-arena.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`
+
 ## 2026-11-27 20:15
 
 ### 竞技场可选跳过跟牌验牌（正式大样本提速）

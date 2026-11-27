@@ -3,8 +3,8 @@
  * to stdout, then loops. Exits when stdin closes.
  *
  * 启动方式见 deal-run.ts 的 ChildPool.create（同一个 node + tsx loader，不经 npx），
- * 参数为 <seed> <strategyA> <strategyB> <levelsCsv> <declarerSeatsCsv> <probeModule>；
- * 任务为发牌区间 { dealStart, dealCount }。
+ * 参数为 <seed> <strategyA> <strategyB> <levelsCsv> <declarerSeatsCsv> <probeModule>
+ * <followVerify> <skipLegs>；任务为发牌区间 { dealStart, dealCount }。
  */
 import readline from 'node:readline';
 import { runDealDeals, dealStatsToJSON, parseDeclarerSeats } from './deal-arena.js';
@@ -30,6 +30,7 @@ async function main(): Promise<void> {
   const probe: ProbeModule | undefined = probePath
     ? await loadProbeModule(probePath) : undefined;
   const followVerify = process.argv[8] !== '0';
+  const skipLegs = process.argv[9] === '1';
 
   process.stdout.write(JSON.stringify({ type: 'ready' }) + '\n');
 
@@ -39,7 +40,7 @@ async function main(): Promise<void> {
     const task = JSON.parse(line) as Task;
     const stats = runDealDeals(
       seed, task.dealStart, task.dealCount, levels, strategyA, strategyB,
-      declarerSeats, probe, followVerify,
+      declarerSeats, probe, followVerify, skipLegs,
     );
     process.stdout.write(JSON.stringify({
       id: task.id,

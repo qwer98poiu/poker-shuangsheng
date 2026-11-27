@@ -11,9 +11,9 @@
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Card, CardSuit } from '@poker/engine';
+import type { Card, CardSuit, Suit, TrumpDeclaration } from '@poker/engine';
 import type { AIContext } from '@poker/ai';
-import type { Strategy } from './types.js';
+import type { RevealDecision, Strategy } from './types.js';
 import { checkSignificance } from './significance.js';
 import type { SignificanceResult } from './significance.js';
 
@@ -156,6 +156,135 @@ export class ProbeTracker {
   }
 }
 
+/** 一次亮主决策的比较口径：null 与 null 相同，否则比 suit；reason 不参与。 */
+function sameReveal(a: RevealDecision | null, b: RevealDecision | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.suit === b.suit;
+}
+
+/**
+ * 影子短路的前提：A/B 的亮主调用时机必须一致。`revealsOnlyWhenEffective` 不同时，
+ * 一条腿会在规则上不可能生效的时刻仍然调用策略（并把失败尝试写进 state.reveals），
+ * 另一条腿跳过调用，于是「决策相同 ⇒ 状态相同」不再成立。
+ */
+export function canShadowLegs(a: Strategy, b: Strategy): boolean {
+  return (a.revealsOnlyWhenEffective === true) === (b.revealsOnlyWhenEffective === true);
+}
+
+/** 一条腿的影子判定。 */
+export interface LegShadowStats {
+  /** 条件命中的领出/跟牌决策数（无论是否改牌）。 */
+  hits: number;
+  /** 已发现任何差异（命中改牌、亮主不同或扣底不同）；此后不再比较该腿。 */
+  diverged: boolean;
+}
+
+/**
+ * 两条腿的影子判定：沿 [B,B] 的真实轨迹，把每个决策按座位奇偶归到 AB/BA 的 A 面
+ * （AB 的 A 面 = 庄家奇偶，BA 的 A 面 = 另一奇偶），在 BB 状态上调用 A 与 B 比较。
+ *
+ * 领出/跟牌只在 probe 条件命中时调用 A（与现有 probe 口径一致）；亮主/扣底无条件比较
+ * ——它们不在条件模块的语义里，不比较就无法保证两条腿与 [B,B] 等价。
+ *
+ * 判定为 clean 的腿可以直接用 [B,B] 的结果合成平局；前提是 A/B 决策确定性、
+ * `canShadowLegs` 成立、且 probe 条件没有假阴性（由 probe-check 真打校验兜底）。
+ */
+export class LegShadowTracker {
+  readonly ab: LegShadowStats = { hits: 0, diverged: false };
+  readonly ba: LegShadowStats = { hits: 0, diverged: false };
+
+  constructor(
+    private readonly mod: ProbeModule,
+    private readonly a: Strategy,
+    private readonly declarerIdx: number,
+  ) {}
+
+  /** 该腿未发现任何差异，可直接合成 [B,B] 的结果。 */
+  clean(leg: 'AB' | 'BA'): boolean {
+    return !this.stats(leg).diverged;
+  }
+
+  /** 该腿沿 BB 轨迹的命中决策数（合成平局时用来补齐 probe.hits 口径）。 */
+  hits(leg: 'AB' | 'BA'): number {
+    return this.stats(leg).hits;
+  }
+
+  /** 包在 [B,B] 腿的 B 策略外层：实际执行 B，必要时调用 A 对照。 */
+  wrap(base: Strategy): Strategy {
+    return {
+      ...base,
+      lead: (hand, config) => {
+        const actual = base.lead(hand, config);
+        this.observePlay('lead', hand, [], null, config, actual.cards);
+        return actual;
+      },
+      follow: (hand, leadCards, leadSuit, config) => {
+        const actual = base.follow(hand, leadCards, leadSuit, config);
+        this.observePlay('follow', hand, leadCards, leadSuit, config, actual.cards);
+        return actual;
+      },
+      tryReveal: (hand, dealt, playerIndex, level, currentReveal) => {
+        const actual = base.tryReveal(hand, dealt, playerIndex, level, currentReveal);
+        this.observeReveal(hand, dealt, playerIndex, level, currentReveal, actual);
+        return actual;
+      },
+      chooseBottom: (hand, config) => {
+        const actual = base.chooseBottom(hand, config);
+        this.observeBottom(hand, config, actual.discard);
+        return actual;
+      },
+    };
+  }
+
+  private stats(leg: 'AB' | 'BA'): LegShadowStats {
+    return leg === 'AB' ? this.ab : this.ba;
+  }
+
+  private legOf(seat: number): 'AB' | 'BA' {
+    return seat % 2 === this.declarerIdx % 2 ? 'AB' : 'BA';
+  }
+
+  private observePlay(
+    kind: 'lead' | 'follow',
+    hand: readonly Card[],
+    leadCards: readonly Card[],
+    leadSuit: CardSuit | null,
+    config: AIContext,
+    actual: readonly Card[],
+  ): void {
+    const stats = this.stats(this.legOf(config.myIndex));
+    if (stats.diverged) return;
+    if (!this.mod.hit({ kind, hand, leadCards, leadSuit, config })) return;
+    stats.hits += 1;
+    const alt = kind === 'lead'
+      ? this.a.lead(hand as Card[], config)
+      : this.a.follow(hand as Card[], leadCards as Card[], leadSuit, config);
+    if (!sameCards(actual, alt.cards)) stats.diverged = true;
+  }
+
+  private observeReveal(
+    hand: Card[],
+    dealt: Card[],
+    playerIndex: number,
+    level: number,
+    currentReveal: { suit: Suit | null; strength: number } | null,
+    actual: RevealDecision | null,
+  ): void {
+    const stats = this.stats(this.legOf(playerIndex));
+    if (stats.diverged) return;
+    const alt = this.a.tryReveal(hand, dealt, playerIndex, level, currentReveal);
+    if (!sameReveal(actual, alt)) stats.diverged = true;
+  }
+
+  private observeBottom(hand: Card[], config: TrumpDeclaration, actualDiscard: Card[]): void {
+    // AB 的庄家是 A（扣底由 A 做）；BA 的庄家是 B，与 BB 相同，无需比较。
+    const stats = this.ab;
+    if (stats.diverged) return;
+    const alt = this.a.chooseBottom(hand, config);
+    if (!sameCards(actualDiscard, alt.discard)) stats.diverged = true;
+  }
+}
+
 /** check 模式里一次「A/B 应一致与否」的观测（可直接序列化）。 */
 export interface ProbeComparison {
   readonly dealIndex: number;
@@ -175,6 +304,16 @@ function fmt(cards: readonly Card[]): string {
   return cards.map(c => `${c.suit}${c.rank}`).join(' ');
 }
 
+/** 影子判等但真打不一致的一个样例（短路校验用）。 */
+export interface ShadowMismatch {
+  readonly dealIndex: number;
+  readonly level: number;
+  readonly declarerIdx: number;
+  readonly leg: 'AB' | 'BA';
+  readonly actual: string;
+  readonly expected: string;
+}
+
 export interface ProbeCheckStats {
   comparisons: number;
   truePositive: number;
@@ -182,12 +321,18 @@ export interface ProbeCheckStats {
   falsePositive: number;
   falseNegative: number;
   examples: ProbeComparison[];
+  /** 影子判定为等价的腿数（真打校验样本）。 */
+  shadowChecks: number;
+  /** 影子判定等价但真打事件与 [B,B] 不一致的腿数；必须为 0。 */
+  shadowMismatches: number;
+  shadowExamples: ShadowMismatch[];
 }
 
 export function emptyProbeCheckStats(): ProbeCheckStats {
   return {
     comparisons: 0, truePositive: 0, trueNegative: 0,
     falsePositive: 0, falseNegative: 0, examples: [],
+    shadowChecks: 0, shadowMismatches: 0, shadowExamples: [],
   };
 }
 
