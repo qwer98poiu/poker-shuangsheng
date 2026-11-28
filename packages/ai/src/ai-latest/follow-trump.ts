@@ -451,7 +451,7 @@ function chooseFourthTrumpPair(
   if (myPairs.length === 0) return null;
 
   const best = ctx.bestSoFar;
-  const canWin = (pair: Card[]): boolean => tmWin || canBeat(pair, best, ctx);
+  const canWin = (pair: Card[]): boolean => tmWin || canBeat(pair, best, leadCombo.cards, ctx);
   const winners = myPairs.filter(canWin);
   if (winners.length === 0) return null;
 
@@ -542,8 +542,8 @@ function pickTrumpSplitPairs(
   if (structure.standalone.length >= count) return null;
 
   const best = ctx.bestSoFar;
-  const anyBeat = (pair: Card[]): boolean => canBeat(pair, best, ctx);
-  const mustBeat = canBeat(original, best, ctx);
+  const anyBeat = (pair: Card[]): boolean => canBeat(pair, best, leadCombo.cards, ctx);
+  const mustBeat = canBeat(original, best, leadCombo.cards, ctx);
   const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
 
   const splitWithMode = (mode: PairSplitMode): Card[][] | null => {
@@ -578,7 +578,7 @@ function pickTrumpSplitPairs(
     }
 
     if (!replaced) return null;
-    if (mustBeat && !canBeat(chosen.flat(), best, ctx)) return null;
+    if (mustBeat && !canBeat(chosen.flat(), best, leadCombo.cards, ctx)) return null;
     return chosen;
   };
 
@@ -630,7 +630,7 @@ export function matchTrumpPattern(
         return aMax - bMax;
       });
       let picked = tryMatchTractorSlots(leadCombo, myTractors, myTrump, leadLen, ctx, ptsStrat);
-      if (picked && !canBeat(picked, ctx.bestSoFar, ctx) && !thirdNoSeize
+      if (picked && !canBeat(picked, ctx.bestSoFar, leadCards, ctx) && !thirdNoSeize
           && !(position === 'fourth' && tmWin)) {
         // Sort points-first, biggest-last to try finding a beating tractor
         myTractors.sort((a, b) => {
@@ -641,12 +641,12 @@ export function matchTrumpPattern(
           return bMax - aMax;
         });
         const alt = tryMatchTractorSlots(leadCombo, myTractors, myTrump, leadLen, ctx, ptsStrat);
-        if (alt && canBeat(alt, ctx.bestSoFar, ctx)) picked = alt;
+        if (alt && canBeat(alt, ctx.bestSoFar, leadCards, ctx)) picked = alt;
       }
       if (picked) {
         // 第四家 !addPoints（对手大）垫牌恒标注不加分
         const intent = addPoints ? 'add' : (shouldAvoidT ? 'avoid' : 'none');
-        const beating = canBeat(picked, ctx.bestSoFar, ctx);
+        const beating = canBeat(picked, ctx.bestSoFar, leadCards, ctx);
         const isThrow = leadCombo.type === 'throw';
         const baseReason = isThrow ? '垫同花色' : (beating ? '同花色出大' : '同花色出小');
         const reason = annotateReason(baseReason, picked, [], myTrump,
@@ -705,10 +705,10 @@ export function matchTrumpPattern(
     // If pair(s) cannot beat, try finding a pair that can.
     // For fourth position that can beat, prefer point-card pairs.
     // Third position with 领出大 and no strong follow-up: do not seize (keep smallest).
-    const pairBeating = canBeat(chosen, ctx.bestSoFar, ctx);
+    const pairBeating = canBeat(chosen, ctx.bestSoFar, leadCards, ctx);
     // 第四家队友已大：不需要找能盖的对子盖队友
     if (!pairBeating && !thirdNoSeize && !(position === 'fourth' && tmWin)) {
-      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, ctx));
+      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, leadCards, ctx));
       if (beatingPairs.length >= leadCombo.pairCount) {
         if (position === 'fourth') {
           // 第四家能盖过对手：优先含最多分且能盖过的，然后最小能盖过的；尽量不拆拖拉机
@@ -727,7 +727,7 @@ export function matchTrumpPattern(
       }
     } else if (position === 'fourth' && !tmWin) {
       // Fourth can beat — prefer most points first, then smallest beating
-      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, ctx));
+      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, leadCards, ctx));
       if (beatingPairs.length >= leadCombo.pairCount) {
         chosen = pickBeatingPairsForFourth(beatingPairs, myTrump, leadCombo.pairCount, ctx).flat();
       }
@@ -748,7 +748,7 @@ export function matchTrumpPattern(
         }
       } else {
         const pointBeating = myPairs.filter(p =>
-          isPointRank(p[0].rank) && canBeat(p, ctx.bestSoFar, ctx));
+          isPointRank(p[0].rank) && canBeat(p, ctx.bestSoFar, leadCards, ctx));
         if (pointBeating.length >= leadCombo.pairCount) {
           pointBeating.sort((a, b) =>
             getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx));
@@ -791,7 +791,7 @@ export function matchTrumpPattern(
     }
     const cards = chosen.slice(0, leadLen);
     const formsPair = findAllPairs(cards).length >= leadCombo.pairCount;
-    const beating = canBeat(cards, ctx.bestSoFar, ctx);
+    const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
     // 4th position should only avoid if we CANNOT beat (otherwise we're winning)
     // second: avoid by hand size (>15); third: avoid when cannot beat.
     const shouldAvoid = ((position === 'fourth' && !tmWin && !beating)
@@ -1346,7 +1346,7 @@ export function followNTTrumpLead(
         rest.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
           || levelSingleTiebreak(a, b, myTrump, ctx));
         const cards = [...used, ...rest].slice(0, leadLen);
-        const beating = canBeat(cards, ctx.bestSoFar, ctx);
+        const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
         const baseReason = beating ? '同花色出大' : '同花色出小';
         const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
         // 第四家恒标注：不加分（对手大）时标注避分

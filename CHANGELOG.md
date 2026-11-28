@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-28 16:06
+
+### canBeat 甩牌比较改用引擎的最长子牌型口径
+
+**问题**：`canBeat` 用整手最大有效点数判断能否盖过；引擎在甩牌领出时按最长子牌型 / 对子成分比较（`compareTwo`）。主牌毙副牌甩牌时，两手最大牌可能都落在不参与比较的子牌型里，避分、干净替代与选牌分支会拿到相反的「盖得过」结论。例：S9 S9 S8 领出，H7 H7 HA 对 H8 H8 H6，引擎判后者胜，旧逻辑因 HA 更大判负。
+
+**修复**：`canBeat(cards, best, leadCards, config)` 的 `leadCards` 改为必传；完整跟牌且领出为甩牌时走 `compareTwo(best, cards, leadCards, config)`，其余（单张 / 对子 / 拖拉机、槽位子集比较）保持最大有效点数。所有调用点补齐 lead，`pickAddInSuitPair` 增 `leadCards` 参数。同花色跟副牌甩牌因此按引擎判「不匹配、领出方赢」，第三家不再把分对当作能盖。
+
+**验证（真实牌局无行为变更）**：发牌竞技场 A=改动后 ai-latest，B=上一提交（2026-11-28 10:46）的 ai-latest（临时副本，逐字节相同）。粗筛 seed `0x9a31c0de0000b001`、2 500 副：发牌 A/B/平 = 0/0/2 500。pilot seed `0x9a31c0de0000b002`、1 000 副、条件为全部甩牌领出的跟牌决策：命中 12 366 次，实际改牌 0，受影响发牌 0；`--probe-check 1000` 假阴性 0、短路影子校验 12 000 条腿不一致 0。唯一可构造的分歧场景（测试中的 H6 H6 H3 H3 甩牌）被 `validateThrow` 判非法（对手有更大对子）；合法甩牌的成分本身不可被同花色盖过，故真实对局无改牌。
+
+**新增 6 项测试、修改 1 项测试**（ai-canbeat-throw.test.ts：新增 6 项；ai-follow.test.ts：修改 1 项），引擎 291 项 + ai 1156 项 + arena 261 项 + CLI 87 项 + client 201 项 = 1996 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/utils.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/add-planner.ts`、`packages/ai/src/__tests__/ai-canbeat-throw.test.ts`（新）、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-add-planner.test.ts`
+
 ## 2026-11-28 10:46
 
 ### 第二家副牌顶单同花色避分（不拆结构，NT 同步）

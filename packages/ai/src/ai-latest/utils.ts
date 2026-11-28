@@ -5,6 +5,8 @@ import type { Card, CardSuit } from '../types.js';
 import { Rank, Suit, isPointRank } from '../types.js';
 import type { TrumpDeclaration } from '../types.js';
 import { isTrump, getEffectiveRank } from '../model.js';
+import { compareTwo } from '../comparing/index.js';
+import { classify } from '../pattern/index.js';
 import type { AIContext, PlayPosition } from './types.js';
 
 // ---- Position helpers ----
@@ -23,13 +25,26 @@ export function isTeammateWinning(ctx: AIContext): boolean {
   return best.playerIndex === (ctx.myIndex + 2) % 4;
 }
 
-/** Whether the given cards can beat the current best in the trick. */
+/**
+ * Whether the given cards can beat the current best in the trick.
+ *
+ * 甩牌领出且三家都完整跟牌时，引擎按「最长子牌型 / 对子成分」比较
+ * （`compareTwo`），不是整手最大点数：主牌毙副牌甩牌时两手最大牌
+ * 可能都在不受比较的子牌型里。其余情况（单张/对子/拖拉机、槽位
+ * 子集比较）仍用最大有效点数，与既有选牌分支一致。
+ */
 export function canBeat(
   cards: Card[],
   best: { cards: Card[]; playerIndex: number } | null | undefined,
+  leadCards: Card[],
   config: TrumpDeclaration,
 ): boolean {
   if (!best || best.cards.length === 0) return true;
+  if (leadCards.length === cards.length
+      && leadCards.length === best.cards.length
+      && classify(leadCards, config).type === 'throw') {
+    return compareTwo(best.cards, cards, leadCards, config) === 'second';
+  }
   const myMax = Math.max(...cards.map(c => getEffectiveRank(c, config)));
   const bestMax = Math.max(...best.cards.map(c => getEffectiveRank(c, config)));
   return myMax > bestMax;

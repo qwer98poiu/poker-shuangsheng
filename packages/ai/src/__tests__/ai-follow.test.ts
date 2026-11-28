@@ -392,8 +392,9 @@ describe('AI follow play compliance', () => {
       expect(r.reason).toContain('垫同花色');
     });
 
-    it('can beat -> still takes the largest beating pairs（分对 ♥K♥K 照出）', () => {
-      // 能盖过时不属于「盖不过不加分」：仍按最大盖，保留 ♥K♥K 分对。
+    it('same-suit follow to an off-suit throw never beats -> avoids the point pair', () => {
+      // 甩牌领出只能被全主跟牌毙；同花色跟牌引擎判不匹配，由领出方赢。
+      // canBeat 按引擎语义判盖不过 → 第三家不出 ♥K♥K 分对，改出非分对。
       const hand = [
         c('H', 13, 0), c('H', 13, 1), c('H', 9, 0), c('H', 9, 1),
         c('H', 5, 0), c('H', 5, 1),
@@ -417,7 +418,7 @@ describe('AI follow play compliance', () => {
       };
       const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
       checkFollow(r.cards, hand, lead, 'H', cfgSpades2);
-      expect(r.cards.map(x => `${x.suit}${x.rank}`).sort()).toEqual(['H13', 'H13', 'H9', 'H9']);
+      expect(r.cards.map(x => `${x.suit}${x.rank}`).sort()).toEqual(['H5', 'H5', 'H9', 'H9']);
     });
   });
 

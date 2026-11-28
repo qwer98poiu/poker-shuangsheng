@@ -198,13 +198,13 @@ describe('in-suit pair / tractor (add, non-beat)', () => {
     const tens = [c('S', 10), c('S', 10)];
     const kings = [c('S', 13), c('S', 13)];
     const fives = [c('S', 5), c('S', 5)];
-    expect(ids(pickAddInSuitPair([fives, kings, tens], ctx))).toEqual(['S10', 'S10']);
+    expect(ids(pickAddInSuitPair([fives, kings, tens], ctx, []))).toEqual(['S10', 'S10']);
   });
 
   it('non-point pair when no point pair exists', () => {
     const threes = [c('S', 3), c('S', 3)];
     const fives = [c('S', 5), c('S', 5)];
-    expect(ids(pickAddInSuitPair([threes, fives], ctx))).toEqual(['S5', 'S5']);
+    expect(ids(pickAddInSuitPair([threes, fives], ctx, []))).toEqual(['S5', 'S5']);
   });
 
   it('avoidBeating drops pairs that beat the teammate', () => {
@@ -212,7 +212,7 @@ describe('in-suit pair / tractor (add, non-beat)', () => {
     const tens = [c('S', 10), c('S', 10)];
     const teammate = [c('S', 9), c('S', 9)];
     const beatCtx = { ...ctx, bestSoFar: { cards: teammate, playerIndex: 0 } };
-    expect(ids(pickAddInSuitPair([fives, tens], beatCtx, { avoidBeating: true })))
+    expect(ids(pickAddInSuitPair([fives, tens], beatCtx, teammate, { avoidBeating: true })))
       .toEqual(['S5', 'S5']);
   });
 
