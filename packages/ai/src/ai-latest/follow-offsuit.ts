@@ -26,8 +26,9 @@ import { probeDeclineKill, trickHasNoPoints } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import {
   hasStrongFollowUp, minEff, maxEff, pickDiscards, selectFillers,
-  secondShouldAvoid, shouldBreakPairForPoints, pickBestAddCards,
-  pickFlushFollowCards, visibleTrickPoints, type DiscardMode,
+  secondShouldAvoid, shouldBreakPairForPoints, shouldPreferCleanOnLead,
+  pickCleanSameSuitFollow, pickBestAddCards, pickFlushFollowCards,
+  visibleTrickPoints, type DiscardMode,
 } from './position-policy.js';
 import { pickAddInSuitPair } from './add-planner.js';
 import { pointOrder } from './add-score.js';
@@ -504,6 +505,7 @@ function followOffSuitMulti(
   hand: Card[],
 ): { cards: Card[]; reason: string } {
   const myPairs = findAllPairs(leadSuitCards);
+  const cleanAvoid = shouldPreferCleanOnLead(hand, position, leadCombo);
   const seize = position === 'second' || position === 'third';
   // 0a/0b 安全领出：第三家自己的对子可以直接跟，但不得盖过队友——
   // 即使手里有强牌也不抢（能出最小对/拖拉机就不出大的）。
@@ -583,9 +585,11 @@ function followOffSuitMulti(
       const used = new Set(chosen.map(c => c.id));
       const rest = leadSuitCards.filter(c => !used.has(c.id));
       const mode = fillMode(position, tmWin, hand, leadCombo, ctx);
-      const cards = [...chosen, ...pickDiscards(rest, leadLen - chosen.length, ctx, mode,
-        { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo) })]
-        .slice(0, leadLen);
+      const cards = [...chosen, ...pickDiscards(rest, leadLen - chosen.length, ctx, mode, {
+        allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
+        preferClean: cleanAvoid && !canBeat(chosen, ctx.bestSoFar, ctx)
+          && !chosen.some(c => isPointRank(c.rank)),
+      })].slice(0, leadLen);
       const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
       const intent = addPoints ? 'add' : 'none';
       const reason = annotateReason('垫同花色', cards, leadSuitCards, [],
@@ -603,12 +607,24 @@ function followOffSuitMulti(
       const used = new Set(chosen.map(c => c.id));
       const rest = leadSuitCards.filter(c => !used.has(c.id));
       const mode = fillMode(position, tmWin, hand, leadCombo, ctx);
-      chosen.push(...pickDiscards(rest, leadLen - chosen.length, ctx, mode,
-        { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo) }));
+      chosen.push(...pickDiscards(rest, leadLen - chosen.length, ctx, mode, {
+        allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
+        preferClean: cleanAvoid && !canBeat(chosen, ctx.bestSoFar, ctx)
+          && !chosen.some(c => isPointRank(c.rank)),
+      }));
     }
     const cards = chosen.slice(0, leadLen);
     const beating = canBeat(cards, ctx.bestSoFar, ctx);
     const isThrow4 = leadCombo.type === 'throw';
+    // 第二家盖不过目标领出且当前含分：整手换成干净 0 分（对槽 + 单张补足）。
+    if (cleanAvoid && !beating && cards.some(c => isPointRank(c.rank))) {
+      const clean = pickCleanSameSuitFollow(leadSuitCards, leadLen, leadCombo.pairCount, ctx);
+      if (clean) {
+        const reason = annotateReason(isThrow4 ? '垫同花色' : '同花色出小', clean,
+          leadSuitCards, [], leadCombo, leadLen, ctx, position, tmWin, false, 'avoid');
+        return { cards: clean, reason };
+      }
+    }
     const baseReason = isThrow4 ? '垫同花色' : (beating ? '同花色出大' : '同花色出小');
     // 4th position should only avoid if we CANNOT beat (otherwise we're winning)
     const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
@@ -632,7 +648,7 @@ function followOffSuitMulti(
   }
 
   const mode = fillMode(position, tmWin, hand, leadCombo, ctx);
-  const cards = pickDiscards(leadSuitCards, leadLen, ctx, mode);
+  const cards = pickDiscards(leadSuitCards, leadLen, ctx, mode, { preferClean: cleanAvoid });
   const thirdAvoid = position === 'third' && !tmWin;
   const fourthAvoid = position === 'fourth' && !tmWin;
   const secondAvoid = position === 'second' && secondShouldAvoid(hand);
@@ -667,8 +683,13 @@ export function followOffSuitThrow(
     const needed = leadLen - leadSuitCards.length;
     const leadCombo = classifyCombo(leadCards, ctx);
     const mode = fillMode(position, tmWin, hand, leadCombo, ctx);
-    const fill = selectFillers(remaining, needed, ctx, mode,
-      { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo), hand });
+    const fill = selectFillers(remaining, needed, ctx, mode, {
+      allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
+      // 领出花色里已被迫出的分牌无法通过换垫牌去掉，只有 0 分才尝试干净替代。
+      preferClean: shouldPreferCleanOnLead(hand, position, leadCombo)
+        && !leadSuitCards.some(c => isPointRank(c.rank)),
+      hand,
+    });
     const cards = [...leadSuitCards, ...fill];
     const baseReason = fill.some(c => isTrump(c, ctx))
       ? '同花色不够，垫主牌'

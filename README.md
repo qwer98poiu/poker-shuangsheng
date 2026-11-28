@@ -96,7 +96,7 @@ In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2
     - `ai-1108` — 2026-11-07 fourth-seat add-points fixes; 2026-11-08 16:58 the fourth hand avoids points when it cannot beat the lead (1332).
     - `ai-1115` — 2026-11-12 avoid-side and add-side pair preservation, through 2026-11-15 follow-side fixes ending with the second-hand trump-single structure rule (1363).
     - `ai-1122` — 2026-11-16 fourth-seat add-points fix; 2026-11-20 generic 9 keeps a low trump pair when an unpaired low non-point single is available; 2026-11-21 the declarer's partner with ≥15 cards skips generic 9 rather than breaking a trump pair; 2026-11-22 the third/fourth-seat add planner is rewritten to the P1–P11 ladder (1374).
-    - `ai-latest` — pending remeasurement after 2026-11-23 (NT trump draws prefer a safe lower level single or small joker; when no safe lower card exists the pre-change draw is kept, so a trump draw is never downgraded to an off-suit lead).
+    - `ai-latest` — pending remeasurement after 2026-11-28 (the second seat with >15 cards now avoids adding points on a pair / multi-pair lead it cannot beat when a clean 0-point alternative exists; the 2026-11-23 NT trump-draw change is also still unmeasured).
 
     | Strategy | Elo |
     |---|---|
@@ -385,7 +385,7 @@ MIT — see [LICENSE](LICENSE).
     - `ai-1108`——2026-11-07 第四家加分修复；2026-11-08 16:58 第四家盖不过时避免加分（1332）。
     - `ai-1115`——2026-11-12 垫牌与加分时不拆对；2026-11-14/15 继续修跟牌，最后一项是第二家吊主单张按结构选牌（1363）。
     - `ai-1122`——2026-11-16 第四家加分修复；2026-11-20 通用9 不拆主对；2026-11-21 对家手牌 ≥15 张且无非分替代时跳过通用9（不拆对吊主）；2026-11-22 重写第三/四家加分选牌器为 P1–P11 梯子（1374）。
-    - `ai-latest`——待重测（2026-11-23 改为无主吊主优先出安全的级牌单张/小王，换不了则保持原吊主，不降级为非主）。
+    - `ai-latest`——待重测（2026-11-28 第二家 >15 张、盖不过对子/含对多张领出时改出干净非分；2026-11-23 的无主吊主改动也仍未重测）。
 
     | 策略 | Elo |
     |---|---|

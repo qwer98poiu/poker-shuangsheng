@@ -24,7 +24,7 @@ import {
 } from './helpers.js';
 import {
   hasStrongFollowUp, visibleTrickPoints, leadHasPoints, defense80,
-  pickDiscards, secondShouldAvoid, minEff, maxEff,
+  pickDiscards, secondShouldAvoid, shouldPreferCleanOnLead, minEff, maxEff,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
 import { planAddCards, planAddTrump } from './add-planner.js';
@@ -1204,7 +1204,9 @@ export function followTrumpThrow(
     // 第二家按手牌数避分；第三家/第四家队友大时优先加分。
     let cards: Card[];
     if (position === 'second') {
-      cards = pickDiscards(trump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open');
+      cards = pickDiscards(trump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open', {
+        preferClean: shouldPreferCleanOnLead(hand, position, leadCombo),
+      });
     } else if (position === 'third') {
       cards = planAddTrump(trump, leadLen, ctx);
     } else if (position === 'fourth') {

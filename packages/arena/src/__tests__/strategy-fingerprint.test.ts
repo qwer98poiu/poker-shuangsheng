@@ -67,8 +67,9 @@ describe('AI 策略指纹', () => {
     // 2026-11-20 通用9 不拆主对后为 203
     // 2026-11-22 第三/四家加分选牌器重写（P1–P11）后为 178
     // 2026-11-23 无主吊主优先安全级牌/小王（换不了保持原吊主）后为 179
-    expect(statsA.matches.oppLevel).toEqual({ n: 179, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 179, d: 20 });
+    // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后为 180
+    expect(statsA.matches.oppLevel).toEqual({ n: 180, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 180, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -102,6 +103,7 @@ describe('AI 策略指纹', () => {
     // 2026-11-12 盖不过/缺主垫副改为按 avoid 梯子取最小后为 7
     // 2026-11-15 第二家吊主单张盖不过时保结构后为 6
     // 2026-11-22 第三/四家加分选牌器重写（P1–P11）后为 7
+    // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后仍为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
@@ -136,6 +138,7 @@ describe('AI 策略指纹', () => {
     // 2026-11-08 第三家缺主/盖不过时避分后为 100 分 / 15 墩
     // 2026-11-12 盖不过/缺主垫副改为按 avoid 梯子取最小后为 85 分 / 14 墩
     // 2026-11-14 级牌单张保对后为 110 分 / 18 墩
+    // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后仍为 110 分 / 18 墩
     expect(ev.finalPts - ev.kouDiAdd).toBe(110);
     expect(ev.tricksPlayed).toBe(18);
   });

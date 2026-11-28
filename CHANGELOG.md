@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-28 08:40
+
+### 第二家 >15 张盖不过对子/含对多张领出时改出干净非分
+
+**问题**：STRATEGY.md 2.1 总原则 4 要求第二家手牌 >15 张时尽量不加分，但盖不过对子 / 含对或拖拉机的多张领出时，`pickStandalonePair` 直接取最小对、垫牌器又按单位贪心先吃单张：当前选择可能是分对，也可能是「7 张非分单 + 1 张分单」而「少两张单张 + 一个整对」本来可以 0 分。第四家初版与第三家（2026-11-16）已有「盖不过 → 非分对优先」分支，第二家一直没有同步。
+
+**修复**：第二家、手牌 >15 张、目标领出（对子，或 3 张以上含对/拖拉机的甩牌）、没有任何合法跟牌能盖过、且存在干净 0 分替代（0 分、不拆对/拖拉机、不含主牌 A 或更大）时，整手改出干净非分：同花色对子槽取非分独立对，其余补非分单张；缺门/同花色不足时对垫牌组合做 0 分子集和搜索。当前已 0 分、被迫（没有 0 分合法出法）、能盖过、或没有干净替代时保持原样。覆盖副牌对子/拖拉机/甩牌与主牌对子/拖拉机/甩牌跟牌；三/四家、领出、亮主与扣底不变。录像回放 5 200 手：改牌 53 帧，全部落在目标范围、改后均为合法的 0 分且不拆结构，范围外改牌 0。
+
+**验证（只统计实际改牌的发牌）**：发牌竞技场 A=改动后 ai-latest，B=main 上一提交（2026-11-27 22:12）的 ai-latest（临时副本，逐字节相同），seed `0x5ec0d003`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter，10 000 副（到 `--min-deals` 后受影响发牌 99% Wilson 下界 > 0.5 即早停）；条件命中 193 336 次，实际改牌 532 个决策，受影响发牌 272 副（2.72%）、受影响三元组 532 个。发牌多数决 A/B/平 = 79/22/171，p̂=0.6048，99% Wilson 下界 0.5268，显著；受影响三元组 A/B/平 = 95/31/406，胜率 0.5602（三元组不独立，仅报胜率）；均值 tierNorthStar +0.128、ptsNorthStar +5.01。`--probe-check 600` 假阴性 0、短路影子校验 7 173 条腿不一致 0；正式 run 使用 `--skip-follow-verify`。
+
+**新增 9 项测试、修改 3 项测试**（ai-position-follow.test.ts：新增 9 项；strategy-fingerprint.test.ts：修改 3 项——镜像对决 `oppLevel` 179 → 180、AI 庄家扣底调用仍为 7、client 种子局仍为 110 分 / 18 墩），引擎 291 项 + ai 1143 项 + arena 261 项 + CLI 87 项 + client 201 项 = 1983 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-11-27 22:12
 
 ### Deal 竞技场 probe 短路：影子判定未改牌的腿不再真打

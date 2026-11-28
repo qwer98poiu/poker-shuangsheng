@@ -13,7 +13,7 @@ import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
   visibleTrickPoints, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
-  pickDiscards, type DiscardMode,
+  shouldPreferCleanOnLead, pickDiscards, type DiscardMode,
 } from './position-policy.js';
 import { planAddCards, pickAddTractor } from './add-planner.js';
 import { annotateReason } from './reason.js';
@@ -247,8 +247,10 @@ export function discardNonTrump(
     : (tmWin && canAddPoints(tmWin, position, combo, ctx))
       ? ((ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add')
       : 'avoid';
-  const cards = selectFillers(hand, leadLen, ctx, mode,
-    { allowBreakPair: shouldBreakPairForPoints(ctx, combo) });
+  const cards = selectFillers(hand, leadLen, ctx, mode, {
+    allowBreakPair: shouldBreakPairForPoints(ctx, combo),
+    preferClean: shouldPreferCleanOnLead(hand, position, combo),
+  });
   const addPt = tmWin && canAddPoints(tmWin, position, combo, ctx);
   // 第四家恒标注：不加分时（avoid）标注避分；第二/三家保持原样。
   // 本函数内 mode 仅来自上方三元（avoid/open/add/full），不产生 forbid。
@@ -281,7 +283,11 @@ export function padWithDiscards(
     ? ((position === 'third' || position === 'fourth')
         ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
         : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
-    : pickDiscards(nonTrump, need, ctx, 'avoid');
+    : pickDiscards(nonTrump, need, ctx, 'avoid', {
+      // 被迫出的主牌若含分，换垫副牌也去不掉这墩的分。
+      preferClean: shouldPreferCleanOnLead(hand, position, leadCombo)
+        && !myTrump.some(c => isPointRank(c.rank)),
+    });
   const cards = [...myTrump, ...fillers].slice(0, leadLen);
   const addPts = !shouldAvoid && canAddPoints(tmWin, position, leadCombo, ctx);
   const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');

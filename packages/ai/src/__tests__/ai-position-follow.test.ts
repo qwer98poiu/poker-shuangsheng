@@ -404,6 +404,150 @@ describe('第二家：甩主牌垫牌（>15 张避分）', () => {
   });
 });
 
+describe('第二家：>15 张盖不过目标领出 → 干净非分替代（C1）', () => {
+  it('对子领出：分对 C5 被非分对 C9 替换（录像手 192）', () => {
+    const cfgH10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 10 };
+    const lead: Card[] = [cc('C', 14, 200), cc('C', 14, 201)];
+    const hand = [
+      cc('C', 5, 0), cc('C', 5, 1), cc('C', 6, 2), cc('C', 7, 3),
+      cc('C', 9, 4), cc('C', 9, 5),
+      cc('D', 4, 6), cc('D', 5, 7), cc('D', 7, 8), cc('D', 11, 9), cc('D', 13, 10),
+      cc('H', 10, 11), cc('H', 10, 12), cc('H', 3, 13), cc('H', 7, 14), cc('H', 8, 15),
+      cc('H', 14, 16), cc('H', 14, 17), cc('H', 11, 18), cc('J', 16, 19),
+    ]; // 20 张
+    const ctx = secondCtx(cfgH10, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH10);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-9-4', 'C-9-5']);
+    expect(r.reason).toContain('同花色出小');
+  });
+
+  it('3 张含对领出：分对 H5 + H6 被非分对 H9 + H6 替换（录像手 149）', () => {
+    const cfgDA: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Diamonds, level: 14 };
+    const lead: Card[] = [cc('H', 13, 200), cc('H', 12, 201), cc('H', 12, 202)];
+    const hand = [
+      cc('C', 4, 0), cc('C', 8, 1), cc('C', 14, 2), cc('C', 11, 3), cc('C', 13, 4), cc('C', 12, 5),
+      cc('D', 10, 6), cc('D', 10, 7), cc('D', 4, 8), cc('D', 7, 9), cc('D', 9, 10),
+      cc('H', 5, 11), cc('H', 5, 12), cc('H', 6, 13), cc('H', 7, 14),
+      cc('H', 9, 15), cc('H', 9, 16), cc('H', 11, 17), cc('J', 16, 18),
+      cc('S', 3, 19), cc('S', 4, 20), cc('S', 8, 21), cc('S', 8, 22), cc('S', 11, 23), cc('S', 12, 24),
+    ]; // 25 张
+    const ctx = secondCtx(cfgDA, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfgDA);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-6-13', 'H-9-15', 'H-9-16']);
+    expect(r.cards.some(c => c.id === 'H-5-11' || c.id === 'H-5-12')).toBe(false);
+  });
+
+  it('无干净替代：只剩分对与分单时保持原选择', () => {
+    const cfgH3: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 3 };
+    const lead: Card[] = [cc('C', 14, 200), cc('C', 13, 201), cc('C', 13, 202)];
+    const hand = [
+      cc('C', 5, 0), cc('C', 5, 1), cc('C', 9, 2), cc('C', 9, 3), cc('C', 10, 4),
+      cc('D', 4, 5), cc('D', 5, 6), cc('D', 7, 7), cc('D', 8, 8), cc('D', 9, 9),
+      cc('D', 11, 10), cc('D', 12, 11), cc('D', 14, 12), cc('D', 13, 13),
+      cc('S', 3, 14), cc('S', 4, 15), cc('S', 6, 16),
+    ]; // 17 张；C 门只有分对 C5、非分对 C9、分单 C10
+    const ctx = secondCtx(cfgH3, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH3);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-10-4', 'C-5-0', 'C-5-1']);
+  });
+
+  it('能盖过：分对 C10 仍按能盖就盖（规则不触发）', () => {
+    const cfgH2: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 2 };
+    const lead: Card[] = [cc('C', 9, 200), cc('C', 9, 201)];
+    const hand = [
+      cc('C', 10, 0), cc('C', 10, 1), cc('C', 5, 2), cc('C', 5, 3),
+      ...fillerClubs(12),
+    ]; // 16 张
+    const ctx = secondCtx(cfgH2, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH2);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-10-0', 'C-10-1']);
+  });
+
+  it('<=15 张：不触发，仍出最小分对 C5', () => {
+    const cfgH10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 10 };
+    const lead: Card[] = [cc('C', 14, 200), cc('C', 14, 201)];
+    const hand = [
+      cc('C', 5, 0), cc('C', 5, 1), cc('C', 6, 2), cc('C', 7, 3), cc('C', 9, 4), cc('C', 9, 5),
+      cc('D', 4, 6), cc('D', 5, 7), cc('D', 7, 8), cc('D', 8, 9), cc('D', 9, 10),
+      cc('D', 11, 11), cc('D', 12, 12), cc('D', 14, 13), cc('D', 13, 14),
+    ]; // 15 张
+    const ctx = secondCtx(cfgH10, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH10);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-5-0', 'C-5-1']);
+  });
+
+  it('缺门多张领出：贪心落分单时改用整对补齐（>15 张）', () => {
+    const cfgH3: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 3 };
+    const lead: Card[] = [
+      cc('C', 10, 200), cc('C', 3, 201), cc('C', 4, 202), cc('C', 4, 203),
+      cc('C', 5, 204), cc('C', 9, 205), cc('C', 9, 206), cc('C', 11, 207),
+    ];
+    const hand = [
+      cc('D', 4, 0), cc('D', 6, 1), cc('D', 6, 2), cc('D', 9, 3), cc('D', 9, 4), cc('D', 12, 5),
+      cc('S', 7, 6), cc('S', 4, 7), cc('S', 6, 8), cc('S', 8, 9), cc('S', 8, 10),
+      cc('S', 9, 11), cc('S', 11, 12), cc('S', 12, 13), cc('S', 12, 14),
+      cc('H', 5, 15),
+    ]; // 16 张、C 门缺门；贪心会 7 张非分单 + H5(分)，干净组合改用 D6 对
+    const ctx = secondCtx(cfgH3, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH3);
+    expect(r.cards.map(c => c.id).sort()).toEqual([
+      'D-4-0', 'D-6-1', 'D-6-2', 'S-11-12', 'S-4-7', 'S-6-8', 'S-7-6', 'S-9-11',
+    ]);
+    expect(r.cards.some(c => c.id === 'H-5-15')).toBe(false);
+  });
+
+  it('副牌拖拉机领出：取非分拖拉机而非低分拖拉机', () => {
+    const cfgH2: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 2 };
+    const lead: Card[] = [
+      cc('C', 12, 200), cc('C', 12, 201), cc('C', 13, 202), cc('C', 13, 203),
+    ];
+    const hand = [
+      cc('C', 7, 0), cc('C', 7, 1), cc('C', 8, 2), cc('C', 8, 3),
+      cc('C', 9, 4), cc('C', 9, 5), cc('C', 10, 6), cc('C', 10, 7),
+      ...Array.from({ length: 8 }, (_, i) => cc('D', (i % 10) + 3, 100 + i)),
+    ]; // 16 张
+    const ctx = secondCtx(cfgH2, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgH2);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-7-0', 'C-7-1', 'C-8-2', 'C-8-3']);
+    expect(r.cards.some(c => c.rank === 9 || c.rank === 10)).toBe(false);
+  });
+
+  it('主牌拖拉机领出：取非分拖拉机而非含分拖拉机', () => {
+    const cfgS3: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 3 };
+    const lead: Card[] = [
+      cc('S', 5, 300), cc('S', 5, 301), cc('S', 6, 302), cc('S', 6, 303),
+    ];
+    const hand = [
+      cc('S', 7, 0), cc('S', 7, 1), cc('S', 8, 2), cc('S', 8, 3),
+      cc('S', 9, 4), cc('S', 9, 5), cc('S', 10, 6), cc('S', 10, 7),
+      ...Array.from({ length: 8 }, (_, i) => cc('D', (i % 8) + 4, 100 + i)),
+    ]; // 16 张
+    const ctx = secondCtx(cfgS3, lead);
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    checkFollow(r.cards, hand, lead, null, cfgS3);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['S-7-0', 'S-7-1', 'S-8-2', 'S-8-3']);
+  });
+
+  it('主牌对子领出：>15 盖不过时同样非分对优先', () => {
+    const lead: Card[] = [cc('S', 13, 200), cc('S', 13, 201)];
+    const hand = [
+      cc('S', 10, 0), cc('S', 10, 1), cc('S', 9, 2), cc('S', 9, 3),
+      ...fillerClubs(12),
+    ]; // 16 张
+    const ctx = secondCtx(cfgS2, lead);
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    checkFollow(r.cards, hand, lead, null, cfgS2);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['S-9-2', 'S-9-3']);
+  });
+});
+
 // ================================================================
 // 第三家
 // ================================================================
