@@ -22,6 +22,8 @@ import {
 } from './helpers.js';
 import { trumpKill, throwKillMode, isBeatingTrumpKill } from './follow-trump.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
+import { computeActiveLongSuit } from './suit-memory.js';
+import { topRankForSuit } from './drain.js';
 import { probeDeclineKill, trickHasNoPoints } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import {
@@ -106,6 +108,23 @@ function followOffSuitSingle(
       const reason = annotateReason('同花色出大', cards, leadSuitCards, trumpCards,
         leadCombo, 1, ctx, position, tmWin, false, 'none');
       return { cards, reason };
+    }
+    // 顶张单张盖不过：不论手牌张数，优先不拆对/拖拉机的非分单张。
+    // “尽量”只做到不拆结构；没有这种牌时回落到原选牌。
+    const leadIsTop = isTopOffSuitSingle(leadCombo.cards[0], hand, ctx);
+    if (leadIsTop) {
+      const tractorIds = new Set(detectTractors(leadSuitCards, ctx).flat().map(c => c.id));
+      const safeNonPoint = leadSuitCards.filter(c =>
+        !isPointRank(c.rank)
+        && !breaksPairIn(leadSuitCards, c)
+        && !tractorIds.has(c.id));
+      if (safeNonPoint.length > 0) {
+        const chosen = minEff(safeNonPoint, ctx);
+        const cards = [chosen];
+        const reason = annotateReason('同花色出小', cards, leadSuitCards, trumpCards,
+          leadCombo, 1, ctx, position, tmWin, false, 'avoid');
+        return { cards, reason };
+      }
     }
     // 盖不过：出最小；避分时非分优先；只有对子时拆最小对
     const singles = leadSuitCards.filter(c => !breaksPairIn(leadSuitCards, c));
@@ -238,6 +257,16 @@ function followOffSuitSingle(
 /** 顶张判定（A，A为等级时K）。 */
 function isBigOffSuitCardLocal(card: Card, ctx: AIContext): boolean {
   return card.rank === getTopOffSuitRank(card.suit as Suit, ctx);
+}
+
+/**
+ * 副牌顶单判定：非长花色静态；NT 长花色用动态顶张（已出牌 + 庄家底牌排除后）。
+ * 与第三章领出侧 `topRankForSuit` 共用口径。
+ */
+function isTopOffSuitSingle(card: Card, hand: Card[], ctx: AIContext): boolean {
+  const suit = card.suit as Suit;
+  const longSuit = computeActiveLongSuit(hand, ctx);
+  return card.rank === topRankForSuit(suit, ctx, longSuit);
 }
 
 /**

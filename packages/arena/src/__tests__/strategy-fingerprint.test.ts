@@ -69,8 +69,9 @@ describe('AI 策略指纹', () => {
     // 2026-11-23 无主吊主优先安全级牌/小王（换不了保持原吊主）后为 179
     // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后为 180
     // 2026-11-28 第二家 <=15 同样改出干净非分后为 176
-    expect(statsA.matches.oppLevel).toEqual({ n: 176, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 176, d: 20 });
+    // 2026-11-28 第二家副顶单同花色避分（不拆结构，NT 同步）后为 177
+    expect(statsA.matches.oppLevel).toEqual({ n: 177, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 177, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);

@@ -1950,9 +1950,9 @@ describe('reason annotation format', () => {
     expect(r.reason).not.toContain('不加分');
   });
 
-  it('second + cannot beat: plays smallest (3 cards <= 15, no avoid annotation)', () => {
-    // P0 leads S-A (max). P1=second, has S-K,Q,8. Cannot beat A.
-    // 避分改为手牌数规则：3 张 <= 15 → 不避分，出最小 S-8，无标注。
+  it('second + top single cannot beat: plays smallest and annotates avoid (3 cards <= 15)', () => {
+    // P0 leads S-A (top). P1=second, has S-K,Q,8; all non-point, so the
+    // top-single rule keeps S-8 and the reason now says "盖不过，不加分".
     const lead: Card[] = [cc('S', 14, 200)];
     const best = { cards: lead, playerIdx: 0 };
     const hand = [cc('S', 13, 0), cc('S', 12, 0), cc('S', 8, 0)];
@@ -1960,7 +1960,7 @@ describe('reason annotation format', () => {
     checkFollow(r.cards, hand, lead, 'S', cfg);
     expect(r.cards[0].rank).toBe(8);
     expect(r.reason).toContain('同花色出小');
-    expect(r.reason).not.toContain('加分');
+    expect(r.reason).toContain('不加分');
   });
 
   it('third + tmWin + tractor, only one pair + point filler: "垫同花色（队友出拖拉机，加分）"', () => {

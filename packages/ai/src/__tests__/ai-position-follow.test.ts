@@ -117,6 +117,41 @@ describe('第二家：手牌数避分（>15 避分 / <=15 一视同仁）', () =
   });
 });
 
+describe('第二家：副牌顶单同花色避分（不拆结构，NT 同步）', () => {
+  it('<=15 张：顶单盖不过，同花色有非分单张 → 不用分牌', () => {
+    // P0 领出 ♥A（顶张）。P1 有 ♥5(分)、♥9(非分)、♣3。
+    // 旧口径 <=15 张一视同仁，会出更小的 ♥5；新口径优先非分 ♥9。
+    const lead: Card[] = [cc('H', 14, 200)];
+    const hand = [cc('H', 5, 0), cc('H', 9, 1), cc('C', 3, 2)];
+    const ctx = secondCtx(cfgS2, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfgS2);
+    expect(r.cards[0].rank).toBe(9);
+    expect(r.reason).toContain('同花色出小');
+    expect(r.reason).toContain('不加分');
+  });
+
+  it('非分只在独立对里 → 不拆对，保持原选牌', () => {
+    // ♥9 是非分但在对子里；不为了避分拆对，仍出 ♥5（分牌单张）。
+    const lead: Card[] = [cc('H', 14, 200)];
+    const hand = [cc('H', 5, 0), cc('H', 9, 1), cc('H', 9, 2), cc('C', 3, 3)];
+    const ctx = secondCtx(cfgS2, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfgS2);
+    expect(r.cards[0].rank).toBe(5);
+  });
+
+  it('NT 同样生效：顶单 ♥A，同花色分/非分单张 → 出非分 ♥9', () => {
+    const lead: Card[] = [cc('H', 14, 200)];
+    const hand = [cc('H', 5, 0), cc('H', 9, 1), cc('C', 3, 2)];
+    const ctx = secondCtx(cfgNT2, lead);
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfgNT2);
+    expect(r.cards[0].rank).toBe(9);
+    expect(r.reason).toContain('不加分');
+  });
+});
+
 describe('第二家：拆对规则（能盖过拆最大对，不能盖过拆最小对）', () => {
   it('只有对子且能盖过 → 拆最大对', () => {
     // P0 领出 ♥-4。P1 只有 ♥9-9、♥5-5 两对，9 能盖过 4。
