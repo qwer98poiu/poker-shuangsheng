@@ -12,6 +12,7 @@ import type { Card, ComboClass, TrumpDeclaration } from '../types.js';
 import { Rank, isPointRank } from '../types.js';
 import { isTrump, getEffectiveRank } from '../model.js';
 import { detectTractors } from '../pattern/index.js';
+import { validateFollow } from '../following/index.js';
 import { findThrowableOffSuitCombos } from './throw-detector.js';
 import { groupBySuit, levelSingleTiebreak } from './utils.js';
 import type { AIContext } from './types.js';
@@ -60,7 +61,10 @@ export function isCleanAvoidLead(combo: ComboClass): boolean {
     || (combo.cards.length > 2 && (combo.pairCount > 0 || combo.hasTractor));
 }
 
-/** 第二家盖不过目标领出时优先干净非分替代（见 STRATEGY.md 2.1 总原则 4）。 */
+/**
+ * 第二家 >15 张盖不过目标领出时优先干净非分替代（见 STRATEGY.md 2.1 总原则 4）。
+ * <=15 张的整手替代由 `index.ts` 的 `preferCleanLowHand` 在跟牌出口统一处理。
+ */
 export function shouldPreferCleanOnLead(
   hand: Card[], position: string, combo: ComboClass,
 ): boolean {
@@ -333,6 +337,113 @@ export function pickCleanSameSuitFollow(
     ...chosenPairs.flatMap(u => u.cards),
     ...chosenSingles.map(u => u.card),
   ];
+}
+
+/** 跟牌分组键：与引擎 `validateFollow` 的 followGroup 保持一致。 */
+function followGroupKey(card: Card, ctx: TrumpDeclaration): string {
+  return isTrump(card, ctx) ? '_TRUMP_' : String(card.suit);
+}
+
+/**
+ * 把一手牌拆成可整段消费的干净块：极大拖拉机（整条）与独立对/单张。
+ * 含分或主 A+ 的块整块丢弃；所有拖拉机成员都从独立对/单张池里排除，
+ * 保证选牌不会拆拖拉机。
+ */
+function cleanFollowChunks(cards: Card[], ctx: TrumpDeclaration): Card[][] {
+  const ace = aceEff(ctx);
+  const clean = (c: Card): boolean =>
+    !isPointRank(c.rank) && !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace);
+  const tractors = detectTractors(cards, ctx)
+    .slice()
+    .sort((a, b) => (b.length - a.length)
+      || (getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx)));
+  const tractorIds = new Set(tractors.flat().map(c => c.id));
+  const used = new Set<string>();
+  const chunks: Card[][] = [];
+  for (const t of tractors) {
+    if (t.some(c => used.has(c.id))) continue;
+    if (!t.every(clean)) continue;
+    chunks.push(t);
+    t.forEach(c => used.add(c.id));
+  }
+  for (const u of unitize(cards, ctx)) {
+    if (u.cards.some(c => tractorIds.has(c.id))) continue;
+    if (!u.cards.every(clean)) continue;
+    chunks.push(u.cards);
+  }
+  chunks.sort((a, b) => {
+    const ua = { kind: a.length === 2 ? 'pair' as const : 'single' as const, cards: a, card: a[0] };
+    const ub = { kind: b.length === 2 ? 'pair' as const : 'single' as const, cards: b, card: b[0] };
+    const ca = catOf(ua, 'avoid', ctx);
+    const cb = catOf(ub, 'avoid', ctx);
+    if (ca !== cb) return ca - cb;
+    const ea = getEffectiveRank(a[0], ctx);
+    const eb = getEffectiveRank(b[0], ctx);
+    if (ea !== eb) return ea - eb;
+    return b.length - a.length;
+  });
+  return chunks;
+}
+
+/**
+ * 第二家盖不过目标领出时的整手干净替代：0 分、不拆对/拖拉机、不含主 A+。
+ *
+ * 强制部分（同花色张数 ≤ 领出张数时必须全出）若本身不干净则无解；
+ * 其余按块做有界子集和，并用引擎 `validateFollow` 兜底合法性。
+ * 返回 null 表示不存在干净替代，调用方保持原选择。
+ */
+export function pickCleanFollow(
+  hand: Card[], leadCards: Card[], leadCombo: ComboClass, ctx: TrumpDeclaration,
+): Card[] | null {
+  if (leadCards.length === 0) return null;
+  const leadLen = leadCards.length;
+  const group = followGroupKey(leadCards[0], ctx);
+  const handInGroup = hand.filter(c => followGroupKey(c, ctx) === group);
+  const ace = aceEff(ctx);
+  const clean = (c: Card): boolean =>
+    !isPointRank(c.rank) && !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace);
+
+  let fixed: Card[];
+  let pool: Card[];
+  let need: number;
+  if (handInGroup.length <= leadLen) {
+    // 缺门 / 同花色不够：组牌必须全出，其余任意填。
+    fixed = handInGroup;
+    pool = hand.filter(c => followGroupKey(c, ctx) !== group);
+    need = leadLen - fixed.length;
+    if (!fixed.every(clean)) return null;
+  } else {
+    // 同花色够：只能改组牌，且要满足领出牌型（由 validateFollow 兜底）。
+    fixed = [];
+    pool = handInGroup;
+    need = leadLen;
+  }
+
+  const chunks = cleanFollowChunks(pool, ctx);
+  const suffix = new Array<number>(chunks.length + 1).fill(0);
+  for (let i = chunks.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + chunks[i].length;
+  const chosen: Card[] = [...fixed];
+  const NODE_CAP = 100_000;
+  let nodes = 0;
+  let aborted = false;
+
+  const search = (i: number, remaining: number): boolean => {
+    if (remaining === 0) {
+      return validateFollow(chosen, hand, leadCards, leadCombo, null, ctx).valid;
+    }
+    if (i >= chunks.length || remaining < 0 || suffix[i] < remaining) return false;
+    if (++nodes > NODE_CAP) { aborted = true; return false; }
+    const chunk = chunks[i];
+    if (chunk.length <= remaining) {
+      chosen.push(...chunk);
+      if (search(i + 1, remaining - chunk.length)) return true;
+      chosen.length -= chunk.length;
+      if (aborted) return false;
+    }
+    return search(i + 1, remaining);
+  };
+
+  return search(0, need) ? chosen : null;
 }
 
 /**

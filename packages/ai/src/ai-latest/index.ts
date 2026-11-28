@@ -35,7 +35,8 @@ import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.j
 import { followOffSuit, followOffSuitThrow } from './follow-offsuit.js';
 import {
   pickDiscards, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
-  pickBestAddCards, pickFlushFollowCards, visibleTrickPoints, type DiscardMode,
+  pickBestAddCards, pickFlushFollowCards, visibleTrickPoints,
+  isCleanAvoidLead, pickCleanFollow, type DiscardMode,
 } from './position-policy.js';
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
@@ -202,6 +203,44 @@ function finishTeammateWin(
 }
 
 function _aiFollowPlay(
+  hand: Card[],
+  leadCards: Card[],
+  leadSuit: CardSuit | null,
+  ctx: AIContext,
+): { cards: Card[]; reason: string } {
+  const result = _aiFollowPlayRaw(hand, leadCards, leadSuit, ctx);
+  return preferCleanLowHand(hand, leadCards, leadSuit, ctx, result);
+}
+
+/**
+ * 第二家 ≤15 张、盖不过对子/含对多张领出时，把含分的跟牌整手换成
+ * 0 分且不拆结构的干净替代（STRATEGY.md 2.1 总原则 4 的 ≤15 扩展）。
+ * 能盖、被迫、当前已 0 分或无干净替代时保持原结果。
+ */
+function preferCleanLowHand(
+  hand: Card[], leadCards: Card[], leadSuit: CardSuit | null, ctx: AIContext,
+  result: { cards: Card[]; reason: string },
+): { cards: Card[]; reason: string } {
+  if (ctx.myIndex < 0 || hand.length > 15) return result;
+  if (getPositionInTrick(ctx) !== 'second') return result;
+  const leadCombo = classifyCombo(leadCards, ctx);
+  if (!isCleanAvoidLead(leadCombo)) return result;
+  if (!result.cards.some(c => isPointRank(c.rank))) return result;
+  const best = ctx.bestSoFar;
+  if (best && compareTwo(best.cards, result.cards, leadCards, ctx) === 'second') return result;
+  const clean = pickCleanFollow(hand, leadCards, leadCombo, ctx);
+  if (!clean) return result;
+  if (best && compareTwo(best.cards, clean, leadCards, ctx) === 'second') return result;
+  const trumpCards = hand.filter(c => isTrump(c, ctx));
+  const leadSuitCards = leadSuit
+    ? hand.filter(c => c.suit === leadSuit && !isTrump(c, ctx)) : [];
+  const baseReason = leadCombo.type === 'throw' ? '垫同花色' : '同花色出小';
+  const reason = annotateReason(baseReason, clean, leadSuitCards, trumpCards,
+    leadCombo, leadCards.length, ctx, 'second', isTeammateWinning(ctx), false, 'avoid');
+  return { cards: clean, reason };
+}
+
+function _aiFollowPlayRaw(
   hand: Card[],
   leadCards: Card[],
   leadSuit: CardSuit | null,

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-28 09:28
+
+### 第二家 <=15 张盖不过对子/含对多张领出时也改出干净非分
+
+**问题**：2026-11-28 08:40 的第二家 >15 修复只覆盖 >15 张；STRATEGY.md 2.1 总原则 4 的 <=15 分支仍是「分非分一视同仁」。但盖不过对子/含对多张领出时本墩已归对手，出分对/分牌只是送分：5 200 手录像中 <=15 对子盖不过 2 078 帧、净摆动 −11 865，<=15 含对/拖多张盖不过 200 帧、净摆动 −1 700，且都存在干净 0 分替代。
+
+**修复**：第二家、手牌 <=15 张、目标领出（对子，或 3 张以上含对/拖拉机的甩牌）、没有任何合法跟牌能盖过、且存在干净 0 分替代（0 分、不拆对/拖拉机、不含主牌 A 或更大）时，整手改出干净非分；能盖、被迫、当前已 0 分或无干净替代时保持原样。实现上在跟牌出口对 <=15 的第二家目标领出做一次整手干净替代搜索（极大拖拉机/独立对/单张分块 + 引擎 `validateFollow` 兜底），不改变 >15 的既有分支与第三/四家、领出/扣底。录像回放 5 200 手：目标范围改牌 2 278 帧，全部为合法 0 分且不拆结构；范围外改牌 53 帧均为 08:40 提交的 >15 改动，本次新增范围外改牌 0。
+
+**验证（全场景发牌竞技场）**：A=改动后 ai-latest，B=上一提交（2026-11-28 08:40）的 ai-latest（临时副本，逐字节相同），seed `0x5ec0d005`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter，`--min-deals 2500 --max-deals 20000`；到 2 500 副时发牌 p̂=0.5442、99% Wilson 下界 0.5185 > 0.5，显著早停。发牌多数决 A/B/平 = 445/224/1831（改判发牌 669 副，26.8%），leader A；正式 run 使用 `--skip-follow-verify`。
+
+**新增 4 项测试、修改 5 项测试**（ai-position-follow.test.ts：新增 4 项、修改 2 项；ai-follow.test.ts：修改 2 项；strategy-fingerprint.test.ts：修改 1 项），引擎 291 项 + ai 1147 项 + arena 261 项 + CLI 87 项 + client 201 项 = 1987 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`
+
 ## 2026-11-28 08:40
 
 ### 第二家 >15 张盖不过对子/含对多张领出时改出干净非分

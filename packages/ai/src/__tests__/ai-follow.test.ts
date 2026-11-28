@@ -2000,8 +2000,8 @@ describe('short-suited / fourth avoid points on max pattern (spades trump, level
 
   // P0 leads D-A-K-K (AAK throw, max pattern). P1=second, has D-9 + D-A + C-K(10pts).
   // Short-suited: only D-9 + D-A = 2 diamonds < 3. Filler needed.
-  // 5 张手牌 <= 15 → 不避分（分非分一视同仁按大小）：H-3 最小先垫，C-K 最大留手。
-  it('second+short+max throw, 5 cards: filler by size (H-3 first, C-K kept)', () => {
+  // <=15 张但盖不过含对多张领出：有干净替代时改垫 H-3，不送 C-K。
+  it('second+short+max throw, 5 cards: clean filler H-3, C-K avoided', () => {
     const lead: Card[] = [cc('D', 14, 200), cc('D', 14, 201), cc('D', 13, 200)];
     const best = { cards: lead, playerIdx: 0 };
     const hand = [
@@ -2014,9 +2014,10 @@ describe('short-suited / fourth avoid points on max pattern (spades trump, level
     const r = aiFollowPlay(hand, lead, Suit.Diamonds, cfgS2, best, 1);
     checkFollow(r.cards, hand, lead, 'D', cfgS2);
     expect(r.cards.length).toBe(3);
-    // 垫其他花色优先张数最少的副牌花色（断门）：♣ 只有 1 张 → 整门垫出 C-K
-    expect(r.cards.some(c => c.rank === 13 && c.suit === 'C')).toBe(true);
-    expect(r.reason).not.toContain('加分');
+    // 干净替代优先：C-K 是分牌，改垫最小的非分 H-3
+    expect(r.cards.some(c => c.rank === 13 && c.suit === 'C')).toBe(false);
+    expect(r.cards.some(c => c.rank === 3 && c.suit === 'H')).toBe(true);
+    expect(r.reason).toContain('盖不过，不加分');
   });
 
   // P0 leads D-A-K-K (AAK throw). P3=fourth, has D-6, D-7, D-9, D-5(5pts).
@@ -2049,8 +2050,8 @@ describe('tractor lead fill-with-pairs annotations (level=2, spades trump)', () 
 
   // P0 leads H-KK+QQ (tractor, max). P1=second, has H-6-6 pair + H-4,H-5,H-8.
   // No tractor match → fill with H-6-6 + 2 smallest singles.
-  // 6 张手牌 <= 15 → 不避分（分非分一视同仁）：H-4, H-5 先垫（按大小）。
-  it('second+no-tractor, 6 cards: fill smallest singles by size (H-4, H-5)', () => {
+  // <=15 张但盖不过含对/拖多张领出：避开分牌 H-5，改垫 H-4 + H-8。
+  it('second+no-tractor, 6 cards: clean fill H-4 + H-8, H-5 avoided', () => {
     const lead: Card[] = [
       cc('H', 13, 200), cc('H', 13, 201),
       cc('H', 12, 200), cc('H', 12, 201),
@@ -2066,9 +2067,9 @@ describe('tractor lead fill-with-pairs annotations (level=2, spades trump)', () 
     const r = aiFollowPlay(hand, lead, Suit.Hearts, cfg, best, 1);
     checkFollow(r.cards, hand, lead, 'H', cfg);
     expect(r.cards.length).toBe(4);
-    // H-5 is smallest after H-4 → included (一视同仁按大小)
-    expect(r.cards.some(c => c.rank === 5 && c.suit === 'H')).toBe(true);
-    expect(r.reason).not.toContain('加分');
+    expect(r.cards.some(c => c.rank === 5 && c.suit === 'H')).toBe(false);
+    expect(r.cards.some(c => c.rank === 8 && c.suit === 'H')).toBe(true);
+    expect(r.reason).toContain('盖不过，不加分');
   });
 
   // P0 leads H-KK+QQ (tractor). P2=third, teammate wins.
