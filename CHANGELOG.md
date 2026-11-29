@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-29 10:38
+
+### 第二/第三家利用“当前最大已证明不可盖”加分与避分
+
+**问题**：第二家避分、第三家加分都只看手牌张数、领出牌型与 `canAddPoints`，没有利用“当前最大已经不可能被任何人盖过”这一确定信息。第三家面对队友的大王单张等已锁定的赢墩，仍可能因旧禁分档不加分；第二家面对对手已经证明无人能盖的当前最大，手牌 ≤15 张时仍按“分与非分一视同仁”选牌，白送本墩分。无主局副牌甩牌还有一条：第二家与第四家队友都不能用主牌按牌型毙时，本墩必输，但第二家可能为凑张数拆对或送主分。
+
+**修复**：新增 `bestIsUnbeatable` 与 NT 记牌器判定，覆盖甩主牌、决定比较的子牌型含大王、无主主牌单/对的剩余王/级牌上界，以及无人能毙的副牌甩牌。第三家的统一加分判定在既有 `canAddPoints` 之外增加“队友当前最大已证明不可盖”，并放行 70/75 禁分；第二家的统一避分判定在原有 >15 张之外增加“对手当前最大已证明除自己外所有人都盖不过”，并增加无主副牌甩牌且第二/第四家都不能用主牌盖过的避分。第二家副牌甩牌避分时，整对放不下且下一档只剩主牌 A 或更大允许拆对少送分。缺门第二家是否能用主牌毙改用实际手牌判断，避免记牌器把自家人 `possibleTrumps` 置 null 导致的误判。证不出不可盖时完全保持原有加分/避分与选牌。
+
+**验证（只统计实际改牌的发牌）**：发牌竞技场 A=改动后 ai-latest，B=父提交的 ai-latest 临时快照，seed `0x9a31c0de0000c007`，6 个默认等级 2/5/10/Q/K/A，固定 P0，22 000 副。总体 p̂=0.5024，99% Wilson 下界 0.4937，未达显著；probe 实际改牌 2 235 个决策，受影响发牌 1 646/22 000（三元组 2 118 个），受影响发牌 A/B/平=211/104/1 331，p̂=0.5325，99% Wilson 下界 0.5008 > 0.5，显著；受影响三元组 p̂=0.5257、下界 0.4977（三元组不独立，仅参考）。均值 tierNorthStar 0.053、ptsNorthStar 2.22。
+
+另用 13 000 副 B 对 B、每个 B 决策调用 A 反事实重放：229 个改牌墩中，8 个改加分的本墩全部赢，本方 +70、对手 0；127 个改避分的本墩全部输，本方合计 −1 180；229/229 个改牌墩满足“改牌后自己出分 ≤ 改牌前”，根因改动的对手墩分 228/228 不上升。
+
+**新增 22 项测试、修改 2 项测试**（ai-proven-unbeatable.test.ts：新增 21 项；ai-position-policy.test.ts：新增 1 项；ai-position-follow.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 1 项），引擎 291 项 + ai 1178 项 + arena 261 项 + CLI 87 项 + client 201 项 = 2018 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-proven-unbeatable.test.ts`（新）、`packages/ai/src/__tests__/ai-position-policy.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-11-28 16:06
 
 ### canBeat 甩牌比较改用引擎的最长子牌型口径

@@ -946,11 +946,10 @@ describe('第三家：甩牌领出', () => {
   });
 
   it('甩主牌 → 垫牌优先加分', () => {
-    // P0 甩主牌 S-K、S-Q（领出大）。P2 有主牌 S-10(分)、S-3 → 垫分加分。
+    // P0 甩主牌 S-K、S-Q（领出大，当前最大仍属队友）。P2 有主牌 S-10(分)、S-3 → 垫分加分。
     const lead: Card[] = [cc('S', 13, 200), cc('S', 12, 201)];
-    const second = { cards: [cc('S', 5, 100), cc('S', 4, 101)], playerIndex: 1 };
     const hand = [cc('S', 10, 0), cc('S', 3, 1), cc('S', 2, 2)];
-    const ctx = thirdCtx(cfgS2, lead, { bestSoFar: second });
+    const ctx = thirdCtx(cfgS2, lead);
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfgS2);
     expect(r.cards.some(c => c.rank === 10)).toBe(true); // 主10 分

@@ -70,6 +70,7 @@ describe('AI 策略指纹', () => {
     // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后为 180
     // 2026-11-28 第二家 <=15 同样改出干净非分后为 176
     // 2026-11-28 第二家副顶单同花色避分（不拆结构，NT 同步）后为 177
+    // 2026-11-29 第二家/第三家“已证明不可盖”规则后仍为 177
     expect(statsA.matches.oppLevel).toEqual({ n: 177, d: 20 });
     expect(statsB.matches.oppLevel).toEqual({ n: 177, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);

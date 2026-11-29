@@ -354,6 +354,22 @@ describe('pickDiscards 整对与拆对', () => {
     const picked = pickDiscards(hand, 2, cfg2, 'avoid');
     expect(picked.map(x => x.rank).sort((a, b) => a - b)).toEqual([3, 10]);
   });
+
+  it('对单元放不下且后面只剩「主牌 A 或更大」时拆对，不用末档主牌', () => {
+    const cfgNT10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: null, level: 10 };
+    const hand = [
+      c('H', 10, 1),                    // 级牌（无主下是主牌分），末档
+      c('H', 13, 2),                    // 副分单 K
+      c('H', 8, 3), c('H', 12, 4),      // 副非分单
+      c('C', 5, 5), c('C', 3, 6), c('C', 6, 7), c('C', 4, 8), c('C', 9, 9),
+      c('H', 5, 10), c('H', 5, 11),     // 副分对 5
+    ];
+    const picked = pickDiscards(hand, 9, cfgNT10, 'avoid', { breakPairBeforeLastTier: true });
+    expect(picked.length).toBe(9);
+    expect(picked.some(x => x.suit === 'H' && x.rank === 5)).toBe(true);
+    expect(picked.some(x => x.suit === 'H' && x.rank === 10)).toBe(false);
+    expect(picked.reduce((s, x) => s + (x.rank === 5 ? 5 : (x.rank === 10 || x.rank === 13 ? 10 : 0)), 0)).toBe(20);
+  });
 });
 
 describe('selectFillers 垫牌花色', () => {

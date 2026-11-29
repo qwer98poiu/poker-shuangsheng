@@ -6,9 +6,10 @@
 import type { Card, ComboClass } from '../types.js';
 import { Rank, cardPointsFromRank, isPointRank } from '../types.js';
 import { isTrump, getEffectiveRank, playOf } from '../model.js';
-import { findAllPairs, detectTractors } from '../pattern/index.js';
+import { findAllPairs, detectTractors, classify } from '../pattern/index.js';
+import { extractComponents, matchPattern } from '../comparing/index.js';
 import type { AIContext } from './types.js';
-import { isBigOffSuitCard, discardSort, pairSortAsc } from './utils.js';
+import { isBigOffSuitCard, discardSort, pairSortAsc, isTeammateWinning } from './utils.js';
 import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
@@ -243,15 +244,24 @@ export function discardNonTrump(
   const combo = leadCombo || { type: 'single' as const, cards: [], length: leadLen, pairCount: 0, tractors: [], hasTractor: false };
   // 垫牌类别：第二家按手牌数避分；第三/四家队友大加分，否则避分
   const mode: DiscardMode = position === 'second'
-    ? (secondShouldAvoid(hand) ? 'avoid' : 'open')
-    : (tmWin && canAddPoints(tmWin, position, combo, ctx))
+    ? (secondShouldAvoidFollowing(hand, combo, ctx) ? 'avoid' : 'open')
+    : (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx))
       ? ((ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add')
       : 'avoid';
+  const secondThrowAvoid = position === 'second'
+    && !tmWin
+    && combo.type === 'throw'
+    && ctx.ntState !== null
+    && secondCannotTrumpLead(combo, hand, ctx)
+    && fourthCannotTrumpLead(combo, ctx);
   const cards = selectFillers(hand, leadLen, ctx, mode, {
     allowBreakPair: shouldBreakPairForPoints(ctx, combo),
     preferClean: shouldPreferCleanOnLead(hand, position, combo),
+    // 第二家副牌甩牌、且第二/第四家都不能用主牌盖过（本墩必输）：整对放不下时，
+    // 若下一档只剩「主牌 A 或更大」，允许拆对少送分；其他 avoid 路径保持既有“整对不拆”。
+    breakPairBeforeLastTier: secondThrowAvoid,
   });
-  const addPt = tmWin && canAddPoints(tmWin, position, combo, ctx);
+  const addPt = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
   // 第四家恒标注：不加分时（avoid）标注避分；第二/三家保持原样。
   // 本函数内 mode 仅来自上方三元（avoid/open/add/full），不产生 forbid。
   const intent = addPt ? 'add'
@@ -278,8 +288,10 @@ export function padWithDiscards(
     || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx);
   const need = Math.max(0, leadLen - myTrump.length);
   // 队友大时按加分顺序送分；其余情况按第二家第 5 条 avoid 梯子整对消费，不拆对。
-  // 第三/四家走新规划器（padMode：P3/P4 用 NT 风格）；第二家保持旧行为。
-  const fillers = !shouldAvoid && tmWin
+  // 第三/四家走新规划器（padMode：第三/四家加分垫牌用 NT 风格）；第二家保持旧行为。
+  // “已证明不可盖”只增加第三家的加分判定，不收紧这里的既有加分：队友大仍按加分垫牌。
+  const addPts = !shouldAvoid && tmWin;
+  const fillers = addPts
     ? ((position === 'third' || position === 'fourth')
         ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
         : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
@@ -289,7 +301,6 @@ export function padWithDiscards(
         && !myTrump.some(c => isPointRank(c.rank)),
     });
   const cards = [...myTrump, ...fillers].slice(0, leadLen);
-  const addPts = !shouldAvoid && canAddPoints(tmWin, position, leadCombo, ctx);
   const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');
   const reason = annotateReason('主牌不够，垫副牌', cards, myTrump, myTrump,
     leadCombo, leadLen, ctx, position, tmWin, false, intent);
@@ -382,6 +393,174 @@ export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboC
 }
 
 /**
+ * 第三家加分判定：既有 `canAddPoints` 充分条件，或队友当前最大已证明全场不可盖。
+ * “已证明不可盖”只增加第三家的充分条件，不收紧任何既有的加分/避分判定；
+ * 该条件成立时放行 70/75 禁分。
+ */
+export function canAddPointsWithProvenUnbeatable(
+  tmWin: boolean, position: string, leadCombo: ComboClass, ctx: AIContext,
+): boolean {
+  if (canAddPoints(tmWin, position, leadCombo, ctx)) return true;
+  if (position !== 'third' || !tmWin) return false;
+  return bestIsUnbeatable(ctx, leadCombo);
+}
+
+/**
+ * 毙副牌甩牌时，比较 key 是否落在含大王的那一子牌型上。
+ *
+ * 引擎 `getCompareKey`：领出含拖拉机 → 取跟牌中「不短于领出最长拖拉机」的拖拉机最大牌；
+ * 否则领出含对 → 取独立对最大牌（没有独立对时退回拖拉机最大牌）；再否则取单张最大牌。
+ * 大王是全局最大牌，所以上述 key 池里只要出现大王，key 就是大王。与 `canBeat` 的
+ * 甩牌分支使用同一 `compareTwo` 口径，这里只用来判断「是否已不可盖」。
+ */
+function trumpKeyHasBigJoker(leadCards: Card[], bestCards: Card[], ctx: AIContext): boolean {
+  const lc = extractComponents(leadCards, ctx);
+  const bc = extractComponents(bestCards, ctx);
+  const tractorLen = (t: Card[]): number => t.length / 2;
+  const hasBigJoker = (cards: Card[]): boolean =>
+    cards.some(c => c.rank === Rank.BigJoker);
+
+  if (lc.tractors.length > 0) {
+    const minLen = Math.max(...lc.tractors.map(tractorLen));
+    const qualified = bc.tractors.filter(t => tractorLen(t) >= minLen);
+    if (qualified.length > 0) return qualified.some(hasBigJoker);
+  }
+  if (lc.pairs.length > 0) {
+    const pairCards = bc.pairs.flat();
+    if (pairCards.length > 0) return hasBigJoker(pairCards);
+    if (bc.tractors.length > 0) return hasBigJoker(bc.tractors.flat());
+  }
+  if (bc.singles.length > 0) return hasBigJoker(bc.singles);
+  return hasBigJoker(bestCards);
+}
+
+/**
+ * 当前最大是否已经证明全场不可盖。
+ *
+ * 1. 领出 / 当前最大是甩主牌——引擎对任何跟牌 `matchPattern` 都返回 false；
+ * 2. 当前最大含大王——单张/对子/拖拉机按最大牌比较，直接不可盖；毙副牌甩牌的多张主牌
+ *    只有大王落在决定比较的子牌型里才算（`trumpKeyHasBigJoker`，与 `canBeat` 的
+ *    `compareTwo` 口径一致）；
+ * 3. 无主记牌器：
+ *    - 主牌单/对：`scope` 指定的玩家不可能再持有更高组合（`ntTrumpLeadIsMaxByMemory`）；
+ *    - 副牌甩牌：`scope` 指定的玩家都不可能持有主牌，无人能毙。
+ *
+ * `scope`：
+ * - `opponents`（默认）：只查对手。
+ * - `others`：查除自己外的所有人。第二家避分的口径——当前最大属对手，
+ *   但第四家是队友；队友若能用 BJ/主牌盖过，本墩未必输，不能据此避分。
+ */
+export function bestIsUnbeatable(
+  ctx: AIContext, leadCombo: ComboClass, scope: 'opponents' | 'others' = 'opponents',
+): boolean {
+  const best = ctx.bestSoFar;
+  if (!best || best.cards.length === 0) return false;
+  const leadCards = leadCombo.cards;
+  if (leadCards.length === 0) return false;
+  const leadIsTrump = leadCards.every(c => isTrump(c, ctx));
+
+  // 1. 甩主牌永远赢
+  if (leadCombo.type === 'throw' && leadIsTrump) return true;
+
+  // 2. 大王
+  if (best.cards.some(c => c.rank === Rank.BigJoker)) {
+    if (leadCombo.type !== 'throw' || leadIsTrump) return true;
+    if (best.cards.every(c => isTrump(c, ctx))
+        && trumpKeyHasBigJoker(leadCards, best.cards, ctx)) return true;
+  }
+
+  const st = ctx.ntState;
+  if (!st || ctx.myIndex < 0) return false;
+  const considered = scope === 'others'
+    ? [0, 1, 2, 3].filter(p => p !== ctx.myIndex)
+    : [0, 1, 2, 3].filter(p => p % 2 !== ctx.myIndex % 2);
+
+  // 3a/3b. 主牌单/对的记牌器 max
+  if (best.cards.every(c => isTrump(c, ctx))) {
+    const bestCombo = classify(best.cards, ctx);
+    if ((bestCombo.type === 'single' || bestCombo.type === 'pair')
+        && ntTrumpLeadIsMaxByMemory(bestCombo, ctx, considered)) return true;
+  }
+
+  // 3c. 副牌甩牌 + 指定玩家都没有主牌
+  if (leadCombo.type === 'throw' && !leadIsTrump
+      && best.cards.every(c => !isTrump(c, ctx))) {
+    if (considered.every(p => st.playersWithNoTrump.has(p))) return true;
+  }
+  return false;
+}
+
+/**
+ * 第二家视角：当前最大属对手，且已证明「除自己外所有人」都盖不过。
+ * 必须查所有人——第四家是队友，队友能盖过时本墩可能归我队，不能据此避分。
+ */
+export function secondTrickIsProvenUnbeatable(
+  leadCombo: ComboClass, ctx: AIContext,
+): boolean {
+  if (ctx.myIndex < 0 || isTeammateWinning(ctx)) return false;
+  return bestIsUnbeatable(ctx, leadCombo, 'others');
+}
+
+/**
+ * 第二家副牌甩牌避分的前置：无主局第二家盖不过。
+ *
+ * 甩牌经引擎验牌，同花色不可能盖过；唯一的盖法是用主牌按甩牌牌型盖。
+ * 若自己手里还有领出花色的非主牌，必须先跟同花色、不能改主牌毙，因此一定盖不过；
+ * 缺门时用**自己的实际手牌**判断能否按甩牌牌型毙。
+ *
+ * 不能用 `canPlayerTrumpThrow(ctx.myIndex, ...)`：记牌器的 `possibleTrumps[自己]`
+ * 恒为 null（自己的牌已知，不需要上界），该函数会直接返回 false，把所有缺门的
+ * 第二家都误判成「盖不过」。
+ */
+export function secondCannotTrumpLead(
+  leadCombo: ComboClass, hand: Card[], ctx: AIContext,
+): boolean {
+  const st = ctx.ntState;
+  if (!st || ctx.myIndex < 0 || ctx.playCount !== 1) return false;
+  if (leadCombo.type !== 'throw') return false;
+  const leadCards = leadCombo.cards;
+  if (leadCards.length === 0 || leadCards.every(c => isTrump(c, ctx))) return false;
+  const leadSuit = leadCards[0].suit;
+  if (hand.some(c => c.suit === leadSuit && !isTrump(c, ctx))) return true;
+  const trumps = hand.filter(c => isTrump(c, ctx));
+  if (trumps.length < leadCards.length) return true;
+  // `matchPattern` 对副牌甩牌只认全主跟牌，且检查拖拉机/对子覆盖；多出的主牌
+  // 只会提供更多成分，因此返回 true 时按牌型能毙；返回 false 才说明凑不出。
+  return !matchPattern(leadCards, trumps, ctx);
+}
+
+/**
+ * 第二家副牌甩牌避分：无主局第四家（队友）不能用主牌盖过。
+ * 甩牌同花色不可能盖过，所以只判主牌是正确的；第三家是对手，能否盖不影响避分。
+ */
+export function fourthCannotTrumpLead(
+  leadCombo: ComboClass, ctx: AIContext,
+): boolean {
+  const st = ctx.ntState;
+  if (!st || ctx.myIndex < 0 || ctx.playCount !== 1) return false;
+  if (leadCombo.type !== 'throw') return false;
+  const leadCards = leadCombo.cards;
+  if (leadCards.length === 0 || leadCards.every(c => isTrump(c, ctx))) return false;
+  const fourth = (ctx.myIndex + 2) % 4;
+  return !canPlayerTrumpThrow(fourth, leadCards, st, ctx);
+}
+
+/**
+ * 第二家避分：原有「手牌 >15 张」口径，或当前最大属对手且已证明不可盖，
+ * 或无主副牌甩牌且第二/第四家都不能用主牌盖过。
+ * 这些新增条件都是充分条件；不成立时回落到 `secondShouldAvoid(hand)`。
+ * 只用于第二家；队友大时不做额外避分。
+ */
+export function secondShouldAvoidFollowing(
+  hand: Card[], leadCombo: ComboClass, ctx: AIContext,
+): boolean {
+  if (secondShouldAvoid(hand)) return true;
+  if (isTeammateWinning(ctx)) return false;
+  if (secondTrickIsProvenUnbeatable(leadCombo, ctx)) return true;
+  return secondCannotTrumpLead(leadCombo, hand, ctx) && fourthCannotTrumpLead(leadCombo, ctx);
+}
+
+/**
  * 队友领出副牌单张/对子，仅凭**自己手牌**即可断定它已是本门顶牌。
  *
  * 两副牌每个点数 2 张；外面想盖过它需要更高的同型牌：
@@ -415,7 +594,7 @@ export function canAddOnTeammateTopLead(
   tmWin: boolean, position: string, leadCombo: ComboClass, hand: Card[], ctx: AIContext,
 ): boolean {
   if (!tmWin) return false;
-  if (canAddPoints(tmWin, position, leadCombo, ctx)) return true;
+  if (canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) return true;
   if (position !== 'third') return false;
   return !addPointsForbidden(ctx, leadCombo) && teammateLeadIsTopByHand(leadCombo, hand, ctx);
 }
@@ -440,6 +619,44 @@ export function isTrumpMax(leadCombo: ComboClass, ctx: AIContext): boolean {
   if (leadCombo.cards.some(c => c.rank === Rank.BigJoker)) return true;
   if (leadCombo.cards.length === 2 && leadCombo.cards[0].rank === Rank.SmallJoker) {
     return sideHasBigJoker(ctx);
+  }
+  return false;
+}
+
+/**
+ * NT 记牌器：领出的主牌单 / 对 / 甩牌是否已不可能被相关玩家盖过。
+ *
+ * 无主局的主牌只有四门级牌与王，比大小只看剩下的王：
+ * - 含大王 → 不可盖；
+ * - 单小王只输大王；对小王只输对大王（剩 ≤1 张大王时凑不出）；
+ * - 单 / 对级牌只输王（单/对），相关玩家都不可能有王时即最大；
+ * - 甩主牌按引擎规则永远赢（`matchPattern` 对任何跟牌返回 false）。
+ * 有主局没有记牌器，返回 false。
+ *
+ * `considered`：需要证明「不可能盖过」的玩家；默认是 ctx 的对手。第二家避分时传
+ * 「除自己外所有人」（含队友第四家），见 `bestIsUnbeatable` 的 `scope`。
+ */
+export function ntTrumpLeadIsMaxByMemory(
+  leadCombo: ComboClass, ctx: AIContext, considered?: readonly number[],
+): boolean {
+  const st = ctx.ntState;
+  if (!st || ctx.myIndex < 0) return false;
+  const cards = leadCombo.cards;
+  if (cards.length === 0 || !cards.every(c => isTrump(c, ctx))) return false;
+  if (leadCombo.type === 'throw') return true;
+  if (cards.some(c => c.rank === Rank.BigJoker)) return true;
+  if (leadCombo.type !== 'single' && leadCombo.type !== 'pair') return false;
+
+  const isPair = leadCombo.type === 'pair';
+  const rank = cards[0].rank;
+  const players = considered ?? [0, 1, 2, 3].filter(p => p % 2 !== ctx.myIndex % 2);
+  if (rank === Rank.SmallJoker) {
+    if (!isPair) return !players.some(p => st.canHaveBigJoker[p]);
+    // 对小王：只剩 0/1 张大王时凑不出对；否则要求所有相关玩家都不可能持有大王。
+    return st.remainingBigJokers < 2 || !players.some(p => st.canHaveBigJoker[p]);
+  }
+  if (rank === ctx.level) {
+    return !players.some(p => st.canHaveJoker[p]);
   }
   return false;
 }

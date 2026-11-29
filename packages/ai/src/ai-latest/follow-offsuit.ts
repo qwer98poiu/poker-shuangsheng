@@ -15,7 +15,8 @@ import {
 } from './utils.js';
 import { annotateReason } from './reason.js';
 import {
-  pairKillSort, discardNonTrump, canAddPoints, tryMatchTractorSlots,
+  pairKillSort, discardNonTrump, canAddPointsWithProvenUnbeatable, secondShouldAvoidFollowing,
+  secondCannotTrumpLead, fourthCannotTrumpLead, tryMatchTractorSlots,
   attackerNearThreshold, analyzePairStructure, pickTractorSplitPair,
   canAddOnTeammateTopLead, teammateLeadIsTopByHand,
   type PairSplitMode,
@@ -28,7 +29,7 @@ import { probeDeclineKill, trickHasNoPoints } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import {
   hasStrongFollowUp, minEff, maxEff, pickDiscards, selectFillers,
-  secondShouldAvoid, shouldBreakPairForPoints, shouldPreferCleanOnLead,
+  shouldBreakPairForPoints, shouldPreferCleanOnLead,
   pickCleanSameSuitFollow, pickBestAddCards, pickFlushFollowCards,
   visibleTrickPoints, type DiscardMode,
 } from './position-policy.js';
@@ -66,8 +67,8 @@ function currentMaxRank(ctx: AIContext): number {
 /** 垫牌/填充类别模式：按位置与手牌数选择。
  *  第三家领出（队友）大但不可加分时，垫牌分非分一视同仁（open）。 */
 function fillMode(position: string, tmWin: boolean, hand: Card[], leadCombo: ComboClass, ctx: AIContext): DiscardMode {
-  if (position === 'second') return secondShouldAvoid(hand) ? 'avoid' : 'open';
-  if (tmWin && canAddPoints(tmWin, position, leadCombo, ctx)) {
+  if (position === 'second') return secondShouldAvoidFollowing(hand, leadCombo, ctx) ? 'avoid' : 'open';
+  if (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) {
     return (ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add';
   }
   if (position === 'third' && tmWin) return 'open';
@@ -89,7 +90,7 @@ function followOffSuitSingle(
 
   // ---- Second position（第1条）----
   if (position === 'second') {
-    const avoid = secondShouldAvoid(hand);
+    const avoid = secondShouldAvoidFollowing(hand, leadCombo, ctx);
     const beaters = leadSuitCards.filter(c => getEffectiveRank(c, ctx) > bestRank);
     if (beaters.length > 0) {
       // 能盖过：最小牌盖过；避分时非分优先；只有对子时拆最大对
@@ -188,7 +189,7 @@ function followOffSuitSingle(
   }
 
   // ---- Fourth / lead fallback ----
-  if (canAddPoints(tmWin, position, leadCombo, ctx)) {
+  if (canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) {
     // 加分不拆对：按 add 梯子整对消费；need=1 时放不下的对子跳过，取分单/非分单。
     const cards = pickDiscards(leadSuitCards, 1, ctx, 'add');
     const reason = annotateReason('同花色出小', cards, leadSuitCards, trumpCards,
@@ -483,7 +484,7 @@ function selectFollowPairs(
     && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards));
   const mode: PairSplitMode = thirdNoSeize ? 'open'
     : fullAdd ? 'full'
-      : (position === 'second' && !secondShouldAvoid(hand)) ? 'open'
+      : (position === 'second' && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
         // 第四家对手大、确定要盖：赢墩后取分 → 拆拖拉机时也优先分对
         : (position === 'fourth' && !tmWin && mustBeat) ? 'add'
           : addPoints ? 'add' : 'avoid';
@@ -548,17 +549,17 @@ function followOffSuitMulti(
   // 第三家队友大、且仅凭自己手牌即可证领出副牌单/对为本门顶牌 → 不盖，按加分口径选牌。
   // 已经是顶张的领出（canAddPoints 为真）沿用原分支，不去改动它既有的选对方式。
   const thirdLeadSafe = position === 'third' && tmWin
-    && !canAddPoints(tmWin, position, leadCombo, ctx)
+    && !canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)
     && teammateLeadIsTopByHand(leadCombo, hand, ctx);
 
   // Tractor lead - try to match with tractor
   if (leadCombo.hasTractor) {
     const myTractors = detectTractors(leadSuitCards, ctx);
     if (myTractors.length > 0) {
-      const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+      const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const shouldAvoidT = !addPoints
         && ((position === 'fourth' && !tmWin)
-          || (position === 'second' && secondShouldAvoid(hand))
+          || (position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx))
           || (position === 'third' && !tmWin));
       const ptsStrat = addPoints ? 'add-most-points' : (shouldAvoidT ? 'avoid' : undefined);
 
@@ -621,7 +622,7 @@ function followOffSuitMulti(
         preferClean: cleanAvoid && !canBeat(chosen, ctx.bestSoFar, leadCards, ctx)
           && !chosen.some(c => isPointRank(c.rank)),
       })].slice(0, leadLen);
-      const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+      const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const intent = addPoints ? 'add' : 'none';
       const reason = annotateReason('垫同花色', cards, leadSuitCards, [],
         leadCombo, leadLen, ctx, position, tmWin, false, intent);
@@ -658,10 +659,10 @@ function followOffSuitMulti(
     }
     const baseReason = isThrow4 ? '垫同花色' : (beating ? '同花色出大' : '同花色出小');
     // 4th position should only avoid if we CANNOT beat (otherwise we're winning)
-    const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+    const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     const shouldAvoid = !addPoints
       && ((position === 'fourth' && !tmWin && !beating)
-        || (position === 'second' && secondShouldAvoid(hand))
+        || (position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx))
         || (position === 'third' && !tmWin && !beating));
     const intent = addPoints ? 'add' : shouldAvoid ? 'avoid' : 'none';
     const reason = annotateReason(baseReason, cards, leadSuitCards, [],
@@ -682,7 +683,7 @@ function followOffSuitMulti(
   const cards = pickDiscards(leadSuitCards, leadLen, ctx, mode, { preferClean: cleanAvoid });
   const thirdAvoid = position === 'third' && !tmWin;
   const fourthAvoid = position === 'fourth' && !tmWin;
-  const secondAvoid = position === 'second' && secondShouldAvoid(hand);
+  const secondAvoid = position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx);
   const intent = (thirdAvoid || fourthAvoid || secondAvoid) ? 'avoid' : 'none';
   const reason = annotateReason('垫同花色', cards, leadSuitCards, [],
     leadCombo, leadLen, ctx, position, tmWin, false, intent);
@@ -714,11 +715,20 @@ export function followOffSuitThrow(
     const needed = leadLen - leadSuitCards.length;
     const leadCombo = classifyCombo(leadCards, ctx);
     const mode = fillMode(position, tmWin, hand, leadCombo, ctx);
+    // 第二家副牌甩牌、已有领出花色必须跟、且第四家也盖不过 → 本墩必输。
+    // 与 `discardNonTrump` 的同一分支一样，允许在末档前拆对少送分。
+    const secondThrowAvoid = position === 'second'
+      && !tmWin
+      && ctx.ntState !== null
+      && leadCombo.type === 'throw'
+      && secondCannotTrumpLead(leadCombo, hand, ctx)
+      && fourthCannotTrumpLead(leadCombo, ctx);
     const fill = selectFillers(remaining, needed, ctx, mode, {
       allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
       // 领出花色里已被迫出的分牌无法通过换垫牌去掉，只有 0 分才尝试干净替代。
       preferClean: shouldPreferCleanOnLead(hand, position, leadCombo)
         && !leadSuitCards.some(c => isPointRank(c.rank)),
+      breakPairBeforeLastTier: secondThrowAvoid,
       hand,
     });
     const cards = [...leadSuitCards, ...fill];
@@ -738,18 +748,26 @@ export function followOffSuitThrow(
   // dump points instead of wasting trump.
   if (trumpCards.length >= leadLen) {
     const throwCombo = classifyCombo(leadCards, ctx);
+    // 第二家不能用主牌盖过、第四家（队友）也盖不过 → 本墩必输，
+    // 不浪费主牌，改垫非分牌。甩牌同花色不可能盖过，只判主牌。
+    if (position === 'second'
+        && !tmWin
+        && secondCannotTrumpLead(throwCombo, hand, ctx)
+        && fourthCannotTrumpLead(throwCombo, ctx)) {
+      return discardNonTrump(hand, leadLen, ctx, position, tmWin, throwCombo);
+    }
     // 0a/0b 领出（优先级 0）：上一墩已验该门已绝/对子已绝，本墩必须归队友 →
     // 垫牌且**不得盖过队友**（牌权易主则剩下的牌再也兑现不了；第二家已毙时
     // tmWin 为 false，走不到这里）
     if (tmWin && detectTeammateSafeLead(ctx, throwCombo) !== null) {
-      const wantAdd = canAddPoints(tmWin, position, throwCombo, ctx);
+      const wantAdd = canAddPointsWithProvenUnbeatable(tmWin, position, throwCombo, ctx);
       const { cards: picked, added } = pickFlushFollowCards(hand, leadLen, ctx, wantAdd);
       const cards = avoidBeatingTeammate(picked, hand, leadCards, throwCombo, ctx);
       const reason = annotateReason('垫牌', cards, [], trumpCards,
         throwCombo, leadLen, ctx, position, tmWin, false, added ? 'add' : 'none');
       return { cards, reason };
     }
-    const addOk = canAddPoints(tmWin, position, throwCombo, ctx);
+    const addOk = canAddPointsWithProvenUnbeatable(tmWin, position, throwCombo, ctx);
     if (tmWin && addOk) {
       // 垫分（加分）：第三家/第四家按加分优先级选牌（第三家有副牌垫副牌，
       // 全主才出主牌；第四家全手选，可含主牌=毙加分；闲家跨 40 台阶全力加分）

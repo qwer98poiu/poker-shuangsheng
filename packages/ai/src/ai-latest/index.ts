@@ -23,8 +23,8 @@ import {
 } from './bottom-strategy.js';
 import { annotateReason } from './reason.js';
 import {
-  discardNonTrump,
-  canAddPoints, attackerNearThreshold, canAddOnTeammateTopLead,
+  discardNonTrump, secondShouldAvoidFollowing,
+  canAddPointsWithProvenUnbeatable, attackerNearThreshold, canAddOnTeammateTopLead,
 } from './helpers.js';
 import {
   followTrumpLead,
@@ -34,7 +34,7 @@ import { probeDeclineKill } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import { followOffSuit, followOffSuitThrow } from './follow-offsuit.js';
 import {
-  pickDiscards, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
+  pickDiscards, selectFillers, shouldBreakPairForPoints,
   pickBestAddCards, pickFlushFollowCards, visibleTrickPoints,
   isCleanAvoidLead, pickCleanFollow, type DiscardMode,
 } from './position-policy.js';
@@ -306,7 +306,7 @@ function _aiFollowPlayRaw(
     const other = hand.filter(c => !leadSuitCards.includes(c));
     const needed = leadLen - leadSuitCards.length;
     const mode: DiscardMode = position === 'second'
-      ? (secondShouldAvoid(hand) ? 'avoid' : 'open')
+      ? (secondShouldAvoidFollowing(hand, leadCombo, ctx) ? 'avoid' : 'open')
       : (canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx))
         ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
         : 'avoid';
@@ -332,7 +332,7 @@ function _aiFollowPlayRaw(
     // 按加分优先级垫牌，且**不得盖过队友**（牌权一旦易主，剩下的牌就再也兑现不了；
     // 第二家已毙时 tmWin 为 false，走不到这里）。
     if (tmWin && detectTeammateSafeLead(ctx, leadCombo) !== null) {
-      const wantAdd = canAddPoints(tmWin, position, leadCombo, ctx);
+      const wantAdd = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const { cards: picked, added } = pickFlushFollowCards(hand, leadLen, ctx, wantAdd);
       const cards = avoidBeatingTeammate(picked, hand, leadCards, leadCombo, ctx);
       if (!added) {
@@ -345,7 +345,7 @@ function _aiFollowPlayRaw(
     }
     // 队友已大且可加分：按加分优先级选牌（第三家有副牌垫副牌、全主出主分；
     // 第四家全手选可含主牌=毙加分；全力加分能跨 40 台阶时用全力加分优先级）
-    if (tmWin && canAddPoints(tmWin, position, leadCombo, ctx)) {
+    if (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) {
       const cards = pickBestAddCards(hand, leadLen, leadCombo, ctx);
       return finishTeammateWin(cards, leadCards, leadCombo, leadLen, ctx, position, tmWin, trumpCards);
     }
@@ -357,7 +357,7 @@ function _aiFollowPlayRaw(
       if (leadCombo.type === 'pair' && maxLeadRank < 11) {
         return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin);
       }
-      const addMode = canAddPoints(tmWin, position, leadCombo, ctx);
+      const addMode = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const mode: DiscardMode = addMode
         ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
         : 'open';

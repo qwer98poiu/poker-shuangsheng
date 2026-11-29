@@ -455,18 +455,39 @@ export function pickCleanFollow(
  */
 export function pickDiscards(
   hand: Card[], need: number, ctx: TrumpDeclaration, mode: DiscardMode,
-  opts?: { allowBreakPair?: boolean; preferClean?: boolean },
+  opts?: {
+    allowBreakPair?: boolean;
+    preferClean?: boolean;
+    /**
+     * 第二家副牌甩牌避分专用：对单元放不下时，若后面能补齐的候选都落在更差的档位，
+     * 允许拆对。默认关闭——既有 avoid 的“整对不拆”行为不变；`discardNonTrump`
+     * 只在第二家副牌甩牌、且第二/第四家都不能用主牌盖过时传入。
+     */
+    breakPairBeforeLastTier?: boolean;
+  },
 ): Card[] {
   const units = unitize(hand, ctx);
   units.sort((a, b) => unitCompare(a, b, mode, ctx));
   const picked: Card[] = [];
   const used = new Set<string>();
   const allowBreak = !!opts?.allowBreakPair;
-  for (const u of units) {
-    if (picked.length + u.cards.length > need) {
-      if (allowBreak && u.kind === 'pair' && picked.length < need) {
-        picked.push(u.cards[0]);
-        used.add(u.cards[0].id);
+  for (let ui = 0; ui < units.length; ui++) {
+    const u = units[ui];
+    const remaining = need - picked.length;
+    if (u.cards.length > remaining) {
+      let breakPair = allowBreak && u.kind === 'pair' && remaining > 0;
+      // 对单元放不下时，只有在后面**能补齐的候选都更差**才拆对。
+      // 典型：避分梯子只剩 1 张，手里有一对副 5，后面只剩「主牌 A 或更大」；
+      // 应拆 5 对，而不是按贪心跳到最后一档的主分牌（如级牌 10）。
+      if (!breakPair && remaining > 0 && u.kind === 'pair'
+          && opts?.breakPairBeforeLastTier
+          && (mode === 'avoid' || mode === 'forbid')) {
+        const next = units.slice(ui + 1).find(v => v.cards.length <= remaining);
+        if (next && catOf(u, mode, ctx) < catOf(next, mode, ctx)) breakPair = true;
+      }
+      if (breakPair && remaining > 0) {
+        picked.push(...u.cards.slice(0, remaining));
+        u.cards.slice(0, remaining).forEach(c => used.add(c.id));
         if (picked.length === need) break;
       }
       continue;
@@ -637,9 +658,11 @@ export function selectFillers(
     allowBreakPair?: boolean;
     /** 避免贪心落分：见 `pickDiscards` 的 `preferClean`。 */
     preferClean?: boolean;
+    /** 见 `pickDiscards` 的 `breakPairBeforeLastTier`（第二家副牌甩牌避分专用）。 */
+    breakPairBeforeLastTier?: boolean;
     /** Full current hand (when `hand` is a subset such as non-lead-suit cards). */
     hand?: readonly Card[];
-    /** 吊主垫副牌：P3/P4 用 NT 风格。 */
+    /** 吊主垫副牌：第三/四家加分垫牌用 NT 风格。 */
     padMode?: boolean;
   },
 ): Card[] {
