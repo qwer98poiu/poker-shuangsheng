@@ -41,18 +41,33 @@ body {
   background: linear-gradient(135deg, #0a3d24 0%, #1a5c3a 100%);
 }
 
+/* 视口级滚动容器：0.5× 封底后画布溢出时，滚动/拖拽查看任意部分 */
+.canvas-viewport {
+  width: 100vw;
+  height: 100vh;
+  overflow: auto;
+  display: flex;
+}
+
+/* 缩放后的画布占位（尺寸 = 1280s × 720s）：margin auto 在小于视口时双向居中；
+   溢出时 auto margin 归零，滚动位置可达左上角（flex 居中会切掉负方向） */
+.canvas-space {
+  margin: auto;
+  flex: none;
+  overflow: hidden;
+}
+
+/* 画布固定 1280×720，整块等比缩放：transform 不改变内部布局，
+   缩放只影响视觉与命中测试，组件仍按固定像素定位 */
 .game-frame {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
   width: 1280px;
   height: 720px;
+  transform-origin: 0 0;
   overflow: hidden;
   background: linear-gradient(135deg, #0a3d24 0%, #0d5332 50%, #0a4f2a 100%);
 }
 
-/* 窗口过小警告（fixed 视口级，frame 裁切不影响可见性） */
+/* 窗口过小警告（fixed 视口级，画布缩放不影响其可见性；不随画布缩放） */
 .window-warning {
   position: fixed;
   top: 0;
@@ -64,7 +79,21 @@ body {
   padding: 6px 16px;
   border-radius: 0 0 8px 8px;
   font-size: 13px;
-  white-space: nowrap;
+  max-width: calc(100vw - 16px);
+  text-align: center;
+  transition: opacity 0.3s ease;
+}
+
+/* 开局后 / 窗口恢复：淡出并停止拦截点击 */
+.window-warning-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 拖拽平移中：光标与文本选择不干扰内容 */
+body.canvas-panning {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .app-container {

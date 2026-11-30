@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-30 22:03
+
+### GUI 低分辨率窗口等比缩放与滚动/拖拽平移
+
+**问题**：GUI 画布固定 1280×720 居中；窗口小于画布时直接裁切，超出部分不可见/不可点击，顶部警告只提示放大窗口，没有适配手段。
+
+**修复**：视口小于画布时整块等比缩小，`scale = clamp(min(vw/1280, vh/720), 0.5, 1)`（只缩不放）；用 `transform: scale` 只缩放视觉与命中测试，组件仍在 1280×720 内按固定像素定位，1280×720 下 `scale=1`。视口小于 640×360 时封底 0.5×，容器出现原生滚动，滚轮滚动 + 左键拖拽空白区域平移（起手在按钮、手牌、弹层等交互元素上不平移）；溢出时滚动位置居中。顶部提示改为显示当前缩放比例，仅设置阶段显示，开局后淡出。
+
+**验证**：`layout-regression` 在 1280×720 下 6 个阶段全部组件零位移；浏览器实测 1000×562 → 78%（无滚动、居中）、600×300 → 50%（640×360 溢出，初始滚动居中，滚轮与拖拽均可平移，拖按钮不触发平移）、开局后提示 opacity → 0。
+
+**新增 4 项测试**（canvasScale.test.ts：新增 4 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 205 项 = 2026 项通过。
+
+- **影响文件**：`packages/client/src/App.tsx`、`packages/client/src/components/WindowSizeWarning.tsx`、`packages/client/src/components/canvasViewport.ts`（新）、`packages/client/src/styles/global.css`、`packages/client/src/__tests__/canvasScale.test.ts`（新）
+
 ## 2026-11-30 20:53
 
 ### 发牌竞技场按序号复用发牌流，消除长跑的二次变慢
