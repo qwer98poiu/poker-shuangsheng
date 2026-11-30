@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-30 20:53
+
+### 发牌竞技场按序号复用发牌流，消除长跑的二次变慢
+
+**问题**：发牌阶梯每轮把 25 副拆成多个 batch，每个 batch 调 `runDealDeals` 都从链起点 `deckStream` 重放到 `dealStart`。`drawDeck` 每次重建 108 张冻结牌并洗牌（实测约 22µs/副），于是 batch 的固定成本随 deal 序号线性增长，长跑总量二次增长：20,000 副的发牌竞技场后段每 2,500 副比前段多约 30s；13,000 副的分析脚本后段 500 副（146–208s）比首段（10.6s）慢一个数量级。
+
+**修复**：`rng` 增加按 (seed, chainId) 有界的进程内顺序游标 `deckAt`：序号不小于游标位置时只前进差值，小于（重试、乱序）时从链起点重建，结果与 `deckForHand` 逐副一致。`runDealDeals` 与 probe 自检改为用它；`playMatch` 原本就用连续流，不变。
+
+**验证**：同进程按阶梯口径跑 200 副（每批 4 副）：序号 0–200 起 4.4s、9,800–10,000 起 13.8s（3.1x）；修复后 4.1s / 3.4s（0.8x）。同 seed 同参数 3 副的 `dealStatsToJSON(..., { includeInternal: true })` 全字段一致；arena 全套测试（含 520 手录像 e2e）通过。
+
+**新增 4 项测试**（rng.test.ts：新增 4 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 201 项 = 2022 项通过。
+
+- **影响文件**：`packages/arena/src/rng.ts`、`packages/arena/src/deal-arena.ts`、`packages/arena/src/probe-check.ts`、`packages/arena/src/__tests__/rng.test.ts`
+
 ## 2026-11-29 10:38
 
 ### 第二/第三家利用“当前最大已证明不可盖”加分与避分

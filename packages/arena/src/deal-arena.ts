@@ -26,7 +26,7 @@
  */
 import { Rank } from '@poker/engine';
 import type { Card } from '@poker/engine';
-import { deckForHand, deckStream } from './rng.js';
+import { deckAt, deckForHand } from './rng.js';
 import type { ArenaSeed } from './rng.js';
 import { playHand, dealtHands } from './match.js';
 import type { HandEvent, Strategy } from './types.js';
@@ -753,12 +753,11 @@ export function runDealDeals(
   skipLegs = false,
 ): DealStats {
   const acc = createDealStats(levels, declarerSeats);
-  // 顺序流：先快进到 dealStart，再连续取牌；与逐 dealIndex 重放等价。
-  const nextDeck = deckStream(seed, 0);
-  for (let k = 0; k < dealStart; k++) nextDeck();
+  // 进程内游标：与逐 dealIndex 重放逐副等价；连续区间只前进差值，不在每个
+  // batch 上从序号 0 重放（后者使长跑成本随 deal 序号线性增长）。
   for (let k = dealStart; k < dealStart + dealCount; k++) {
     addDealSweep(acc, runDealSweep({
-      seed, dealIndex: k, deck: nextDeck(), levels, strategyA, strategyB,
+      seed, dealIndex: k, deck: deckAt(seed, 0, k), levels, strategyA, strategyB,
       declarerSeats, probe, followVerify, skipLegs,
     }));
   }

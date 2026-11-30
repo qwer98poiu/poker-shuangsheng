@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deckForHand, deckStream, normalizeSeed, randomSeed } from '../rng.js';
+import { deckAt, deckForHand, deckStream, normalizeSeed, randomSeed } from '../rng.js';
 import { deriveChainSeed, deriveStreamSeed, drawDeck, rngFromSeedHex } from '../record-rng.js';
 
 describe('seed 规范化', () => {
@@ -67,5 +67,34 @@ describe('deckStream / deckForHand', () => {
   it('handIndex 必须是非负整数', () => {
     expect(() => deckForHand(42, 0, -1)).toThrow();
     expect(() => deckForHand(42, 0, 1.5)).toThrow();
+  });
+});
+
+describe('deckAt（顺序游标）', () => {
+  const ids = (deck: { id: string }[]): string[] => deck.map(c => c.id);
+
+  it('递增访问与 deckForHand 逐副一致（含跳读）', () => {
+    const seed = '0x0123456789abcdef';
+    for (const k of [0, 3, 4, 9]) {
+      expect(ids(deckAt(seed, 0, k))).toEqual(ids(deckForHand(seed, 0, k)));
+    }
+  });
+
+  it('倒退访问（重试/乱序）从链起点重建，仍等于 deckForHand', () => {
+    expect(ids(deckAt(99, 0, 5))).toEqual(ids(deckForHand(99, 0, 5)));
+    expect(ids(deckAt(99, 0, 2))).toEqual(ids(deckForHand(99, 0, 2)));
+    expect(ids(deckAt(99, 0, 3))).toEqual(ids(deckForHand(99, 0, 3)));
+  });
+
+  it('同一 seed 的不同写法共享游标，不同 chain / seed 互不污染', () => {
+    expect(ids(deckAt('0x000000000000002a', 0, 1))).toEqual(ids(deckForHand(42, 0, 1)));
+    expect(ids(deckAt(42, 0, 2))).toEqual(ids(deckForHand(42, 0, 2)));
+    expect(ids(deckAt(42, 1, 1))).toEqual(ids(deckForHand(42, 1, 1)));
+    expect(ids(deckAt(43, 0, 1))).toEqual(ids(deckForHand(43, 0, 1)));
+  });
+
+  it('handIndex 必须是非负整数', () => {
+    expect(() => deckAt(42, 0, -1)).toThrow();
+    expect(() => deckAt(42, 0, 1.5)).toThrow();
   });
 });
