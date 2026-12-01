@@ -48,6 +48,22 @@ describe('isCardCoveredByDrag 拖拽框选判定', () => {
   });
 });
 
+describe('isCardCoveredByDrag 两行手牌：上排只露上半张', () => {
+  // 牌高 90，中线 245；coveredByLowerRow = 下排盖住下半张
+  it('上排：轨迹只覆盖下半张 → 不算选中', () => {
+    expect(isCardCoveredByDrag(105, 250, 125, 270, rect, false, 34, true)).toBe(false);
+  });
+  it('上排：轨迹覆盖上半张 → 选中', () => {
+    expect(isCardCoveredByDrag(105, 210, 125, 240, rect, false, 34, true)).toBe(true);
+  });
+  it('上排：轨迹横跨中线（触及上半张）→ 选中', () => {
+    expect(isCardCoveredByDrag(105, 210, 125, 270, rect, false, 34, true)).toBe(true);
+  });
+  it('下排（无下排覆盖）整张可选中', () => {
+    expect(isCardCoveredByDrag(105, 250, 125, 270, rect, false, 34, false)).toBe(true);
+  });
+});
+
 describe('applyDragSelection 拖拽反选（XOR 语义）', () => {
   const run = (initial: string[], covered: string[], current: string[]) => {
     const onSelect = vi.fn();

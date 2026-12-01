@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-01 22:02
+
+### 新增竖版布局与自动切换
+
+**问题**：GUI 只有横版 1280×720。窄高窗口下整块画布被大幅缩小，25 张手牌挤在一行；左右座位卡占用中央桌布的水平空间。
+
+**修复**：新增竖版设计画布 720×786，与横版并存。竖版按窗口宽度缩放（`clamp(窗口宽/720, 0.5, 1)`），窗口高度不参与——不够高时纵向滚动；窗口更高时整块画布垂直居中。高度构成：顶部信息带 100（左上信息块：等级框 + 闲家得分 + 分牌网格，按 3 行分牌预留；信息块与桌布左边距同为 20）+ 中部 380（桌布 306 居中，上下各 37，与横版一致）+ 消息 24 + 操作 48 + debug 30 + 手牌 204。自动切换按窗口形状（更高选竖版、更宽选横版、正方形回落横版；resize 防抖 120ms + 5% 滞回），无手动开关。竖版去掉左/右/上三张座位卡：名字·张数、当前行动者高亮、庄家旗、终局主牌小牌都挂在对应玩家的中央方位标签上（亮主小牌保留“谁亮的”信息；自己亮主时不重复挂在桌布上——座位卡仍在，消息条上方已有同款小牌）。竖版信息块横排：等级框在左，闲家得分与分牌网格在同一右侧列。手牌一行容量 18 张，超出按花色组（主牌 / S / H / C / D）切两行：单切点、两行 ≤18 且张数差最小，断点优先级 花色边界 > 不拆拖拉机 > 不拆对（拆对硬禁止）；下排压上排 50%、z 轴在上，两行各自居中；拖拽框选按两行可见区判定。
+
+**验证**：`layout-regression` 横版/竖版各 6 个阶段全部通过（横版信息块按新布局重新生成基线；竖版基线按 720×786 新画布生成）。浏览器实测 1280×720 → 横版（手牌单行）、720×1000 → 竖版（25 张按花色组边界分两行；画布垂直居中，桌布上下各 37；等级框左边框与桌布同 x=20），运行时切换朝向牌局与选中不丢；竖版出牌阶段注入自己亮主 → 桌布方位标签无小牌、消息条上方小牌在，注入 AI-3 亮主 → 小牌在 AI-3 方位标签旁；竖版信息块横排（得分文字与分牌左缘均为 152，3 行分牌时信息块底 99 < 桌布顶 137），得分文字左缘不随 x+y 变宽移动。
+
+**新增 20 项测试**（hand-layout.test.ts：新增 8 项，canvasScale.test.ts：新增 8 项，drag-select.test.ts：新增 4 项）。
+
+### 局末升级显示与其他调整
+
+**问题**：发牌/亮主阶段手牌按“无主配置”排序，级牌散落在各门内；局末左上闲家得分不含抠底分，等级框看不到本局升级结果。
+
+**修复**：未定主（发牌/亮主）按无主局显示：王之后四张级牌固定 SHCD 在最左，亮主不触发重排；扣底后恢复主牌排序。局末左上得分改为“罚分公式 + 抠底得分”（x+y），等级框胜者行显示 当前等级➜下一局等级（x 可能等于 y，覆盖 K→A、A 封顶与闲家上台不升级）；竖版结算面板去掉重复的“闲家得分”。横版信息块竖排——等级框（等级值预留 x➜y 宽度，x 与另一行等级左对齐）在上，闲家得分（局末 x+y，始终左对齐——文字左缘不随内容变宽移动）与分牌网格依次排在下方，左缘均与等级框对齐；分牌小卡固定 30px 宽，5/10/K 与各花色同宽；局数/墩数两版都挂在桌布横幅左下（桌布左上角）。启动页脱离画布缩放，面板宽度随窗口自适应。
+
+**验证**：注入局末态两版均显示 `120+30` 与 `10➜J`/`2➜3`，等级框宽度恒为 124（x 与另一行等级左对齐），竖版结算面板无“闲家得分”；横版信息块竖排（得分文字与分牌左缘均为 22，3 行分牌时信息块底 153），得分文字左缘不随 x+y 变宽移动；局数/墩数两版都在横幅左下（横版 x=406、竖版 x=36）；分牌网格注入 5/10/K × 各花色，横竖版小卡宽度均为 30px；`npm run typecheck` / `npm run test:all` / `npm run build -w packages/client` 全绿。
+
+**新增 13 项测试**（round-advance.test.ts：新增 9 项，throwFailure.test.ts：新增 4 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 238 项 = 2059 项通过。
+
+- **影响文件**：`packages/client/src/App.tsx`、`packages/client/src/components/WindowSizeWarning.tsx`、`packages/client/src/components/canvasViewport.ts`、`packages/client/src/components/game/GameTable.tsx`、`packages/client/src/components/game/GameTable.css`、`packages/client/src/components/game/CenterArea.tsx`、`packages/client/src/components/game/PlayerHand.tsx`、`packages/client/src/components/game/handLayout.ts`（新）、`packages/client/src/store/gameStore.ts`、`packages/client/src/store/roundAdvance.ts`（新）、`packages/client/src/store/throwFailure.ts`、`packages/client/src/styles/global.css`、`packages/client/src/__tests__/hand-layout.test.ts`（新）、`packages/client/src/__tests__/round-advance.test.ts`（新）、`packages/client/src/__tests__/canvasScale.test.ts`、`packages/client/src/__tests__/drag-select.test.ts`、`packages/client/src/__tests__/throwFailure.test.ts`、`packages/client/scripts/layout-regression.ts`、`packages/client/scripts/layout-baseline.json`、`packages/client/scripts/layout-baseline-portrait.json`（新）
+
 ## 2026-11-30 22:03
 
 ### GUI 低分辨率窗口等比缩放与滚动/拖拽平移

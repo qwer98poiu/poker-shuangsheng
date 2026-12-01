@@ -4,7 +4,7 @@ import {
   createFullDeck, shuffle,
   createInitialState, GamePhase,
   tryReveal, finalizeReveal, playCards,
-  computeRoundOutcome, advanceLevel,
+  computeRoundOutcome,
   canRevealOrOverride,
   suitLabel, rankLabel,
   seededShuffle,
@@ -13,6 +13,7 @@ import { aiTryReveal, aiChooseBottomCards, aiLeadPlay, aiFollowPlay, buildAICont
 import type { Suit as SuitType } from '@poker/engine';
 import { devParams, seedFor } from '../dev.js';
 import { buildFailedThrow, type FailedThrow } from './throwFailure.js';
+import { roundEndAdvance } from './roundAdvance.js';
 
 // Interval helper: divide by dev speed (?speed / auto mode) for fast automated runs.
 // Exported for persistence.ts (restore resume delays use the same speed logic).
@@ -565,10 +566,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       gameState.trumpDeclaration, declarerIdx,
     );
 
-    const advancingTeam = outcome.attackerSits ? (declarerIdx + 1) % 2 : declarerIdx % 2;
-    const adv = advanceLevel(teamLevels[advancingTeam], outcome.finalPts);
+    const adv = roundEndAdvance(teamLevels, declarerIdx, outcome);
     const newTeamLevels = [...teamLevels] as [number, number];
-    newTeamLevels[advancingTeam] = adv.newLevel;
+    newTeamLevels[adv.team] = adv.to;
 
     if (adv.matchOver) {
       const teamName = declarerIdx % 2 === 0 ? '玩家1/AI-3' : 'AI-2/AI-4';

@@ -60,6 +60,19 @@ export function formatAttackerScore(
 }
 
 /**
+ * 局末左上得分：在现有罚分公式上追加抠底得分（底牌分 × 倍率），以 `x+y` 展示。
+ * 抠底分为 0（未抠底 / 底牌无分）时不追加 `+0`。
+ */
+export function formatAttackerScoreWithBottom(
+  attackerPoints: number,
+  throwPenalties: readonly [number, number] | undefined | null,
+  bottomGain: number,
+): string {
+  const base = formatAttackerScore(attackerPoints, throwPenalties);
+  return bottomGain > 0 ? `${base}+${bottomGain}` : base;
+}
+
+/**
  * 由出牌结果构造甩牌失败展示：罚分文案按前后 throwPenalties 差值判断是否
  * 实扣（每方上限 3 次，达上限引擎不再扣分）。
  */

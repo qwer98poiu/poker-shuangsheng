@@ -58,6 +58,31 @@
   margin: 0 -4px;
 }
 
+/* 等级值预留局末升级箭头（x➜y，最宽为 “10➜10”）的宽度：
+   局末显示箭头时等级框不增宽，右侧闲家得分的位置不跳动 */
+.level-value {
+  min-width: 46px;
+  text-align: left; /* x➜y 的 x 与另一行等级左对齐 */
+  white-space: nowrap;
+}
+
+/* 左上信息块首行：横版只有等级框（得分文字/分牌在下方竖排）；
+   竖版左=等级框、右=得分文字与分牌（见 .score-right） */
+.score-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* 竖版：等级框右侧列（闲家得分文字 + 分牌网格） */
+.score-right {
+  display: flex;
+  flex-direction: column;
+  /* 居中由 .center-area 继承；闲家得分改为左对齐——局末 x+y 变宽时
+     文字左缘不移动（不动等级框与分牌网格的位置） */
+  text-align: left;
+}
+
 /* top section — 固定 58px */
 .table-top {
   display: flex;
@@ -236,6 +261,7 @@
 
 .score-item {
   opacity: 0.8;
+  white-space: nowrap;
 }
 
 /* 闲家分牌：一行 5 张，10/K 前 5 后，同档按花色 SHCD。
@@ -247,6 +273,14 @@
   gap: 1px 8px;
   margin-top: 4px;
   font-size: 12px;
+}
+
+/* 分牌小卡统一宽度（按最宽的“10♦”留 30px）：5/10/K 与各花色同宽，
+   网格列宽不随牌面文字与花色符号宽度变化 */
+.score-points .score-point {
+  box-sizing: border-box;
+  width: 30px;
+  text-align: center;
 }
 
 .score-point {
@@ -868,4 +902,132 @@
 
 .review-close-btn:hover {
   background: rgba(255,82,82,0.4);
+}
+
+/* ===== 竖版（设计 720×786）=====
+   高度 = 顶部信息带 100（等级框 + 得分 + 预留 3 行分牌）
+        + 中部 380（桌布 306 居中，上下各 37）
+        + 消息 24 + 操作 48 + debug 30 + 手牌 204。
+   渲染时只按窗口宽度缩放，窗口不够高就纵向滚动。 */
+
+.game-table.layout-portrait {
+  width: 720px;
+  height: 786px;
+}
+
+/* 无座位卡：顶部留 100px 给左上信息块（3 行分牌时信息块底 ~99 < 桌布顶 137），
+   中部满宽、桌布纵向居中（上下留白 37，与横版一致），手牌不再沉底 */
+.game-table.layout-portrait .table-middle {
+  margin-top: 100px;
+  height: 380px;
+}
+
+.game-table.layout-portrait .table-center {
+  max-width: none;
+}
+
+.game-table.layout-portrait .center-area {
+  max-height: 380px;
+}
+
+/* 左上信息块与桌布左对齐（桌布左右各 20 的画布边距）：
+   去掉左侧内边距，让等级框自身的左边框也落在 20px 上 */
+.game-table.layout-portrait .score-display {
+  left: 20px;
+  padding-left: 0;
+}
+
+.game-table.layout-portrait .table-bottom {
+  height: 204px;
+  padding: 8px 12px 10px;
+}
+
+/* 方位标签：12px 名字·张数；当前行动者金色胶囊；庄家旗 */
+.game-table.layout-portrait .trick-pos-player {
+  font-size: 12px;
+  opacity: 1;
+  color: #cfcfcf;
+}
+
+.game-table.layout-portrait .trick-pos-player.active-turn {
+  color: #ffd740;
+  background: rgba(255, 215, 0, 0.16);
+  border-radius: 4px;
+  padding: 0 6px;
+}
+
+.trick-pos-count {
+  opacity: 0.75;
+}
+
+.trick-pos-declarer {
+  margin-left: 3px;
+}
+
+/* 终局主牌小牌：竖版无座位卡，挂在亮主者对应的中央方位标签旁（保留“谁亮的”信息） */
+.trick-pos-chip {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.trick-pos-chip .score-point {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+/* 局末结算：竖版绝对覆盖层，贴在操作槽上方（手牌 204 + debug 30 + 操作 48） */
+.game-table.layout-portrait .round-result {
+  position: absolute;
+  left: 50%;
+  bottom: 282px;
+  transform: translateX(-50%);
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(255, 215, 0, 0.3);
+  border-radius: 10px;
+  padding: 8px 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.game-table.layout-portrait .round-verdict {
+  color: #ffd740;
+  font-size: 16px;
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+
+.game-table.layout-portrait .round-detail {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+/* 亮主倒计时：竖版桌布满宽，右缘固定在画布右上 */
+.game-table.layout-portrait .reveal-countdown {
+  right: 12px;
+}
+
+/* 两行手牌：下排压上排 50%（98px 牌高 → -49px），下排 z 轴在上 */
+.player-hand-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 12px;
+}
+
+.player-hand-row {
+  display: flex;
+  justify-content: center;
+  position: relative;
+  z-index: 1; /* 行内牌的 z-index 收在本行堆叠上下文，避免盖过下排 */
+}
+
+.player-hand-row + .player-hand-row {
+  margin-top: -49px;
+  z-index: 2;
 }

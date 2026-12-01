@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "e2a0158",
+    "commit": "1ae7237",
     "viewport": "1280x720",
-    "generatedAt": "2026-08-25T16:44:07.557Z"
+    "generatedAt": "2026-12-01T14:44:25.513Z"
   },
   "states": {
     "dealing": {
@@ -118,6 +118,7 @@
         "width": 322,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 111,
         "bottom": 139,
@@ -139,16 +140,16 @@
         "top": 8,
         "bottom": 85,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -342,6 +343,7 @@
         "width": 214,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 111,
         "bottom": 139,
@@ -363,16 +365,16 @@
         "top": 8,
         "bottom": 85,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -573,6 +575,7 @@
         "width": 934,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 111,
         "bottom": 139,
@@ -594,16 +597,16 @@
         "top": 8,
         "bottom": 85,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -804,6 +807,7 @@
         "width": 466,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 111,
         "bottom": 139,
@@ -825,16 +829,16 @@
         "top": 8,
         "bottom": 85,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -1056,6 +1060,7 @@
         "width": 466,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 111,
         "bottom": 139,
@@ -1077,16 +1082,16 @@
         "top": 8,
         "bottom": 85,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -1294,6 +1299,7 @@
         "width": 466,
         "height": 110
       },
+      "hand-rows": null,
       "banner": {
         "top": 183,
         "bottom": 211,
@@ -1315,16 +1321,16 @@
         "top": 8,
         "bottom": 111,
         "left": 12,
-        "right": 118,
-        "width": 106,
+        "right": 156,
+        "width": 144,
         "height": 103
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
         "left": 22,
-        "right": 108,
-        "width": 86,
+        "right": 146,
+        "width": 124,
         "height": 48
       },
       "score-item": {
@@ -1339,8 +1345,8 @@
         "top": 87,
         "bottom": 107,
         "left": 22,
-        "right": 77,
-        "width": 55,
+        "right": 84,
+        "width": 62,
         "height": 20
       },
       "tablecloth": null,

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createCard } from '@poker/engine';
 import type { Card, CardSuit } from '@poker/engine';
 import {
-  mergeFailedThrow, buildFailedThrow, formatAttackerScore,
+  mergeFailedThrow, buildFailedThrow, formatAttackerScore, formatAttackerScoreWithBottom,
   type FailedThrow,
 } from '../store/throwFailure.js';
 
@@ -113,6 +113,27 @@ describe('formatAttackerScore — 得分公式显示格式', () => {
   it('双方均有罚分：实际-闲家罚+庄家罚', () => {
     // 折算后 30 = 实际 20，闲家罚 10、庄家罚 20
     expect(formatAttackerScore(30, [2, 1])).toBe('20-10+20');
+  });
+});
+
+describe('formatAttackerScoreWithBottom — 局末 x+y（含抠底）', () => {
+  it('无用分 / 未抠底：与现有公式一致，不加 +0', () => {
+    expect(formatAttackerScoreWithBottom(50, [0, 0], 0)).toBe('50');
+    expect(formatAttackerScoreWithBottom(50, undefined, 0)).toBe('50');
+  });
+
+  it('无罚分 + 抠底：x+y', () => {
+    expect(formatAttackerScoreWithBottom(120, [0, 0], 40)).toBe('120+40');
+  });
+
+  it('有罚分：公式后再追加 +抠底', () => {
+    // 折算后 25 = 实际 35 - 闲家罚 10 → "35-10"，再 +40
+    expect(formatAttackerScoreWithBottom(25, [0, 1], 40)).toBe('35-10+40');
+    expect(formatAttackerScoreWithBottom(30, [2, 1], 20)).toBe('20-10+20+20');
+  });
+
+  it('负分钳制后仍按公式拼接', () => {
+    expect(formatAttackerScoreWithBottom(-10, [0, 1], 30)).toBe('0-10+30');
   });
 });
 

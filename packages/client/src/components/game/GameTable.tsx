@@ -5,13 +5,15 @@ import {
   computeRoundOutcome, advanceLevel,
 } from '@poker/engine';
 import { buildAIContext } from '@poker/ai';
-import type { GameState, Card, CardSuit } from '@poker/engine';
+import type { GameState, Card, CardSuit, TrumpDeclaration } from '@poker/engine';
+import type { CanvasLayout } from '../canvasViewport.js';
 import CardFace from '../cards/CardFace.js';
 import PlayerHand from './PlayerHand.js';
 import PlayerSeat, { finalRevealChip } from './PlayerSeat.js';
 import { revealPills } from './revealPanel.js';
 import CenterArea from './CenterArea.js';
 import ActionBar from './ActionBar.js';
+import { splitHandRows } from './handLayout.js';
 import { computePlayableIds, computeFollowPlan, computeSelectionMode, detectForcedPairSplit, declarerFlagSeat } from './playable.js';
 import { decideAutoGrabDealer } from '../../store/autoGrabDealer.js';
 import { formatGameExport } from './export-game.js';
@@ -74,7 +76,13 @@ function ntrackerText(gs: GameState, playerIndex: number): string {
   return lines.join('\n');
 }
 
-const GameTable: React.FC = () => {
+interface GameTableProps {
+  /** 自动选中的朝向：竖版去座位卡、手牌按 18 张/行分两行。 */
+  layout: CanvasLayout;
+}
+
+const GameTable: React.FC<GameTableProps> = ({ layout }) => {
+  const isPortrait = layout === 'portrait';
   const {
     gameState, localPlayerIndex, selectedCardIds, debug,
     message, errorMessage, failedThrow, lastTrickReview, highlightedCards, lockedCardIds,
@@ -271,8 +279,15 @@ const GameTable: React.FC = () => {
     roundNumber, gameState.trumpDeclaration, gameState.declarerIndex,
   );
 
-  // sorted hand for display
-  const displayHand = sortHand(localPlayer.hand, gameState.trumpDeclaration);
+  // 显示排序：未定主（发牌/亮主）按无主局展示——王之后四张级牌固定 SHCD 在最左，
+  // 有人亮主也不改变；进入扣底拿到 trumpDeclaration 后才按主牌排序（主级牌最左）。
+  const displayTrump: TrumpDeclaration = gameState.trumpDeclaration
+    ?? { declarerIndex: 0, trumpSuit: null, level: gameState.currentLevel };
+  const displayHand = sortHand(localPlayer.hand, displayTrump);
+  // 竖版一行 18 张，超出按花色组分两行；横版恒为一行
+  const handRows = isPortrait
+    ? splitHandRows(displayHand, displayTrump).rows
+    : [displayHand];
 
   // 可出牌集合：轮到自己出牌时，不符合规则的牌灰色不可选（见 playable.ts）；
   // 非自己回合不传（手牌亮色展示，交互由 PlayerHand 内部闸门拦截）
@@ -301,42 +316,46 @@ const GameTable: React.FC = () => {
     : { kind: 'free' as const };
 
   return (
-    <div className="game-table">
-      {/* top section: partner + opponents */}
-      <div className="table-top">
-        {otherPlayers.map(idx => {
-          if (getUIPosition(idx) !== 'top') return null;
-          return (
-            <PlayerSeat
-              key={idx}
-              player={gameState.players[idx]}
-              position="top"
-              isActive={gameState.currentPlayerIndex === idx}
-              finalChip={finalChipOf(idx)}
-              chipAlign="right-top"
-              declarer={declarerIdx === idx}
-            />
-          );
-        })}
-      </div>
-
-      {/* middle row */}
-      <div className="table-middle">
-        <div className="table-left">
+    <div className={`game-table layout-${layout}`}>
+      {/* top section: partner + opponents（竖版无座位卡，信息折叠进中央方位标签/左上信息块） */}
+      {!isPortrait && (
+        <div className="table-top">
           {otherPlayers.map(idx => {
-            if (getUIPosition(idx) !== 'left') return null;
+            if (getUIPosition(idx) !== 'top') return null;
             return (
               <PlayerSeat
                 key={idx}
                 player={gameState.players[idx]}
-                position="left"
+                position="top"
                 isActive={gameState.currentPlayerIndex === idx}
                 finalChip={finalChipOf(idx)}
+                chipAlign="right-top"
                 declarer={declarerIdx === idx}
-                />
+              />
             );
           })}
         </div>
+      )}
+
+      {/* middle row */}
+      <div className="table-middle">
+        {!isPortrait && (
+          <div className="table-left">
+            {otherPlayers.map(idx => {
+              if (getUIPosition(idx) !== 'left') return null;
+              return (
+                <PlayerSeat
+                  key={idx}
+                  player={gameState.players[idx]}
+                  position="left"
+                  isActive={gameState.currentPlayerIndex === idx}
+                  finalChip={finalChipOf(idx)}
+                  declarer={declarerIdx === idx}
+                  />
+              );
+            })}
+          </div>
+        )}
 
         <div className="table-center">
           <CenterArea
@@ -344,24 +363,27 @@ const GameTable: React.FC = () => {
             lastTrickReview={lastTrickReview}
             onCloseReview={toggleLastTrickReview}
             settledTrick={settledTrick}
+            layout={layout}
           />
         </div>
 
-        <div className="table-right">
-          {otherPlayers.map(idx => {
-            if (getUIPosition(idx) !== 'right') return null;
-            return (
-              <PlayerSeat
-                key={idx}
-                player={gameState.players[idx]}
-                position="right"
-                isActive={gameState.currentPlayerIndex === idx}
-                finalChip={finalChipOf(idx)}
-                declarer={declarerIdx === idx}
-                />
-            );
-          })}
-        </div>
+        {!isPortrait && (
+          <div className="table-right">
+            {otherPlayers.map(idx => {
+              if (getUIPosition(idx) !== 'right') return null;
+              return (
+                <PlayerSeat
+                  key={idx}
+                  player={gameState.players[idx]}
+                  position="right"
+                  isActive={gameState.currentPlayerIndex === idx}
+                  finalChip={finalChipOf(idx)}
+                  declarer={declarerIdx === idx}
+                  />
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* message — 玩家1 小牌在 bar 上方居中（bar 本身 overflow hidden 会裁剪框外内容，
@@ -464,7 +486,8 @@ const GameTable: React.FC = () => {
           <div className="round-result" data-testid="round-result">
             <div className="round-verdict">{verdict}</div>
             <div className="round-detail">
-              <span>闲家得分: {outcome.finalPts}</span>
+              {/* 竖版：得分统一在左上信息块展示（局末 x+y），结算面板不再重复 */}
+              {!isPortrait && <span>闲家得分: {outcome.finalPts}</span>}
               {outcome.bottomPoints > 0 && (
                 <span>底牌 {outcome.bottomPoints} 分 ×{outcome.multiplier}
                   {outcome.attackerWonLast ? '（闲家抠底）' : ''}
@@ -609,7 +632,7 @@ const GameTable: React.FC = () => {
       <div className="table-bottom">
         {!isSpectator && (
           <PlayerHand
-            cards={displayHand}
+            rows={handRows}
             selectedIds={selectedCardIds}
             highlightedIds={highlightedCards}
             playableIds={playableIds}
@@ -620,6 +643,7 @@ const GameTable: React.FC = () => {
             isActive={isMyTurn && (isPlaying || isBottomExchange)}
             playerName={localPlayer.name}
             isHuman={localPlayer.isHuman}
+            layout={layout}
           />
         )}
       </div>

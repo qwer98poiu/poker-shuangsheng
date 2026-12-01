@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Card } from '@poker/engine';
 import CardFace from '../cards/CardFace.js';
+import type { CanvasLayout } from '../canvasViewport.js';
 import {
   applyGroupClick, applyGroupDragPick, clearSelectionKeepLocked,
   type SelectionMode,
@@ -10,6 +11,7 @@ import {
  * 拖拽框选判定：轨迹矩形是否与本牌的可见（露出）区域相交。
  * 手牌重叠摆放（下一张 marginLeft:-overlapPx 盖住本张右侧 overlapPx）：
  * 非最后一张只露出左侧，最后一张无后续牌覆盖（全露）。
+ * 两行手牌时上排下半张被下排盖住（coveredByLowerRow）：只露上半张。
  * 轨迹覆盖被盖住的部分不视为选中。x1<=x2、y1<=y2（调用方已归一化）。
  */
 export function isCardCoveredByDrag(
@@ -17,9 +19,11 @@ export function isCardCoveredByDrag(
   rect: { left: number; right: number; top: number; bottom: number },
   isLastCard: boolean,
   overlapPx = 34,
+  coveredByLowerRow = false,
 ): boolean {
   const visibleRight = isLastCard ? rect.right : rect.right - overlapPx;
-  return rect.left < x2 && visibleRight > x1 && rect.top < y2 && rect.bottom > y1;
+  const visibleBottom = coveredByLowerRow ? (rect.top + rect.bottom) / 2 : rect.bottom;
+  return rect.left < x2 && visibleRight > x1 && rect.top < y2 && visibleBottom > y1;
 }
 
 /**
@@ -44,8 +48,17 @@ export function applyDragSelection(
   return desired;
 }
 
+/** 每张牌的露出信息（与 rows.flat() 同序）。 */
+interface CardSlot {
+  /** 本排最后一张：右侧完整露出。 */
+  lastInRow: boolean;
+  /** 上排：下半张被下排盖住。 */
+  coveredByLowerRow: boolean;
+}
+
 interface PlayerHandProps {
-  cards: Card[];
+  /** 手牌按显示序分好的行（横版恒为一行；竖版超 18 张为两行）。 */
+  rows: Card[][];
   selectedIds: string[];
   highlightedIds: string[];
   /** null = 全部可选；非 null = 仅这些牌可出（其余灰色不可选）。
@@ -60,10 +73,12 @@ interface PlayerHandProps {
   isActive: boolean;
   playerName: string;
   isHuman: boolean;
+  /** 朝向：切换时取消进行中的拖拽（坐标体系随之变化）。 */
+  layout: CanvasLayout;
 }
 
 const PlayerHand: React.FC<PlayerHandProps> = ({
-  cards,
+  rows,
   selectedIds,
   highlightedIds,
   playableIds = null,
@@ -74,6 +89,7 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
   isActive,
   playerName,
   isHuman,
+  layout,
 }) => {
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const dragStartRef = useRef<{
@@ -94,6 +110,24 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
     && (!playableIds || playableIds.has(hoverId))) {
     (selectionMode.groups[hoverId] ?? [hoverId]).forEach(id => hoverGroup.add(id));
   }
+
+  const cards = useMemo(() => rows.flat(), [rows]);
+  const slots = useMemo<CardSlot[]>(() => {
+    const out: CardSlot[] = [];
+    rows.forEach((row, rowIndex) => {
+      row.forEach((_, colIndex) => out.push({
+        lastInRow: colIndex === row.length - 1,
+        coveredByLowerRow: rowIndex < rows.length - 1,
+      }));
+    });
+    return out;
+  }, [rows]);
+  // 朝向切换 → 丢弃进行中的拖拽（两套画布的坐标系不同）
+  useEffect(() => {
+    dragStartRef.current = null;
+    dragMovedRef.current = false;
+    dragCandidateRef.current = null;
+  }, [layout]);
 
   /** 把期望选中集同步进 store（差量调用，幂等）。 */
   const syncSelection = (desired: string[]) => {
@@ -158,11 +192,12 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
     cardRefs.current.forEach((el, i) => {
       if (!el) return;
       const card = cards[i];
+      if (!card) return;
       if (playableIds && !playableIds.has(card.id)) return; // 灰色不可拖选
       const r = el.getBoundingClientRect();
-      // 只认露出部分：手牌重叠摆放（下一张 marginLeft -34px 盖住本张右侧 34px），
-      // 非最后一张只露出左侧；最后一张全露，全部区域都可选中
-      if (isCardCoveredByDrag(x1, y1, x2, y2, r, i === cards.length - 1)) {
+      // 只认露出部分：同行下一张盖住右侧 34px；两行时上排下半张被下排盖住
+      const slot = slots[i];
+      if (isCardCoveredByDrag(x1, y1, x2, y2, r, slot.lastInRow, 34, slot.coveredByLowerRow)) {
         covered.add(card.id);
       }
     });
@@ -200,33 +235,52 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
     }
   };
 
+  const renderCard = (card: Card, flatIndex: number, colIndex: number) => (
+    <div
+      key={card.id}
+      ref={el => { cardRefs.current[flatIndex] = el; }}
+      className={`hand-card-wrapper${hoverGroup.has(card.id) ? ' group-lift' : ''}`}
+      onMouseEnter={() => setHoverId(card.id)}
+      onMouseLeave={() => setHoverId(cur => (cur === card.id ? null : cur))}
+      style={{ marginLeft: colIndex > 0 ? '-34px' : '0', zIndex: colIndex }}
+    >
+      <CardFace
+        card={card}
+        size={isHuman ? 'medium' : 'small'}
+        selected={selectedIds.includes(card.id)}
+        highlighted={highlightedIds.includes(card.id)}
+        disabled={isHuman && isActive && playableIds !== null && !playableIds.has(card.id)}
+        onClick={() => handleCardClick(card.id)}
+        faceDown={!isHuman}
+      />
+    </div>
+  );
+
+  let offset = 0;
+  const rowStarts = rows.map(row => {
+    const start = offset;
+    offset += row.length;
+    return start;
+  });
+
   return (
     <div className="player-hand-container" onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp} onMouseLeave={() => handleMouseUp()}>
       <div className="player-hand-label">
         {playerName} {isActive ? '← 当前' : ''} ({cards.length} 张)
       </div>
-      <div className="player-hand-cards">
-        {cards.map((card, i) => (
-          <div
-            key={card.id}
-            ref={el => { cardRefs.current[i] = el; }}
-            className={`hand-card-wrapper${hoverGroup.has(card.id) ? ' group-lift' : ''}`}
-            onMouseEnter={() => setHoverId(card.id)}
-            onMouseLeave={() => setHoverId(cur => (cur === card.id ? null : cur))}
-            style={{ marginLeft: i > 0 ? '-34px' : '0', zIndex: i }}
-          >
-            <CardFace
-              card={card}
-              size={isHuman ? 'medium' : 'small'}
-              selected={selectedIds.includes(card.id)}
-              highlighted={highlightedIds.includes(card.id)}
-              disabled={isHuman && isActive && playableIds !== null && !playableIds.has(card.id)}
-              onClick={() => handleCardClick(card.id)}
-              faceDown={!isHuman}
-            />
-          </div>
-        ))}
-      </div>
+      {rows.length === 1 ? (
+        <div className="player-hand-cards">
+          {rows[0].map((card, colIndex) => renderCard(card, colIndex, colIndex))}
+        </div>
+      ) : (
+        <div className="player-hand-rows">
+          {rows.map((row, rowIndex) => (
+            <div key={rowIndex} className="player-hand-row">
+              {row.map((card, colIndex) => renderCard(card, rowStarts[rowIndex] + colIndex, colIndex))}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

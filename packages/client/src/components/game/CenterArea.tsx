@@ -1,10 +1,15 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { GameState, Trick, Card, Reveal } from '@poker/engine';
 import { GamePhase, suitLabel, rankLabel, isPointRank, computeRoundOutcome } from '@poker/engine';
+import type { CanvasLayout } from '../canvasViewport.js';
 import CardFace from '../cards/CardFace.js';
 import { useGameStore } from '../../store/gameStore.js';
-import { mergeFailedThrow, formatAttackerScore, type ThrowEntry } from '../../store/throwFailure.js';
-import { orderTrickCardsForDisplay, findLeadingCardIds, findWinningCardIds } from './playable.js';
+import { mergeFailedThrow, formatAttackerScoreWithBottom, type ThrowEntry } from '../../store/throwFailure.js';
+import { advanceSide, roundEndAdvance } from '../../store/roundAdvance.js';
+import { finalRevealChip } from './PlayerSeat.js';
+import {
+  declarerFlagSeat, orderTrickCardsForDisplay, findLeadingCardIds, findWinningCardIds,
+} from './playable.js';
 
 /**
  * 打出牌叠放露出条（纯函数）：n 张牌在容器宽 containerWidth 内全部可见时的
@@ -150,14 +155,78 @@ interface CenterAreaProps {
   onCloseReview: () => void;
   /** 上一墩结算显示（第四家出牌后保留到下一墩第一张牌出现）。 */
   settledTrick?: Trick | null;
+  /** 竖版：方位标签带张数/行动高亮/庄家旗，终局主牌小牌收进左上信息块。 */
+  layout?: CanvasLayout;
 }
 
-const CenterArea: React.FC<CenterAreaProps> = ({ gameState, lastTrickReview, onCloseReview, settledTrick = null }) => {
+const CenterArea: React.FC<CenterAreaProps> = ({
+  gameState, lastTrickReview, onCloseReview, settledTrick = null, layout = 'landscape',
+}) => {
   const localPlayerIndex = useGameStore(s => s.localPlayerIndex);
   const teamLevels = useGameStore(s => s.teamLevels);
   const roundNumber = useGameStore(s => s.roundNumber);
   const failedThrow = useGameStore(s => s.failedThrow);
   const { phase, trumpDeclaration, attackerPoints, currentLevel, trickPlays, bottomCards, trickHistory } = gameState;
+
+  const isPortrait = layout === 'portrait';
+  const reveal = gameState.currentReveal;
+  // 终局主牌小牌与座位卡同可见期：扣底拿到底牌后到本局结束
+  const chipVisible = phase === GamePhase.BottomExchange || phase === GamePhase.Playing;
+  const declarerIdx = trumpDeclaration?.declarerIndex ?? gameState.declarerIndex;
+  const lastTrick = trickHistory[trickHistory.length - 1] ?? null;
+  // 局末口径与 gameStore.startNewRound 同源（computeRoundOutcome + advanceLevel）
+  const roundOutcome = phase === GamePhase.RoundEnd
+    ? computeRoundOutcome(attackerPoints, bottomCards, lastTrick, trumpDeclaration, declarerIdx)
+    : null;
+  // 抠底得分：闲家赢最后墩时 底牌分 × 倍率；否则不计入
+  const bottomGain = roundOutcome?.attackerWonLast
+    ? roundOutcome.bottomPoints * roundOutcome.multiplier
+    : 0;
+  // 等级框胜者行显示 当前等级➜下一局等级（x 可能等于 y）
+  const levelAdvance = roundOutcome ? roundEndAdvance(teamLevels, declarerIdx, roundOutcome) : null;
+  const levelAdvanceSide = levelAdvance ? advanceSide(levelAdvance, localPlayerIndex) : null;
+  const declarerSeat = isPortrait
+    ? declarerFlagSeat(roundNumber, trumpDeclaration, gameState.declarerIndex)
+    : null;
+  const levelText = (side: 'my' | 'opp', level: number): string =>
+    levelAdvance && levelAdvanceSide === side
+      ? `${rankLabel(levelAdvance.from)}➜${rankLabel(levelAdvance.to)}`
+      : rankLabel(level);
+
+  // 闲家得分文字 + 分牌网格：横版依次排在等级框下方（竖排），
+  // 竖版排在等级框右侧同一列（score-right 内）。
+  const attackerScoreText = (
+    <span className="score-item">
+      闲家得分: {formatAttackerScoreWithBottom(attackerPoints, gameState.throwPenalties, bottomGain)}
+    </span>
+  );
+  const attackerPointsGrid = (() => {
+    const attackerTeam = declarerIdx % 2 === 0 ? 1 : 0;
+    const pointCards = trickHistory
+      .filter(t => t.points > 0 && t.winnerIndex % 2 === attackerTeam)
+      .flatMap(t => t.plays.flatMap(p => p.cards))
+      .filter(c => isPointRank(c.rank));
+    if (pointCards.length === 0) return null;
+    const suitOrder: Record<string, number> = { S: 0, H: 1, C: 2, D: 3 };
+    const sorted = [...pointCards].sort((a, b) => {
+      const ka = (a.rank === 10 || a.rank === 13) ? 0 : 1;
+      const kb = (b.rank === 10 || b.rank === 13) ? 0 : 1;
+      if (ka !== kb) return ka - kb;
+      const sa = suitOrder[a.suit] ?? 4;
+      const sb = suitOrder[b.suit] ?? 4;
+      if (sa !== sb) return sa - sb;
+      return b.rank - a.rank;
+    });
+    return (
+      <div className="score-points" data-testid="score-points">
+        {sorted.map((c, i) => (
+          <span key={`${c.id}-${i}`} className={`score-point ${c.isJoker || c.suit === 'H' || c.suit === 'D' ? 'red' : ''}`}>
+            {rankLabel(c.rank)}{c.isJoker ? '' : suitLabel(c.suit)}
+          </span>
+        ))}
+      </div>
+    );
+  })();
 
   const getPhaseText = () => {
     if (phase === GamePhase.Dealing) return '🔄 发牌中...';
@@ -179,60 +248,40 @@ const CenterArea: React.FC<CenterAreaProps> = ({ gameState, lastTrickReview, onC
         </span>
       </div>
 
-      {/* 主牌信息改由亮主玩家座位旁的小号最终亮主牌展示（见 trick-pos-player）——
+      {/* 最终主牌小牌：横版在亮主玩家座位旁；竖版挂在亮主者中央方位标签旁——
           不再显示"主牌: X 庄家: Y"指示器 */}
 
       <div className="score-display" data-testid="score-display">
-        {/* 等级框：我方/对方等级，当庄一方高亮 */}
-        {(() => {
-          const lb = levelBoxState(teamLevels, localPlayerIndex,
-            gameState.trumpDeclaration?.declarerIndex ?? gameState.declarerIndex);
-          return (
-            <div className="level-box" data-testid="level-box">
-              <div className={`level-row${lb.myActive ? ' level-active' : ''}`} data-testid="level-my">
-                <span className="level-label">我方等级</span>
-                <span className="level-value">{rankLabel(lb.myLevel)}</span>
+        <div className="score-top">
+          {/* 等级框：我方/对方等级，当庄一方高亮；局末胜者行显示 x➜y（宽度已预留） */}
+          {(() => {
+            const lb = levelBoxState(teamLevels, localPlayerIndex,
+              gameState.trumpDeclaration?.declarerIndex ?? gameState.declarerIndex);
+            return (
+              <div className="level-box" data-testid="level-box">
+                <div className={`level-row${lb.myActive ? ' level-active' : ''}`} data-testid="level-my">
+                  <span className="level-label">我方等级</span>
+                  <span className="level-value">{levelText('my', lb.myLevel)}</span>
+                </div>
+                <div className={`level-row${lb.oppActive ? ' level-active' : ''}`} data-testid="level-opp">
+                  <span className="level-label">对方等级</span>
+                  <span className="level-value">{levelText('opp', lb.oppLevel)}</span>
+                </div>
               </div>
-              <div className={`level-row${lb.oppActive ? ' level-active' : ''}`} data-testid="level-opp">
-                <span className="level-label">对方等级</span>
-                <span className="level-value">{rankLabel(lb.oppLevel)}</span>
-              </div>
+            );
+          })()}
+          {/* 竖版：等级框右侧同一列放得分文字与分牌（等级框宽固定，不随箭头左右跳） */}
+          {isPortrait && (
+            <div className="score-right">
+              {/* 显示公式：实际得分-闲家罚分+庄家方罚分（无罚分时仅数字）；局末追加抠底得分 x+y */}
+              {attackerScoreText}
+              {attackerPointsGrid}
             </div>
-          );
-        })()}
-        {/* 显示公式：实际得分-闲家罚分+庄家方罚分（无罚分时仅数字） */}
-        <span className="score-item">
-          闲家得分: {formatAttackerScore(attackerPoints, gameState.throwPenalties)}
-        </span>
-        {(() => {
-          // 闲家已获得的分牌：一行 5 张，10/K 档在前、5 在后，同档按花色 SHCD
-          const declarerIdx = gameState.trumpDeclaration?.declarerIndex ?? gameState.declarerIndex;
-          const attackerTeam = declarerIdx % 2 === 0 ? 1 : 0;
-          const pointCards = trickHistory
-            .filter(t => t.points > 0 && t.winnerIndex % 2 === attackerTeam)
-            .flatMap(t => t.plays.flatMap(p => p.cards))
-            .filter(c => isPointRank(c.rank));
-          if (pointCards.length === 0) return null;
-          const suitOrder: Record<string, number> = { S: 0, H: 1, C: 2, D: 3 };
-          const sorted = [...pointCards].sort((a, b) => {
-            const ka = (a.rank === 10 || a.rank === 13) ? 0 : 1;
-            const kb = (b.rank === 10 || b.rank === 13) ? 0 : 1;
-            if (ka !== kb) return ka - kb;
-            const sa = suitOrder[a.suit] ?? 4;
-            const sb = suitOrder[b.suit] ?? 4;
-            if (sa !== sb) return sa - sb;
-            return b.rank - a.rank;
-          });
-          return (
-            <div className="score-points" data-testid="score-points">
-              {sorted.map((c, i) => (
-                <span key={`${c.id}-${i}`} className={`score-point ${c.isJoker || c.suit === 'H' || c.suit === 'D' ? 'red' : ''}`}>
-                  {rankLabel(c.rank)}{c.isJoker ? '' : suitLabel(c.suit)}
-                </span>
-              ))}
-            </div>
-          );
-        })()}
+          )}
+        </div>
+        {/* 横版：得分文字与分牌依次排在等级框下方（恢复竖排，左缘与等级框对齐） */}
+        {!isPortrait && attackerScoreText}
+        {!isPortrait && attackerPointsGrid}
       </div>
 
       {/* 桌布 + 当前墩 — 按玩家方位布局（上/左/右/下）：
@@ -269,10 +318,32 @@ const CenterArea: React.FC<CenterAreaProps> = ({ gameState, lastTrickReview, onC
               const pos = ['bottom', 'right', 'top', 'left'][rel];
               const play = plays.find((p, j) => (leadIdx + j) % 4 === pi);
               const myReveals = goodReveals.filter(r => r.playerIndex === pi);
+              // 竖版：终局主牌小牌挂在亮主者方位标签旁（保留亮主者信息）。
+              // 自己（玩家1）亮主时不重复：座位卡仍在，消息条上方已有同款小牌
+              const finalChip = isPortrait && chipVisible && reveal
+                && reveal.playerIndex === pi && pi !== localPlayerIndex
+                ? finalRevealChip(reveal, currentLevel)
+                : null;
               return (
                 <div key={rel} className={`trick-pos trick-pos-${pos}`}>
-                  <div className="trick-pos-player">
+                  {/* 竖版无座位卡：名字·张数 / 当前行动者高亮 / 庄家旗 / 亮主小牌移到方位标签 */}
+                  <div className={`trick-pos-player${isPortrait && gameState.currentPlayerIndex === pi ? ' active-turn' : ''}`}>
                     {gameState.players[pi].name}
+                    {isPortrait && (
+                      <span className="trick-pos-count"> · {gameState.players[pi].hand.length}张</span>
+                    )}
+                    {isPortrait && declarerSeat === pi && (
+                      <span className="trick-pos-declarer">🚩</span>
+                    )}
+                    {finalChip && (
+                      <span className="trick-pos-chip" data-testid={`trick-pos-chip-${pi}`}>
+                        {Array.from({ length: finalChip.count }, (_, i) => (
+                          <span key={i} className={`score-point${finalChip.red ? ' red' : ''}`}>
+                            {finalChip.label}
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </div>
                   {showReveals && myReveals.length > 0 && (
                     <div className="trick-pos-reveal" data-testid={`reveal-cards-${pi}`}>

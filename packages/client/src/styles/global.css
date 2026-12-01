@@ -104,7 +104,7 @@ body.canvas-panning {
   background: linear-gradient(135deg, #0a3d24 0%, #1a5c3a 100%);
 }
 
-/* setup panel */
+/* setup panel — 启动页铺满窗口，面板宽度随窗口自适应（不套 1280×720 画布缩放） */
 .setup-panel {
   text-align: center;
   padding: 40px;
@@ -112,8 +112,9 @@ body.canvas-panning {
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-  max-width: 420px;
-  width: 90%;
+  width: min(calc(100vw - 32px), 420px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
 }
 
 .setup-panel h1 {

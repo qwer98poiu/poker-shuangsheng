@@ -1,0 +1,1135 @@
+{
+  "meta": {
+    "commit": "1ae7237",
+    "viewport": "720x1280",
+    "generatedAt": "2026-12-01T14:55:05.977Z"
+  },
+  "states": {
+    "dealing": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 384,
+        "bottom": 690,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 306
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 969,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 132
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 325,
+        "right": 395,
+        "width": 69,
+        "height": 18
+      },
+      "hand-cards": {
+        "top": 859,
+        "bottom": 969,
+        "left": 199,
+        "right": 521,
+        "width": 322,
+        "height": 110
+      },
+      "hand-rows": null,
+      "banner": {
+        "top": 392,
+        "bottom": 420,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 409,
+        "bottom": 420,
+        "left": 36,
+        "right": 106,
+        "width": 70,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 224,
+        "width": 204,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 214,
+        "width": 62,
+        "height": 17
+      },
+      "score-points": null,
+      "tablecloth": {
+        "top": 420,
+        "bottom": 682,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 262
+      },
+      "pos-bottom": {
+        "top": 594,
+        "bottom": 680,
+        "left": 323,
+        "right": 397,
+        "width": 74,
+        "height": 86
+      },
+      "pos-left": {
+        "top": 508,
+        "bottom": 594,
+        "left": 116,
+        "right": 175,
+        "width": 58,
+        "height": 86
+      },
+      "pos-top": {
+        "top": 422,
+        "bottom": 508,
+        "left": 331,
+        "right": 389,
+        "width": 58,
+        "height": 86
+      },
+      "pos-right": {
+        "top": 508,
+        "bottom": 594,
+        "left": 545,
+        "right": 604,
+        "width": 58,
+        "height": 86
+      },
+      "pos-bottom-cards": null,
+      "pos-left-cards": null,
+      "pos-top-cards": null,
+      "pos-right-cards": null,
+      "pos-bottom-reveal": {
+        "top": 613,
+        "bottom": 683,
+        "left": 335,
+        "right": 385,
+        "width": 50,
+        "height": 70
+      },
+      "pos-left-reveal": null,
+      "pos-top-reveal": null,
+      "pos-right-reveal": null,
+      "reveal-panel": {
+        "top": 751,
+        "bottom": 799,
+        "left": 172,
+        "right": 548,
+        "width": 376,
+        "height": 48
+      },
+      "play-btn": null,
+      "review-btn": null,
+      "action-warn": null,
+      "bottom-reveal": null,
+      "round-result": null
+    },
+    "revealing": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 384,
+        "bottom": 690,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 306
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 969,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 132
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 325,
+        "right": 395,
+        "width": 69,
+        "height": 18
+      },
+      "hand-cards": {
+        "top": 859,
+        "bottom": 969,
+        "left": 253,
+        "right": 467,
+        "width": 214,
+        "height": 110
+      },
+      "hand-rows": null,
+      "banner": {
+        "top": 392,
+        "bottom": 420,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 409,
+        "bottom": 420,
+        "left": 36,
+        "right": 106,
+        "width": 70,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 224,
+        "width": 204,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 214,
+        "width": 62,
+        "height": 17
+      },
+      "score-points": null,
+      "tablecloth": {
+        "top": 420,
+        "bottom": 682,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 262
+      },
+      "pos-bottom": {
+        "top": 594,
+        "bottom": 680,
+        "left": 329,
+        "right": 391,
+        "width": 62,
+        "height": 86
+      },
+      "pos-left": {
+        "top": 508,
+        "bottom": 594,
+        "left": 116,
+        "right": 175,
+        "width": 58,
+        "height": 86
+      },
+      "pos-top": {
+        "top": 422,
+        "bottom": 508,
+        "left": 309,
+        "right": 411,
+        "width": 102,
+        "height": 86
+      },
+      "pos-right": {
+        "top": 508,
+        "bottom": 594,
+        "left": 545,
+        "right": 604,
+        "width": 58,
+        "height": 86
+      },
+      "pos-bottom-cards": null,
+      "pos-left-cards": null,
+      "pos-top-cards": null,
+      "pos-right-cards": null,
+      "pos-bottom-reveal": {
+        "top": 613,
+        "bottom": 683,
+        "left": 335,
+        "right": 385,
+        "width": 50,
+        "height": 70
+      },
+      "pos-left-reveal": null,
+      "pos-top-reveal": {
+        "top": 444,
+        "bottom": 514,
+        "left": 309,
+        "right": 411,
+        "width": 102,
+        "height": 70
+      },
+      "pos-right-reveal": null,
+      "reveal-panel": {
+        "top": 751,
+        "bottom": 799,
+        "left": 172,
+        "right": 548,
+        "width": 376,
+        "height": 48
+      },
+      "play-btn": null,
+      "review-btn": null,
+      "action-warn": null,
+      "bottom-reveal": null,
+      "round-result": null
+    },
+    "bottom_exchange": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 384,
+        "bottom": 690,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 306
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 1018,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 181
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 298,
+        "right": 422,
+        "width": 125,
+        "height": 18
+      },
+      "hand-cards": null,
+      "hand-rows": {
+        "top": 859,
+        "bottom": 1018,
+        "left": 91,
+        "right": 629,
+        "width": 538,
+        "height": 159
+      },
+      "banner": {
+        "top": 392,
+        "bottom": 420,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 409,
+        "bottom": 420,
+        "left": 36,
+        "right": 106,
+        "width": 70,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 224,
+        "width": 204,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 214,
+        "width": 62,
+        "height": 17
+      },
+      "score-points": null,
+      "tablecloth": {
+        "top": 420,
+        "bottom": 682,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 262
+      },
+      "pos-bottom": {
+        "top": 594,
+        "bottom": 680,
+        "left": 310,
+        "right": 410,
+        "width": 99,
+        "height": 86
+      },
+      "pos-left": {
+        "top": 508,
+        "bottom": 594,
+        "left": 116,
+        "right": 175,
+        "width": 58,
+        "height": 86
+      },
+      "pos-top": {
+        "top": 422,
+        "bottom": 508,
+        "left": 331,
+        "right": 389,
+        "width": 58,
+        "height": 86
+      },
+      "pos-right": {
+        "top": 508,
+        "bottom": 594,
+        "left": 545,
+        "right": 604,
+        "width": 58,
+        "height": 86
+      },
+      "pos-bottom-cards": null,
+      "pos-left-cards": null,
+      "pos-top-cards": null,
+      "pos-right-cards": null,
+      "pos-bottom-reveal": null,
+      "pos-left-reveal": null,
+      "pos-top-reveal": null,
+      "pos-right-reveal": null,
+      "reveal-panel": null,
+      "play-btn": {
+        "top": 755,
+        "bottom": 796,
+        "left": 242,
+        "right": 356,
+        "width": 113,
+        "height": 41
+      },
+      "review-btn": {
+        "top": 754,
+        "bottom": 797,
+        "left": 368,
+        "right": 478,
+        "width": 110,
+        "height": 43
+      },
+      "action-warn": {
+        "top": 801,
+        "bottom": 818,
+        "left": 317,
+        "right": 403,
+        "width": 86,
+        "height": 17
+      },
+      "bottom-reveal": null,
+      "round-result": null
+    },
+    "playing": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 384,
+        "bottom": 690,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 306
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 969,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 132
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 299,
+        "right": 421,
+        "width": 122,
+        "height": 18
+      },
+      "hand-cards": {
+        "top": 859,
+        "bottom": 969,
+        "left": 127,
+        "right": 593,
+        "width": 466,
+        "height": 110
+      },
+      "hand-rows": null,
+      "banner": {
+        "top": 392,
+        "bottom": 420,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 409,
+        "bottom": 420,
+        "left": 36,
+        "right": 110,
+        "width": 74,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 232,
+        "width": 212,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 222,
+        "width": 70,
+        "height": 17
+      },
+      "score-points": null,
+      "tablecloth": {
+        "top": 420,
+        "bottom": 682,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 262
+      },
+      "pos-bottom": {
+        "top": 594,
+        "bottom": 680,
+        "left": 312,
+        "right": 408,
+        "width": 97,
+        "height": 86
+      },
+      "pos-left": {
+        "top": 508,
+        "bottom": 594,
+        "left": 115,
+        "right": 176,
+        "width": 61,
+        "height": 86
+      },
+      "pos-top": {
+        "top": 422,
+        "bottom": 508,
+        "left": 330,
+        "right": 390,
+        "width": 61,
+        "height": 86
+      },
+      "pos-right": {
+        "top": 508,
+        "bottom": 594,
+        "left": 544,
+        "right": 605,
+        "width": 61,
+        "height": 86
+      },
+      "pos-bottom-cards": {
+        "top": 616,
+        "bottom": 666,
+        "left": 360,
+        "right": 360,
+        "width": 0,
+        "height": 50
+      },
+      "pos-left-cards": {
+        "top": 527,
+        "bottom": 594,
+        "left": 120,
+        "right": 170,
+        "width": 50,
+        "height": 67
+      },
+      "pos-top-cards": {
+        "top": 441,
+        "bottom": 508,
+        "left": 335,
+        "right": 385,
+        "width": 50,
+        "height": 67
+      },
+      "pos-right-cards": {
+        "top": 527,
+        "bottom": 594,
+        "left": 550,
+        "right": 600,
+        "width": 50,
+        "height": 67
+      },
+      "pos-bottom-reveal": null,
+      "pos-left-reveal": null,
+      "pos-top-reveal": null,
+      "pos-right-reveal": null,
+      "reveal-panel": null,
+      "play-btn": {
+        "top": 755,
+        "bottom": 796,
+        "left": 233,
+        "right": 365,
+        "width": 132,
+        "height": 41
+      },
+      "review-btn": {
+        "top": 754,
+        "bottom": 797,
+        "left": 377,
+        "right": 487,
+        "width": 110,
+        "height": 43
+      },
+      "action-warn": null,
+      "bottom-reveal": null,
+      "round-result": null
+    },
+    "playing_throw10": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 384,
+        "bottom": 690,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 306
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 969,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 132
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 323,
+        "right": 397,
+        "width": 75,
+        "height": 18
+      },
+      "hand-cards": {
+        "top": 859,
+        "bottom": 969,
+        "left": 127,
+        "right": 593,
+        "width": 466,
+        "height": 110
+      },
+      "hand-rows": null,
+      "banner": {
+        "top": 392,
+        "bottom": 420,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 409,
+        "bottom": 420,
+        "left": 36,
+        "right": 110,
+        "width": 74,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 224,
+        "width": 204,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 214,
+        "width": 62,
+        "height": 17
+      },
+      "score-points": null,
+      "tablecloth": {
+        "top": 420,
+        "bottom": 682,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 262
+      },
+      "pos-bottom": {
+        "top": 594,
+        "bottom": 680,
+        "left": 254,
+        "right": 466,
+        "width": 212,
+        "height": 86
+      },
+      "pos-left": {
+        "top": 508,
+        "bottom": 594,
+        "left": 115,
+        "right": 176,
+        "width": 61,
+        "height": 86
+      },
+      "pos-top": {
+        "top": 422,
+        "bottom": 508,
+        "left": 330,
+        "right": 390,
+        "width": 61,
+        "height": 86
+      },
+      "pos-right": {
+        "top": 508,
+        "bottom": 594,
+        "left": 538,
+        "right": 611,
+        "width": 73,
+        "height": 86
+      },
+      "pos-bottom-cards": {
+        "top": 616,
+        "bottom": 680,
+        "left": 254,
+        "right": 466,
+        "width": 212,
+        "height": 64
+      },
+      "pos-left-cards": {
+        "top": 527,
+        "bottom": 577,
+        "left": 145,
+        "right": 145,
+        "width": 0,
+        "height": 50
+      },
+      "pos-top-cards": {
+        "top": 441,
+        "bottom": 491,
+        "left": 360,
+        "right": 360,
+        "width": 0,
+        "height": 50
+      },
+      "pos-right-cards": {
+        "top": 527,
+        "bottom": 577,
+        "left": 575,
+        "right": 575,
+        "width": 0,
+        "height": 50
+      },
+      "pos-bottom-reveal": null,
+      "pos-left-reveal": null,
+      "pos-top-reveal": null,
+      "pos-right-reveal": null,
+      "reveal-panel": null,
+      "play-btn": null,
+      "review-btn": null,
+      "action-warn": null,
+      "bottom-reveal": null,
+      "round-result": null
+    },
+    "round_end": {
+      "game-table": {
+        "top": 247,
+        "bottom": 1033,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 786
+      },
+      "center-area": {
+        "top": 456,
+        "bottom": 619,
+        "left": 20,
+        "right": 700,
+        "width": 680,
+        "height": 163
+      },
+      "table-top": null,
+      "table-left": null,
+      "table-right": null,
+      "seat-top": null,
+      "seat-left": null,
+      "seat-right": null,
+      "message": {
+        "top": 727,
+        "bottom": 751,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 24
+      },
+      "actions-slot": {
+        "top": 751,
+        "bottom": 799,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 48
+      },
+      "debug-bar": {
+        "top": 799,
+        "bottom": 829,
+        "left": 0,
+        "right": 720,
+        "width": 720,
+        "height": 30
+      },
+      "hand-container": {
+        "top": 837,
+        "bottom": 969,
+        "left": 12,
+        "right": 708,
+        "width": 696,
+        "height": 132
+      },
+      "hand-label": {
+        "top": 837,
+        "bottom": 855,
+        "left": 323,
+        "right": 397,
+        "width": 75,
+        "height": 18
+      },
+      "hand-cards": {
+        "top": 859,
+        "bottom": 969,
+        "left": 127,
+        "right": 593,
+        "width": 466,
+        "height": 110
+      },
+      "hand-rows": null,
+      "banner": {
+        "top": 464,
+        "bottom": 492,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 28
+      },
+      "trump-indicator": null,
+      "trick-count": {
+        "top": 481,
+        "bottom": 492,
+        "left": 36,
+        "right": 115,
+        "width": 79,
+        "height": 11
+      },
+      "score-display": {
+        "top": 255,
+        "bottom": 313,
+        "left": 20,
+        "right": 236,
+        "width": 216,
+        "height": 58
+      },
+      "level-box": {
+        "top": 259,
+        "bottom": 307,
+        "left": 20,
+        "right": 144,
+        "width": 124,
+        "height": 48
+      },
+      "score-item": {
+        "top": 259,
+        "bottom": 276,
+        "left": 152,
+        "right": 226,
+        "width": 74,
+        "height": 17
+      },
+      "score-points": {
+        "top": 280,
+        "bottom": 300,
+        "left": 152,
+        "right": 226,
+        "width": 74,
+        "height": 20
+      },
+      "tablecloth": null,
+      "pos-bottom": null,
+      "pos-left": null,
+      "pos-top": null,
+      "pos-right": null,
+      "pos-bottom-cards": null,
+      "pos-left-cards": null,
+      "pos-top-cards": null,
+      "pos-right-cards": null,
+      "pos-bottom-reveal": null,
+      "pos-left-reveal": null,
+      "pos-top-reveal": null,
+      "pos-right-reveal": null,
+      "reveal-panel": null,
+      "play-btn": null,
+      "review-btn": null,
+      "action-warn": null,
+      "bottom-reveal": {
+        "top": 504,
+        "bottom": 611,
+        "left": 36,
+        "right": 684,
+        "width": 648,
+        "height": 107
+      },
+      "round-result": {
+        "top": 707,
+        "bottom": 751,
+        "left": 276,
+        "right": 444,
+        "width": 168,
+        "height": 44
+      }
+    }
+  }
+}

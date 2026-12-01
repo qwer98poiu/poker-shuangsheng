@@ -25,7 +25,14 @@ import { createCard } from '../../../packages/engine/src/model.js';
 const require = createRequire(import.meta.url);
 const { chromium } = require(fileURLToPath(new URL('../node_modules/playwright-core/index.js', import.meta.url)));
 
-const BASELINE_PATH = fileURLToPath(new URL('./layout-baseline.json', import.meta.url));
+/** --portrait：按竖版画布 720×1280 测量，基线单独一份（布局会自动选择朝向）。 */
+const PORTRAIT = process.argv.includes('--portrait');
+const VIEWPORT = PORTRAIT ? { width: 720, height: 1280 } : { width: 1280, height: 720 };
+const VIEWPORT_LABEL = `${VIEWPORT.width}x${VIEWPORT.height}`;
+const BASELINE_PATH = fileURLToPath(new URL(
+  PORTRAIT ? './layout-baseline-portrait.json' : './layout-baseline.json',
+  import.meta.url,
+));
 const GAME_URL = process.argv.includes('--url')
   ? process.argv[process.argv.indexOf('--url') + 1]
   : 'http://localhost:3000';
@@ -199,6 +206,7 @@ const ELEMENTS: [string, string][] = [
   ['hand-container', '.player-hand-container'],
   ['hand-label', '.player-hand-label'],
   ['hand-cards', '.player-hand-cards'],
+  ['hand-rows', '.player-hand-rows'],
   ['banner', '[data-testid=phase-banner]'],
   ['trump-indicator', '[data-testid=trump-indicator]'],
   ['trick-count', '[data-testid=trick-count]'],
@@ -277,7 +285,7 @@ function diff(before: Record<string, any> | null, after: Record<string, any> | n
 
 async function main(): Promise<void> {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page = await browser.newPage({ viewport: VIEWPORT });
   await page.goto(GAME_URL, { waitUntil: 'networkidle' });
 
   const states = await collect();
@@ -286,7 +294,7 @@ async function main(): Promise<void> {
   if (SNAPSHOT) {
     const commit = (() => { try { return execSync('git rev-parse --short HEAD', { cwd: fileURLToPath(new URL('../..', import.meta.url)) }).toString().trim(); } catch { return 'unknown'; } })();
     const baseline = {
-      meta: { commit, viewport: '1280x720', generatedAt: new Date().toISOString() },
+      meta: { commit, viewport: VIEWPORT_LABEL, generatedAt: new Date().toISOString() },
       states,
     };
     writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n');
@@ -300,8 +308,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const baseline = JSON.parse(readFileSync(BASELINE_PATH, 'utf8'));
-  if (baseline.meta?.viewport !== '1280x720') {
-    console.warn(`⚠ 基线视口 ${baseline.meta?.viewport} ≠ 当前 1280x720，位移比对可能失真`);
+  if (baseline.meta?.viewport !== VIEWPORT_LABEL) {
+    console.warn(`⚠ 基线视口 ${baseline.meta?.viewport} ≠ 当前 ${VIEWPORT_LABEL}，位移比对可能失真`);
   }
 
   let anyMoved = false;
