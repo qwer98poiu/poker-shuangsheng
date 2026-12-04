@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "1ae7237",
+    "commit": "8bff197",
     "viewport": "720x1280",
-    "generatedAt": "2026-12-01T14:55:05.977Z"
+    "generatedAt": "2026-12-04T13:00:57.927Z"
   },
   "states": {
     "dealing": {
@@ -15,8 +15,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 384,
-        "bottom": 690,
+        "top": 396,
+        "bottom": 702,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -78,8 +78,8 @@
       },
       "hand-rows": null,
       "banner": {
-        "top": 392,
-        "bottom": 420,
+        "top": 404,
+        "bottom": 432,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -87,8 +87,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 409,
-        "bottom": 420,
+        "top": 421,
+        "bottom": 432,
         "left": 36,
         "right": 106,
         "width": 70,
@@ -120,40 +120,40 @@
       },
       "score-points": null,
       "tablecloth": {
-        "top": 420,
-        "bottom": 682,
+        "top": 432,
+        "bottom": 694,
         "left": 36,
         "right": 684,
         "width": 648,
         "height": 262
       },
       "pos-bottom": {
-        "top": 594,
-        "bottom": 680,
+        "top": 606,
+        "bottom": 692,
         "left": 323,
         "right": 397,
         "width": 74,
         "height": 86
       },
       "pos-left": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 116,
         "right": 175,
         "width": 58,
         "height": 86
       },
       "pos-top": {
-        "top": 422,
-        "bottom": 508,
+        "top": 434,
+        "bottom": 520,
         "left": 331,
         "right": 389,
         "width": 58,
         "height": 86
       },
       "pos-right": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 545,
         "right": 604,
         "width": 58,
@@ -164,8 +164,8 @@
       "pos-top-cards": null,
       "pos-right-cards": null,
       "pos-bottom-reveal": {
-        "top": 613,
-        "bottom": 683,
+        "top": 625,
+        "bottom": 695,
         "left": 335,
         "right": 385,
         "width": 50,
@@ -198,8 +198,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 384,
-        "bottom": 690,
+        "top": 396,
+        "bottom": 702,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -261,8 +261,8 @@
       },
       "hand-rows": null,
       "banner": {
-        "top": 392,
-        "bottom": 420,
+        "top": 404,
+        "bottom": 432,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -270,8 +270,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 409,
-        "bottom": 420,
+        "top": 421,
+        "bottom": 432,
         "left": 36,
         "right": 106,
         "width": 70,
@@ -303,40 +303,40 @@
       },
       "score-points": null,
       "tablecloth": {
-        "top": 420,
-        "bottom": 682,
+        "top": 432,
+        "bottom": 694,
         "left": 36,
         "right": 684,
         "width": 648,
         "height": 262
       },
       "pos-bottom": {
-        "top": 594,
-        "bottom": 680,
+        "top": 606,
+        "bottom": 692,
         "left": 329,
         "right": 391,
         "width": 62,
         "height": 86
       },
       "pos-left": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 116,
         "right": 175,
         "width": 58,
         "height": 86
       },
       "pos-top": {
-        "top": 422,
-        "bottom": 508,
+        "top": 434,
+        "bottom": 520,
         "left": 309,
         "right": 411,
         "width": 102,
         "height": 86
       },
       "pos-right": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 545,
         "right": 604,
         "width": 58,
@@ -347,8 +347,8 @@
       "pos-top-cards": null,
       "pos-right-cards": null,
       "pos-bottom-reveal": {
-        "top": 613,
-        "bottom": 683,
+        "top": 625,
+        "bottom": 695,
         "left": 335,
         "right": 385,
         "width": 50,
@@ -356,8 +356,8 @@
       },
       "pos-left-reveal": null,
       "pos-top-reveal": {
-        "top": 444,
-        "bottom": 514,
+        "top": 456,
+        "bottom": 526,
         "left": 309,
         "right": 411,
         "width": 102,
@@ -388,8 +388,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 384,
-        "bottom": 690,
+        "top": 396,
+        "bottom": 702,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -451,8 +451,8 @@
         "height": 159
       },
       "banner": {
-        "top": 392,
-        "bottom": 420,
+        "top": 404,
+        "bottom": 432,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -460,8 +460,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 409,
-        "bottom": 420,
+        "top": 421,
+        "bottom": 432,
         "left": 36,
         "right": 106,
         "width": 70,
@@ -493,40 +493,40 @@
       },
       "score-points": null,
       "tablecloth": {
-        "top": 420,
-        "bottom": 682,
+        "top": 432,
+        "bottom": 694,
         "left": 36,
         "right": 684,
         "width": 648,
         "height": 262
       },
       "pos-bottom": {
-        "top": 594,
-        "bottom": 680,
+        "top": 606,
+        "bottom": 692,
         "left": 310,
         "right": 410,
         "width": 99,
         "height": 86
       },
       "pos-left": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 116,
         "right": 175,
         "width": 58,
         "height": 86
       },
       "pos-top": {
-        "top": 422,
-        "bottom": 508,
+        "top": 434,
+        "bottom": 520,
         "left": 331,
         "right": 389,
         "width": 58,
         "height": 86
       },
       "pos-right": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 545,
         "right": 604,
         "width": 58,
@@ -578,8 +578,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 384,
-        "bottom": 690,
+        "top": 396,
+        "bottom": 702,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -641,8 +641,8 @@
       },
       "hand-rows": null,
       "banner": {
-        "top": 392,
-        "bottom": 420,
+        "top": 404,
+        "bottom": 432,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -650,8 +650,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 409,
-        "bottom": 420,
+        "top": 421,
+        "bottom": 432,
         "left": 36,
         "right": 110,
         "width": 74,
@@ -683,72 +683,72 @@
       },
       "score-points": null,
       "tablecloth": {
-        "top": 420,
-        "bottom": 682,
+        "top": 432,
+        "bottom": 694,
         "left": 36,
         "right": 684,
         "width": 648,
         "height": 262
       },
       "pos-bottom": {
-        "top": 594,
-        "bottom": 680,
+        "top": 606,
+        "bottom": 692,
         "left": 312,
         "right": 408,
         "width": 97,
         "height": 86
       },
       "pos-left": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 115,
         "right": 176,
         "width": 61,
         "height": 86
       },
       "pos-top": {
-        "top": 422,
-        "bottom": 508,
+        "top": 434,
+        "bottom": 520,
         "left": 330,
         "right": 390,
         "width": 61,
         "height": 86
       },
       "pos-right": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 544,
         "right": 605,
         "width": 61,
         "height": 86
       },
       "pos-bottom-cards": {
-        "top": 616,
-        "bottom": 666,
+        "top": 628,
+        "bottom": 678,
         "left": 360,
         "right": 360,
         "width": 0,
         "height": 50
       },
       "pos-left-cards": {
-        "top": 527,
-        "bottom": 594,
+        "top": 539,
+        "bottom": 606,
         "left": 120,
         "right": 170,
         "width": 50,
         "height": 67
       },
       "pos-top-cards": {
-        "top": 441,
-        "bottom": 508,
+        "top": 453,
+        "bottom": 520,
         "left": 335,
         "right": 385,
         "width": 50,
         "height": 67
       },
       "pos-right-cards": {
-        "top": 527,
-        "bottom": 594,
+        "top": 539,
+        "bottom": 606,
         "left": 550,
         "right": 600,
         "width": 50,
@@ -789,8 +789,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 384,
-        "bottom": 690,
+        "top": 396,
+        "bottom": 702,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -852,8 +852,8 @@
       },
       "hand-rows": null,
       "banner": {
-        "top": 392,
-        "bottom": 420,
+        "top": 404,
+        "bottom": 432,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -861,8 +861,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 409,
-        "bottom": 420,
+        "top": 421,
+        "bottom": 432,
         "left": 36,
         "right": 110,
         "width": 74,
@@ -894,72 +894,72 @@
       },
       "score-points": null,
       "tablecloth": {
-        "top": 420,
-        "bottom": 682,
+        "top": 432,
+        "bottom": 694,
         "left": 36,
         "right": 684,
         "width": 648,
         "height": 262
       },
       "pos-bottom": {
-        "top": 594,
-        "bottom": 680,
+        "top": 606,
+        "bottom": 692,
         "left": 254,
         "right": 466,
         "width": 212,
         "height": 86
       },
       "pos-left": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 115,
         "right": 176,
         "width": 61,
         "height": 86
       },
       "pos-top": {
-        "top": 422,
-        "bottom": 508,
+        "top": 434,
+        "bottom": 520,
         "left": 330,
         "right": 390,
         "width": 61,
         "height": 86
       },
       "pos-right": {
-        "top": 508,
-        "bottom": 594,
+        "top": 520,
+        "bottom": 606,
         "left": 538,
         "right": 611,
         "width": 73,
         "height": 86
       },
       "pos-bottom-cards": {
-        "top": 616,
-        "bottom": 680,
+        "top": 628,
+        "bottom": 692,
         "left": 254,
         "right": 466,
         "width": 212,
         "height": 64
       },
       "pos-left-cards": {
-        "top": 527,
-        "bottom": 577,
+        "top": 539,
+        "bottom": 589,
         "left": 145,
         "right": 145,
         "width": 0,
         "height": 50
       },
       "pos-top-cards": {
-        "top": 441,
-        "bottom": 491,
+        "top": 453,
+        "bottom": 503,
         "left": 360,
         "right": 360,
         "width": 0,
         "height": 50
       },
       "pos-right-cards": {
-        "top": 527,
-        "bottom": 577,
+        "top": 539,
+        "bottom": 589,
         "left": 575,
         "right": 575,
         "width": 0,
@@ -986,8 +986,8 @@
         "height": 786
       },
       "center-area": {
-        "top": 456,
-        "bottom": 619,
+        "top": 468,
+        "bottom": 631,
         "left": 20,
         "right": 700,
         "width": 680,
@@ -1049,8 +1049,8 @@
       },
       "hand-rows": null,
       "banner": {
-        "top": 464,
-        "bottom": 492,
+        "top": 476,
+        "bottom": 504,
         "left": 36,
         "right": 684,
         "width": 648,
@@ -1058,8 +1058,8 @@
       },
       "trump-indicator": null,
       "trick-count": {
-        "top": 481,
-        "bottom": 492,
+        "top": 493,
+        "bottom": 504,
         "left": 36,
         "right": 115,
         "width": 79,
@@ -1115,8 +1115,8 @@
       "review-btn": null,
       "action-warn": null,
       "bottom-reveal": {
-        "top": 504,
-        "bottom": 611,
+        "top": 516,
+        "bottom": 623,
         "left": 36,
         "right": 684,
         "width": 648,
