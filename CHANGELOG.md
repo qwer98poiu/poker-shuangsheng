@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-04 23:57
+
+### 横版画布收窄到 1080×720
+
+**问题**：横版画布固定 1280×720，但座位卡与桌布这一行内容只有 1020（左右座位卡各 140 + 桌布 680 + 间距与内边距 60），两侧各空 130；窗口不足 1280 宽时整块按比例缩小，核心区随之变小。另一侧的限制是庄家扣底手牌：25 张手牌 + 8 张底牌拿上手共 33 张，固定重叠 34px 时一行要 1222px，全靠 1280 画布的 1240px 容器才放得下。左上信息块还锚在画布左缘 12px，而桌布块左缘随画布收窄移到画布内 200px：一行 5 张分牌（30×20、列距 8）把信息块撑到 202 宽（右缘 214），压进桌布 14px，白色分牌右缘 204 也压进 4px。
+
+**修复**：横版画布宽由 1280 收窄到 1080（高仍 720），内容区 1020 两侧各留 30；核心区（桌布 680 + 玩家1手牌）尺寸不变、仍在画布中心，更宽的窗口里画布整块居中、两侧露出页面背景。手牌重叠改为按容器宽度自适应：常态露出 36px（重叠 34px），牌多到放不下时收紧步长（33 张 → 露出 30px、整行 1030 ≤ 1040），所有牌仍在一行完整可见；拖拽框选沿用同一重叠值。缩放阈值随之变为 1080×720 即可 1:1，`chooseLayout` 的横竖版比较同步更新；ui-smoke / ui-player / ui-dump 的画布边界与视口改用 1080×720（快照坐标即画布坐标），并修正 ui-smoke 小窗口检查里过期的「窗口过小」文案断言。布局回归的扣底场景改为真实的 33 张手牌。闲家分牌小卡由 30×20 缩到 28×18（内边距 3→2、行高 1.5→1.3），列距 8→6：一行 164px，信息块右缘 196、白色分牌右缘 186，都退到桌布块左缘 200 之外；分牌满额 24 张时 5 行，信息块底边 183，距左侧 P3（AI-4）座位卡顶 216 仍有 33px。
+
+**验证**：浏览器实测 1080×720 画布铺满视口（scale=1）：核心区 680×306、桌布 648×262 与改前同尺寸；33 张手牌一行 1030px（25..1055，首尾完整可见、无裁切），25 张仍为 934px；所有可见元素均在画布内。1280×720 时画布居中 100..1180，核心区与左右座位卡绝对位置不变（桌布 300..980、座位 150..290 / 990..1130），亮主倒计时右缘仍与桌布右缘对齐（980）。左上信息块 112..296、分牌右缘 286，桌布块左缘 300；分牌满额 24 张时信息块底边 183，P3 座位卡顶 216。`layout-regression` 横/竖各 6 阶段重新生成基线并复查通过：横版位移仅限整行容器（±100）、左上信息块（随画布左缘 +100）、33 张手牌行，以及局末场景的分牌卡与信息块（分牌 30×20→28×18、列距 8→6：score-points 右缘 184→174、高 20→18，信息块高 103→101）；竖版仅扣底场景的手牌行随状态改为 33 张，局末分牌卡高 20→18。`ui-smoke` 在 1080×720 实跑 1 局，192 项断言全绿。
+
+**新增 3 项测试、修改 7 项测试**（hand-layout.test.ts：新增 3 项；canvasScale.test.ts：修改 7 项——画布宽 1280→1080 后原生缩放、下限、常量与朝向选择期望同步更新），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 242 项 = 2063 项通过。
+
+- **影响文件**：`packages/client/src/components/canvasViewport.ts`、`packages/client/src/App.tsx`、`packages/client/src/components/WindowSizeWarning.tsx`、`packages/client/src/components/game/PlayerHand.tsx`、`packages/client/src/components/game/handLayout.ts`、`packages/client/src/components/game/GameTable.css`、`packages/client/src/styles/global.css`、`packages/client/src/__tests__/canvasScale.test.ts`、`packages/client/src/__tests__/hand-layout.test.ts`、`packages/client/scripts/layout-regression.ts`、`packages/client/scripts/layout-baseline.json`、`packages/client/scripts/layout-baseline-portrait.json`、`packages/client/scripts/lib/driver.ts`、`packages/client/scripts/ui-smoke.ts`、`packages/client/scripts/ui-player.ts`、`packages/client/scripts/ui-dump.ts`
+
 ## 2026-12-04 23:14
 
 ### 主按键行与调试行按钮对齐

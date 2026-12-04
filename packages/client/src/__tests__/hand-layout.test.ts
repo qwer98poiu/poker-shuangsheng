@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createCard, createFullDeck, sortHand } from '@poker/engine';
 import type { Card, CardSuit, TrumpDeclaration } from '@poker/engine';
 import {
-  HAND_ROW_MAX, groupHand, handGroupKey, splitHandRows,
+  HAND_ROW_MAX, groupHand, handGroupKey, splitHandRows, handOverlap,
 } from '../components/game/handLayout.js';
 
 let uid = 0;
@@ -37,6 +37,26 @@ describe('groupHand — 按显示序分组（主牌 / S / H / C / D）', () => {
     expect(groupHand(hand, trumpS5).map(g => g.key)).toEqual(['trump', 'H', 'C', 'D']);
     expect(handGroupKey(c('S', 14), trumpS5)).toBe('trump');
     expect(handGroupKey(c('H', 14), trumpS5)).toBe('H');
+  });
+});
+
+describe('handOverlap — 单行手牌重叠按宽度收紧', () => {
+  it('常态重叠 34px（露出 36px）：25/27 张在横版 1040 内不变', () => {
+    expect(handOverlap(25, 1040)).toBe(34); // floor(970/24)=40 → 步长上限 36
+    expect(handOverlap(27, 1040)).toBe(34); // floor(970/26)=37 → 上限 36
+    expect(handOverlap(18, 696)).toBe(34);  // 竖版单行 18 张: floor(626/17)=36
+  });
+
+  it('33 张（庄家拿底后）收紧到 40px 重叠：整行 1030 ≤ 1040', () => {
+    expect(handOverlap(33, 1040)).toBe(40); // floor(970/32)=30 → 重叠 70-30
+    expect(70 + 32 * (70 - handOverlap(33, 1040))).toBe(1030);
+    expect(handOverlap(28, 1040)).toBe(35); // floor(970/27)=35 → 重叠 35
+  });
+
+  it('容器宽未测到（0）时退回常态；小型盖牌（50px）不收紧', () => {
+    expect(handOverlap(33, 0)).toBe(34);
+    expect(handOverlap(1, 1040)).toBe(34);
+    expect(handOverlap(33, 1040, 50)).toBe(34); // 步长 50-34=16 < fitStep
   });
 });
 

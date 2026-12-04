@@ -1,17 +1,17 @@
 {
   "meta": {
-    "commit": "a16b91f",
+    "commit": "2977a07",
     "viewport": "1280x720",
-    "generatedAt": "2026-12-04T15:14:07.577Z"
+    "generatedAt": "2026-12-04T16:07:40.919Z"
   },
   "states": {
     "dealing": {
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -25,9 +25,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -73,33 +73,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 524,
         "bottom": 656,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -139,24 +139,24 @@
       "score-display": {
         "top": 8,
         "bottom": 85,
-        "left": 12,
-        "right": 156,
+        "left": 112,
+        "right": 256,
         "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 84,
+        "left": 122,
+        "right": 184,
         "width": 62,
         "height": 17
       },
@@ -234,9 +234,9 @@
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -250,9 +250,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -298,33 +298,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 524,
         "bottom": 656,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -364,24 +364,24 @@
       "score-display": {
         "top": 8,
         "bottom": 85,
-        "left": 12,
-        "right": 156,
+        "left": 112,
+        "right": 256,
         "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 84,
+        "left": 122,
+        "right": 184,
         "width": 62,
         "height": 17
       },
@@ -466,9 +466,9 @@
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -482,9 +482,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -530,33 +530,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 524,
         "bottom": 656,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -570,9 +570,9 @@
       "hand-cards": {
         "top": 546,
         "bottom": 656,
-        "left": 173,
-        "right": 1107,
-        "width": 934,
+        "left": 125,
+        "right": 1155,
+        "width": 1030,
         "height": 110
       },
       "hand-rows": null,
@@ -596,24 +596,24 @@
       "score-display": {
         "top": 8,
         "bottom": 85,
-        "left": 12,
-        "right": 156,
+        "left": 112,
+        "right": 256,
         "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 84,
+        "left": 122,
+        "right": 184,
         "width": 62,
         "height": 17
       },
@@ -698,9 +698,9 @@
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -714,9 +714,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -762,33 +762,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 524,
         "bottom": 656,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -828,24 +828,24 @@
       "score-display": {
         "top": 8,
         "bottom": 85,
-        "left": 12,
-        "right": 156,
+        "left": 112,
+        "right": 256,
         "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 92,
+        "left": 122,
+        "right": 192,
         "width": 70,
         "height": 17
       },
@@ -951,9 +951,9 @@
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -967,9 +967,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -1015,33 +1015,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 524,
         "bottom": 656,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -1081,24 +1081,24 @@
       "score-display": {
         "top": 8,
         "bottom": 85,
-        "left": 12,
-        "right": 156,
+        "left": 112,
+        "right": 256,
         "width": 144,
         "height": 77
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 84,
+        "left": 122,
+        "right": 184,
         "width": 62,
         "height": 17
       },
@@ -1190,9 +1190,9 @@
       "game-table": {
         "top": 0,
         "bottom": 720,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 720
       },
       "center-area": {
@@ -1206,9 +1206,9 @@
       "table-top": {
         "top": 0,
         "bottom": 58,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 58
       },
       "table-left": {
@@ -1254,33 +1254,33 @@
       "message": {
         "top": 414,
         "bottom": 438,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 24
       },
       "actions-slot": {
         "top": 438,
         "bottom": 486,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 48
       },
       "debug-bar": {
         "top": 530,
         "bottom": 560,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 30
       },
       "hand-container": {
         "top": 568,
         "bottom": 700,
-        "left": 20,
-        "right": 1260,
-        "width": 1240,
+        "left": 120,
+        "right": 1160,
+        "width": 1040,
         "height": 132
       },
       "hand-label": {
@@ -1319,35 +1319,35 @@
       },
       "score-display": {
         "top": 8,
-        "bottom": 111,
-        "left": 12,
-        "right": 156,
+        "bottom": 109,
+        "left": 112,
+        "right": 256,
         "width": 144,
-        "height": 103
+        "height": 101
       },
       "level-box": {
         "top": 12,
         "bottom": 60,
-        "left": 22,
-        "right": 146,
+        "left": 122,
+        "right": 246,
         "width": 124,
         "height": 48
       },
       "score-item": {
         "top": 64,
         "bottom": 81,
-        "left": 22,
-        "right": 96,
+        "left": 122,
+        "right": 196,
         "width": 74,
         "height": 17
       },
       "score-points": {
         "top": 87,
-        "bottom": 107,
-        "left": 22,
-        "right": 84,
-        "width": 62,
-        "height": 20
+        "bottom": 105,
+        "left": 122,
+        "right": 174,
+        "width": 52,
+        "height": 18
       },
       "tablecloth": null,
       "pos-bottom": null,
@@ -1377,9 +1377,9 @@
       "round-result": {
         "top": 486,
         "bottom": 530,
-        "left": 0,
-        "right": 1280,
-        "width": 1280,
+        "left": 100,
+        "right": 1180,
+        "width": 1080,
         "height": 44
       }
     }

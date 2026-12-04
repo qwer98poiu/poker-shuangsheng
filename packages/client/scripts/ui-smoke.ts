@@ -19,7 +19,7 @@
  * Exit codes: 0 all green, 1 any assertion failed.
  */
 import type { Page } from 'playwright-core';
-import { collectSnapshot, ensureServer, killProcessTree, launchBrowser, buildUrl, listOutOfBounds } from './lib/driver.js';
+import { collectSnapshot, ensureServer, killProcessTree, launchBrowser, buildUrl, listOutOfBounds, CANVAS_W, CANVAS_H } from './lib/driver.js';
 import type { UiSnapshot } from './lib/driver.js';
 
 // Optional engine helpers (available after P1) for round-transition prediction.
@@ -53,7 +53,7 @@ function check(name: string, ok: boolean, detail = ''): void {
 // ---------------------------------------------------------------------------
 // per-trick invariants (engine-side, always available)
 
-/** 所有可见元素必须完全在 1280×720 画布内（越界即用户无法点击）。 */
+/** 所有可见元素必须完全在 1080×720 画布内（越界即用户无法点击）。 */
 function assertCanvasBounds(snap: UiSnapshot, round: number): void {
   const fails = listOutOfBounds(snap.elements);
   check(`r${round} all elements within canvas`, fails.length === 0,
@@ -194,7 +194,7 @@ async function runMatch(page: Page, opts: { maxRounds: number; timeoutMs: number
 }
 
 // ---------------------------------------------------------------------------
-// small-viewport check — 窗口 <1280×720 时警告横幅必须出现
+// small-viewport check — 窗口 <1080×720 时警告横幅必须出现
 
 async function runSmallViewportCheck(page: Page, url: string, timeoutMs: number): Promise<void> {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -205,7 +205,8 @@ async function runSmallViewportCheck(page: Page, url: string, timeoutMs: number)
       const warn = snap.elements.find(e => e.testid === 'window-warning');
       check('small viewport: window-warning visible', !!warn && warn.visible,
         warn ? `box=${warn.box.join('x')}@(${warn.box[0]},${warn.box[1]})` : 'window-warning not found');
-      check('small viewport: warning text mentions size', !!warn && warn.text.includes('窗口过小'),
+      check('small viewport: warning text mentions canvas size',
+        !!warn && warn.text.includes('画布') && warn.text.includes(`${CANVAS_W}×${CANVAS_H}`),
         warn ? `text="${warn.text}"` : 'no element');
       // 小窗口下其他元素越界（被画布裁切）是预期的"功能受限"，不视为 bug；
       // 只断言游戏未崩溃（无 errorMessage）
@@ -253,9 +254,9 @@ async function main(): Promise<void> {
       const runs: Fingerprint[] = [];
       const runCount = noFingerprint ? 1 : 2;
       for (let r = 0; r < runCount; r++) {
-        const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+        const page = await browser.newPage({ viewport: { width: CANVAS_W, height: CANVAS_H } });
         await page.goto(buildUrl({ url, seed, auto: true, speed: null }), { waitUntil: 'domcontentloaded' });
-        console.log(`run ${r + 1}/${runCount}: seed=${seed}, max-rounds=${maxRounds}, viewport=1280x720`);
+        console.log(`run ${r + 1}/${runCount}: seed=${seed}, max-rounds=${maxRounds}, viewport=${CANVAS_W}x${CANVAS_H}`);
         const fp = await runMatch(page, { maxRounds, timeoutMs });
         runs.push(fp);
         await page.close();

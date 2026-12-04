@@ -32,7 +32,7 @@ body {
   letter-spacing: 2px;
 }
 
-/* 固定画布 1280×720：大屏绿色桌布铺满视口，内容只用中央画布 */
+/* 固定画布 1080×720（竖版 720×786）：大屏绿色桌布铺满视口，内容只用中央画布 */
 .app-shell {
   position: relative;
   width: 100vw;
@@ -49,7 +49,7 @@ body {
   display: flex;
 }
 
-/* 缩放后的画布占位（尺寸 = 1280s × 720s）：margin auto 在小于视口时双向居中；
+/* 缩放后的画布占位（尺寸 = 画布 w×h × scale）：margin auto 在小于视口时双向居中；
    溢出时 auto margin 归零，滚动位置可达左上角（flex 居中会切掉负方向） */
 .canvas-space {
   margin: auto;
@@ -57,10 +57,11 @@ body {
   overflow: hidden;
 }
 
-/* 画布固定 1280×720，整块等比缩放：transform 不改变内部布局，
-   缩放只影响视觉与命中测试，组件仍按固定像素定位 */
+/* 画布固定尺寸（横版 1080×720 / 竖版 720×786；实际值由 App 内联样式写入），
+   整块等比缩放：transform 不改变内部布局，缩放只影响视觉与命中测试，
+   组件仍按固定像素定位 */
 .game-frame {
-  width: 1280px;
+  width: 1080px;
   height: 720px;
   transform-origin: 0 0;
   overflow: hidden;
@@ -104,7 +105,7 @@ body.canvas-panning {
   background: linear-gradient(135deg, #0a3d24 0%, #1a5c3a 100%);
 }
 
-/* setup panel — 启动页铺满窗口，面板宽度随窗口自适应（不套 1280×720 画布缩放） */
+/* setup panel — 启动页铺满窗口，面板宽度随窗口自适应（不套固定画布缩放） */
 .setup-panel {
   text-align: center;
   padding: 40px;

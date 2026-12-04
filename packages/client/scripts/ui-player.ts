@@ -12,7 +12,7 @@
  *     拖拽终点拾取组），组语义表达不了才落 hint；另有 skipped 页弃竞态快照
  *
  * 每步断言：
- *   - 元素 box 完全在 1280×720 画布内（safeClick 前置 + 快照后验）
+ *   - 元素 box 完全在 1080×720 画布内（safeClick 前置 + 快照后验）
  *   - 状态按预期推进（点击后签名变化，超时 = UI 卡死）
  *   - DOM ↔ 引擎一致（座位张数 label）
  *   - 局转：下一局 level/declarer 与 advanceLevel 预测一致
@@ -31,7 +31,7 @@ import {
 import { aiLeadPlay, aiFollowPlay, aiChooseBottomCards, buildAIContext } from '@poker/ai';
 import {
   collectSnapshot, ensureServer, killProcessTree, launchBrowser, buildUrl,
-  safeClick, listOutOfBounds, type UiSnapshot,
+  safeClick, listOutOfBounds, CANVAS_W, CANVAS_H, type UiSnapshot,
 } from './lib/driver.js';
 import {
   computePlayableIds, computeSelectionMode, computeFollowPlan, detectForcedPairSplit,
@@ -98,7 +98,7 @@ async function waitStateChange(page: Page, sig: string, what: string, timeoutMs:
   throw new Error(`state did not change after "${what}" (was ${sig})`);
 }
 
-/** 所有可见元素必须完全在 1280×720 画布内。 */
+/** 所有可见元素必须完全在 1080×720 画布内。 */
 function assertCanvasBounds(snap: UiSnapshot, round: number): void {
   const fails = listOutOfBounds(snap.elements);
   check(`r${round} all elements within canvas`, fails.length === 0,
@@ -588,7 +588,7 @@ async function main(): Promise<void> {
   try {
     const browser = await launchBrowser();
     try {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+      const page = await browser.newPage({ viewport: { width: CANVAS_W, height: CANVAS_H } });
       page.on('pageerror', (err) => { check('no pageerror', false, err.message); });
       page.on('console', (msg) => {
         // 过滤 vite dev server 的资源 404 噪音（favicon 等），只关注应用运行时错误
@@ -625,7 +625,7 @@ async function main(): Promise<void> {
       await safeClick(page, '[data-testid="setup-debug"]');
       await safeClick(page, '[data-testid="setup-start"]');
 
-      console.error(`ui-player: seed=${seed}, max-rounds=${maxRounds}, viewport=1280x720`);
+      console.error(`ui-player: seed=${seed}, max-rounds=${maxRounds}, viewport=${CANVAS_W}x${CANVAS_H}`);
       await runMatch(page, seed, maxRounds, timeoutMs);
       await page.close();
     } finally {

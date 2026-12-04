@@ -12,8 +12,8 @@
  *   npx tsx scripts/layout-regression.ts --url http://localhost:3000
  *
  * 基线文件（layout-baseline.json）随代码提交；--snapshot 覆盖时先人工确认布局正确。
- * 注意：视图必须 1280×720（游戏画布固定 720 高）；窗口缩小会触发 WindowSizeWarning 但
- * 画布尺寸不变，测量仍有效。
+ * 注意：视图 1280×720（横版画布 1080×720 在其中居中、scale=1；窗口缩小会触发
+ * WindowSizeWarning 但画布尺寸不变，测量仍有效）。
  */
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -111,13 +111,15 @@ const STATES: Record<string, any> = {
     debug: true, matchOver: false, settledTrick: null,
   },
 
-  // 3. 扣底：庄家 25 张，已选 3 张含主牌 → 黄色扣底键 + 主牌警告
+  // 3. 扣底：庄家 33 张（25 张手牌 + 8 张底牌已拿上手，见 gameStore 扣底分支），
+  //    已选 3 张含主牌 → 黄色扣底键 + 主牌警告
   bottom_exchange: {
     players: playersOf([
       ['S-2-0', 'S-2-1', 'S-4-2', 'S-6-3', 'S-8-4', 'S-10-5', 'S-12-6', 'S-14-7',
        'H-3-8', 'H-5-9', 'H-7-10', 'H-9-11', 'H-11-12', 'H-13-13',
        'C-4-14', 'C-6-15', 'C-8-16', 'C-10-17', 'C-12-18', 'C-14-19',
-       'D-5-20', 'D-7-21', 'D-9-22', 'D-11-23', 'D-13-24'],
+       'D-5-20', 'D-7-21', 'D-9-22', 'D-11-23', 'D-13-24',
+       'H-9-25', 'C-3-26', 'D-11-27', 'D-13-28', 'S-5-29', 'H-2-30', 'J-16-31', 'J-15-32'],
       [], [], [],
     ]),
     trumpDeclaration: trump, declarerIndex: 0, attackerPoints: 0,

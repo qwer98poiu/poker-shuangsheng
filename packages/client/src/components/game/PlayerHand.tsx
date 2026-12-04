@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Card } from '@poker/engine';
 import CardFace from '../cards/CardFace.js';
 import type { CanvasLayout } from '../canvasViewport.js';
@@ -6,6 +6,7 @@ import {
   applyGroupClick, applyGroupDragPick, clearSelectionKeepLocked,
   type SelectionMode,
 } from './playable.js';
+import { handOverlap, HAND_CARD_W_MEDIUM, HAND_CARD_W_SMALL } from './handLayout.js';
 
 /**
  * 拖拽框选判定：轨迹矩形是否与本牌的可见（露出）区域相交。
@@ -105,6 +106,18 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
   const dragCandidateRef = useRef<string | null>(null);
   // 组粒度悬停：悬停可选牌时其所在整组一并上浮（free 模式/非交互不生效）
   const [hoverId, setHoverId] = useState<string | null>(null);
+  // 手牌容器宽：牌多到一行放不下时据此收紧重叠（横版 33 张 ≤ 1040）
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => setContainerWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [layout]);
   const hoverGroup = new Set<string>();
   if (hoverId && isActive && isHuman && selectionMode && selectionMode.kind !== 'free'
     && (!playableIds || playableIds.has(hoverId))) {
@@ -112,6 +125,9 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
   }
 
   const cards = useMemo(() => rows.flat(), [rows]);
+  // 最宽一行决定重叠：常态露出 36px；牌多到放不下时收紧（见 handOverlap）
+  const widestRow = rows.reduce((m, row) => Math.max(m, row.length), 0);
+  const overlapPx = handOverlap(widestRow, containerWidth, isHuman ? HAND_CARD_W_MEDIUM : HAND_CARD_W_SMALL);
   const slots = useMemo<CardSlot[]>(() => {
     const out: CardSlot[] = [];
     rows.forEach((row, rowIndex) => {
@@ -195,9 +211,9 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
       if (!card) return;
       if (playableIds && !playableIds.has(card.id)) return; // 灰色不可拖选
       const r = el.getBoundingClientRect();
-      // 只认露出部分：同行下一张盖住右侧 34px；两行时上排下半张被下排盖住
+      // 只认露出部分：同行下一张盖住右侧 overlapPx；两行时上排下半张被下排盖住
       const slot = slots[i];
-      if (isCardCoveredByDrag(x1, y1, x2, y2, r, slot.lastInRow, 34, slot.coveredByLowerRow)) {
+      if (isCardCoveredByDrag(x1, y1, x2, y2, r, slot.lastInRow, overlapPx, slot.coveredByLowerRow)) {
         covered.add(card.id);
       }
     });
@@ -242,7 +258,7 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
       className={`hand-card-wrapper${hoverGroup.has(card.id) ? ' group-lift' : ''}`}
       onMouseEnter={() => setHoverId(card.id)}
       onMouseLeave={() => setHoverId(cur => (cur === card.id ? null : cur))}
-      style={{ marginLeft: colIndex > 0 ? '-34px' : '0', zIndex: colIndex }}
+      style={{ marginLeft: colIndex > 0 ? `-${overlapPx}px` : '0', zIndex: colIndex }}
     >
       <CardFace
         card={card}
@@ -264,7 +280,7 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
   });
 
   return (
-    <div className="player-hand-container" onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp} onMouseLeave={() => handleMouseUp()}>
+    <div className="player-hand-container" ref={containerRef} onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp} onMouseLeave={() => handleMouseUp()}>
       <div className="player-hand-label">
         {playerName} {isActive ? '← 当前' : ''} ({cards.length} 张)
       </div>

@@ -188,9 +188,11 @@ export async function collectSnapshot(page: Page): Promise<UiSnapshot> {
 }
 
 // ---------------------------------------------------------------------------
-// canvas bounds — 固定画布 1280×720，越界即用户无法点击
+// canvas bounds — 固定画布 1080×720（竖版 720×786），越界即用户无法点击。
+// 快照坐标是视口坐标，因此脚本须按画布尺寸开视口（画布铺满、无偏移），
+// 见 ui-dump / ui-smoke / ui-player 的 newPage。
 
-export const CANVAS_W = 1280;
+export const CANVAS_W = 1080;
 export const CANVAS_H = 720;
 
 export interface BoundsFail {
@@ -223,7 +225,7 @@ export function listOutOfBounds(elements: UiSnapshot['elements']): BoundsFail[] 
 
 /**
  * 模拟点击只点画布内坐标：先滚动到元素（滚动容器内的元素滚动到可视），
- * 再断言其滚动后 box 完全在 1280×720 内，最后点击。
+ * 再断言其滚动后 box 完全在 1080×720 内，最后点击。
  * 滚动后仍越界 = 用户点不到，报错。
  */
 export async function safeClick(page: Page, selector: string, opts: { timeout?: number } = {}): Promise<void> {

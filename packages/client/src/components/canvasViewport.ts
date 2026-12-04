@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
 
-/** 横版画布固定尺寸：所有组件必须在此范围内，超出即用户无法点击。 */
-export const CANVAS_W = 1280;
+/**
+ * 横版画布固定尺寸：所有组件必须在此范围内，超出即用户无法点击。
+ * 横向 1080 已容下内容区全部组件（座位卡 140×2 + 桌布 680 + 间距/内边距 60
+ * = 1020，两侧各余 30）；核心区（桌布外框 680 + 玩家1手牌）尺寸不变，
+ * 画布在更宽的窗口里整块居中。
+ */
+export const CANVAS_W = 1080;
 export const CANVAS_H = 720;
 
 export interface CanvasDims {

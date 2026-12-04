@@ -5,7 +5,7 @@ import {
 
 interface WindowSizeWarningProps {
   size: ViewportSize;
-  /** 当前自动选中的画布尺寸（横版 1280×720 / 竖版 720×702）。 */
+  /** 当前自动选中的画布尺寸（横版 1080×720 / 竖版 720×786）。 */
   canvas: CanvasDims;
   orientation: CanvasLayout;
   /** 仅设置阶段显示；进入牌局后加隐藏类淡出（保持挂载以播放过渡）。 */

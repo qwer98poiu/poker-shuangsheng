@@ -39,7 +39,7 @@ interface Args {
   shot: string | null;
   noSpawn: boolean;
   timeoutMs: number;
-  viewport: [number, number]; // 默认画布 1280×720
+  viewport: [number, number]; // 默认画布 1080×720
   resize: [number, number] | null; // 快照前 setViewportSize（验证小窗口警告）
 }
 
@@ -156,7 +156,7 @@ function formatDump(snap: UiSnapshot): string {
     out.push(`  [${e.tag}${e.testid ? ` testid=${e.testid}` : ''}${e.cardId ? ` card=${e.cardId}` : ''} .${e.cls.split(' ').join('.')}] box=${e.box.join('x')}@(${e.box[0]},${e.box[1]}) z=${e.z} text="${e.text}"`);
   }
 
-  // canvas bounds — 所有可见元素必须在 1280×720 画布内
+  // canvas bounds — 所有可见元素必须在 1080×720 画布内
   const fails = listOutOfBounds(snap.elements);
   if (fails.length === 0) {
     out.push(`bounds: OK (${snap.elements.filter(e => e.visible).length} visible)`);

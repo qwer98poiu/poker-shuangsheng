@@ -267,21 +267,25 @@
 }
 
 /* 闲家分牌：一行 5 张，10/K 前 5 后，同档按花色 SHCD。
-   不限高度：分牌超过 3 排时整块向下自然生长，全部可见（不滚动、不截断）；
-   score-display 为 absolute 定位，向下生长只覆盖桌布空区。 */
+   不限高度：分牌超过 3 排时整块向下自然生长，全部可见（不滚动、不截断）。
+   画布收窄到 1080 后桌布块左缘在画布内 200px：分牌卡 28×18、列距 6
+   （一行 164px），信息块右缘 196、分牌右缘 186；满额 24 张 5 行时
+   信息块底边 183，距左侧 P3（AI-4）座位卡顶 216 仍有 33px。 */
 .score-points {
   display: grid;
   grid-template-columns: repeat(5, auto);
-  gap: 1px 8px;
+  gap: 1px 6px;
   margin-top: 4px;
   font-size: 12px;
 }
 
-/* 分牌小卡统一宽度（按最宽的“10♦”留 30px）：5/10/K 与各花色同宽，
-   网格列宽不随牌面文字与花色符号宽度变化 */
+/* 分牌小卡统一宽度 28px（最长“10♦”文字 21.6px + 左右内边距 2 + 边框 1），
+   行高 1.3 → 高 18px；5/10/K 与各花色同宽，列宽不随牌面文字变化 */
 .score-points .score-point {
   box-sizing: border-box;
-  width: 30px;
+  width: 28px;
+  padding: 0 2px;
+  line-height: 1.3;
   text-align: center;
 }
 

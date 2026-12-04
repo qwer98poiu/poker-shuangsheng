@@ -15,6 +15,29 @@ import { detectTractors, isTrump } from '@poker/engine';
 
 export const HAND_ROW_MAX = 18;
 
+/** 手牌常态：中型牌宽 70px、露出步长 36px（重叠 34px）；AI 盖牌小型牌宽 50px。 */
+export const HAND_CARD_W_MEDIUM = 70;
+export const HAND_CARD_W_SMALL = 50;
+export const HAND_OVERLAP = 34;
+
+/**
+ * 单行手牌重叠：常态 34px（露出 36px）；牌多到整行放不下 width 时收紧露出步长，
+ * 保证最宽一行仍落进宽度内（横版 33 张在 1040 内 → 步长 30、整行 1030）。
+ * width 取手牌容器的 clientWidth；牌数 ≤1 时重叠无意义，返回常态值。
+ */
+export function handOverlap(
+  count: number,
+  width: number,
+  cardWidth: number = HAND_CARD_W_MEDIUM,
+  defaultOverlap: number = HAND_OVERLAP,
+): number {
+  if (count < 2 || width <= 0) return defaultOverlap;
+  const baseStep = cardWidth - defaultOverlap;
+  const fitStep = Math.floor((width - cardWidth) / (count - 1));
+  const step = Math.max(1, Math.min(baseStep, fitStep));
+  return cardWidth - step;
+}
+
 export type HandGroupKey = 'trump' | 'S' | 'H' | 'C' | 'D';
 
 export interface HandGroup {

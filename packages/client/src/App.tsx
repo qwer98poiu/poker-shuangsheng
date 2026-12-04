@@ -55,7 +55,7 @@ const App: React.FC = () => {
           <SetupPanel onStart={(aiConfig: boolean[], debug: boolean, autoGrabDealer: boolean) => startGame(aiConfig, debug, autoGrabDealer)} />
         </div>
       ) : (
-        /* 固定画布（横版 1280×720 / 竖版 720×1280）整块等比缩放；
+        /* 固定画布（横版 1080×720 / 竖版 720×786）整块等比缩放；
            0.5× 封底后溢出视口，可滚动/拖拽查看任意部分 */
         <div className="canvas-viewport" ref={viewportRef}>
           <div className="canvas-space" style={{ width: canvas.w * scale, height: canvas.h * scale }}>

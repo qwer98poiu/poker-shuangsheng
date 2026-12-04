@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "a16b91f",
+    "commit": "2977a07",
     "viewport": "720x1280",
-    "generatedAt": "2026-12-04T15:14:13.520Z"
+    "generatedAt": "2026-12-04T16:07:48.111Z"
   },
   "states": {
     "dealing": {
@@ -445,9 +445,9 @@
       "hand-rows": {
         "top": 859,
         "bottom": 1018,
-        "left": 91,
-        "right": 629,
-        "width": 538,
+        "left": 37,
+        "right": 683,
+        "width": 646,
         "height": 159
       },
       "banner": {
@@ -1091,11 +1091,11 @@
       },
       "score-points": {
         "top": 280,
-        "bottom": 300,
+        "bottom": 298,
         "left": 152,
         "right": 226,
         "width": 74,
-        "height": 20
+        "height": 18
       },
       "tablecloth": null,
       "pos-bottom": null,
