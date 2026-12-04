@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "8bff197",
+    "commit": "a16b91f",
     "viewport": "1280x720",
-    "generatedAt": "2026-12-04T13:00:51.899Z"
+    "generatedAt": "2026-12-04T15:14:07.577Z"
   },
   "states": {
     "dealing": {
@@ -668,19 +668,19 @@
       "pos-right-reveal": null,
       "reveal-panel": null,
       "play-btn": {
-        "top": 442,
-        "bottom": 483,
-        "left": 522,
-        "right": 636,
-        "width": 113,
-        "height": 41
+        "top": 441,
+        "bottom": 484,
+        "left": 498,
+        "right": 634,
+        "width": 136,
+        "height": 43
       },
       "review-btn": {
         "top": 441,
         "bottom": 484,
-        "left": 648,
-        "right": 758,
-        "width": 110,
+        "left": 646,
+        "right": 782,
+        "width": 136,
         "height": 43
       },
       "action-warn": {
@@ -928,19 +928,19 @@
       "pos-right-reveal": null,
       "reveal-panel": null,
       "play-btn": {
-        "top": 442,
-        "bottom": 483,
-        "left": 513,
-        "right": 645,
-        "width": 132,
-        "height": 41
+        "top": 441,
+        "bottom": 484,
+        "left": 498,
+        "right": 634,
+        "width": 136,
+        "height": 43
       },
       "review-btn": {
         "top": 441,
         "bottom": 484,
-        "left": 657,
-        "right": 767,
-        "width": 110,
+        "left": 646,
+        "right": 782,
+        "width": 136,
         "height": 43
       },
       "action-warn": null,

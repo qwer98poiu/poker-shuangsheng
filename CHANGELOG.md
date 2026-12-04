@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-04 23:14
+
+### 主按键行与调试行按钮对齐
+
+**问题**：① 扣底/出牌按钮无边框（高 41px），「回看上墩」带 1px 边框（高 43px），同排垂直居中后右边按键上下各凸出 1px；② 两行按键各自居中：主按键行按内容宽度排布，调试行（建议扣底/建议出牌 + 查看底牌）两键紧贴，庄家（调试开启）时第二行的两个键与上方主按键既不同宽也不同心。
+
+**修复**：`.action-btn` 基础样式由 `border: none` 改为 `border: 1px solid transparent`（`.review-btn` 保留黄色边框），两键等高；`.action-bar` 与 `.debug-bar` 共用同一组两列网格（每列 136px、列距 12px），主按键 `justify-self: stretch` 撑满各自列（宽 136px、圆心固定在列中心），调试行两个键在各自列内居中——每个调试键与上方主按键同心；调试行只有单键时跨两列居中。出牌/跟牌文案去掉「张」（与扣底一致），最长文案 `跟牌 (25/25)` 实测 132px，136px 列宽仍放得下。
+
+**验证**：浏览器实测（1280×720）底牌/出牌阶段主按键均为 136×43、圆心 x=566/714；调试行两键圆心同为 566/714（「建议扣底」92px、「查看底牌」74px），单键时圆心 x=640。竖版（720×1280）对应圆心 286/434、单键 360。`layout-regression` 横/竖各 6 阶段重新生成基线并复查通过；相对父提交仅 play-btn（113/132→136、高 +2）与 review-btn（110→136）变化，其余 39 个组件位置不变。
+
+**无新增测试**，引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 239 项 = 2060 项通过。
+
+- **影响文件**：`packages/client/src/components/game/GameTable.css`、`packages/client/src/components/game/ActionBar.tsx`、`packages/client/scripts/layout-baseline.json`、`packages/client/scripts/layout-baseline-portrait.json`
+
 ## 2026-12-04 22:09
 
 ### 横竖版朝向按核心区可显示尺寸选择

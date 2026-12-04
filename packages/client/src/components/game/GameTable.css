@@ -562,19 +562,31 @@
   white-space: nowrap;
 }
 
+/* 两行按键（主按键行 + debug 行）共用同一组两列（每列 136px、列距 12px）：
+   主按键撑满各自列，debug 行的两个键在各自列内居中——于是每个 debug 键
+   与上方主按键同心；两列等宽让 12px 中缝固定在画布中心。
+   列宽要容得下最长主按键文本（跟牌 (25/25) ≈132px，文案已去掉「张」）。 */
 .action-bar {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: 136px 136px;
+  column-gap: 12px;
   align-items: center;
   height: 48px;
   flex-shrink: 0;
   overflow: hidden;
 }
 
+/* stretch（grid 默认）→ 两键宽度恒为 136px；若保持内容宽度，
+   两键圆心会随文本长短偏离列中心，debug 行无法与主按键分别对齐 */
+.action-bar > .action-btn {
+  justify-self: stretch;
+}
+
 .action-btn {
   padding: 10px 24px;
-  border: none;
+  /* 与 .review-btn 的 1px 边框同盒：两键等高，否则纯色按键矮 2px、
+     居中后上下各缩进 1px */
+  border: 1px solid transparent;
   border-radius: 8px;
   font-size: 15px;
   font-weight: bold;
@@ -701,16 +713,28 @@
   pointer-events: none;
 }
 
-/* debug bar — 建议出牌/回看上轮居中；固定 30px */
+/* debug bar — 建议出牌/查看底牌；固定 30px。
+   两个键与主按键行共用同一组两列，各自在列内居中（与主按键同心）；单键跨两列居中 */
 .debug-bar {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: 136px 136px;
+  column-gap: 12px;
   justify-content: center;
   align-items: center;
   height: 30px;
   flex-shrink: 0;
   font-size: 12px;
   overflow: hidden;
+}
+
+.debug-bar > .debug-btn:not(:only-child) {
+  justify-self: center;
+}
+
+.debug-bar > .debug-btn:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
 }
 
 /* 调试菜单 — 游戏画布右上角（absolute 相对 .game-table，展开不覆盖手牌） */

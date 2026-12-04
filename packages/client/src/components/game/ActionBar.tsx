@@ -89,8 +89,8 @@ const ActionBar: React.FC<ActionBarProps> = ({
         onClick={onSubmitPlay}
       >
         {isLeading
-          ? `出牌 (${selectedCards.length} 张)`
-          : `跟牌 (${selectedCards.length}/${gameState.trickPlays[0].cards.length} 张)`}
+          ? `出牌 (${selectedCards.length})`
+          : `跟牌 (${selectedCards.length}/${gameState.trickPlays[0].cards.length})`}
       </button>
       <button
         className="action-btn review-btn"
