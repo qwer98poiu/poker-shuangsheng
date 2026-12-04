@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  CANVAS_W, CANVAS_H, MIN_SCALE, PORTRAIT_CANVAS, LAYOUT_CANVAS,
+  CANVAS_W, CANVAS_H, MIN_SCALE, PORTRAIT_CANVAS, PORTRAIT_CORE_H, LAYOUT_CANVAS,
   chooseLayout, computeCanvasScale, layoutScale, rawFitScale,
 } from '../components/canvasViewport.js';
 
@@ -60,31 +60,43 @@ describe('rawFitScale — 原始缩放比例（不封顶/不封底）', () => {
   });
 });
 
-describe('chooseLayout — 按窗口形状自动选择横/竖版', () => {
-  it('更高 → 竖版，更宽 → 横版，正方形回落横版', () => {
-    expect(chooseLayout(1280, 720, null)).toBe('landscape');
-    expect(chooseLayout(1920, 1080, null)).toBe('landscape');
-    expect(chooseLayout(1024, 768, null)).toBe('landscape');
-    expect(chooseLayout(2000, 1400, null)).toBe('landscape');
-    expect(chooseLayout(720, 1280, null)).toBe('portrait');
-    expect(chooseLayout(390, 844, null)).toBe('portrait');
-    expect(chooseLayout(900, 1200, null)).toBe('portrait');
-    expect(chooseLayout(1400, 2000, null)).toBe('portrait');
-    expect(chooseLayout(1000, 1000, null)).toBe('landscape');
+describe('chooseLayout — 按竖版核心区能否一屏放下选择横/竖版', () => {
+  it('竖版核心区放得下且比横版大 → 竖版', () => {
+    // 1024×768：竖版 1.0（核心 680×662）vs 横版 0.8（544×530）
+    expect(chooseLayout(1024, 768)).toBe('portrait');
+    expect(chooseLayout(1100, 800)).toBe('portrait');
+    expect(chooseLayout(1000, 1000)).toBe('portrait');
+    expect(chooseLayout(720, 720)).toBe('portrait');
+    expect(chooseLayout(720, 1280)).toBe('portrait');
+    expect(chooseLayout(390, 844)).toBe('portrait');
+    // 超宽矮窗口不设额外防护：1280×680 竖版 1.0 vs 横版 0.944
+    expect(chooseLayout(1280, 680)).toBe('portrait');
   });
 
-  it('滞回：高/宽需超过另一侧 5% 才切换', () => {
-    // 1000×1040：高 +4% → 保持横版；1000×1055：高 +5.5% → 切竖版
-    expect(chooseLayout(1000, 1040, 'landscape')).toBe('landscape');
-    expect(chooseLayout(1000, 1055, 'landscape')).toBe('portrait');
-    // 1040×1000：宽 +4% → 保持竖版；1080×1000：宽 +8% → 切横版
-    expect(chooseLayout(1040, 1000, 'portrait')).toBe('portrait');
-    expect(chooseLayout(1080, 1000, 'portrait')).toBe('landscape');
+  it('竖版核心区一屏放不下 → 横版（顶部信息带不参与）', () => {
+    expect(chooseLayout(1024, 662)).toBe('portrait'); // 662 = 核心区高度
+    expect(chooseLayout(1024, 661)).toBe('landscape');
+    expect(chooseLayout(800, 600)).toBe('landscape');
+    expect(chooseLayout(1280, 600)).toBe('landscape');
   });
 
-  it('正方形窗口保持当前朝向', () => {
-    expect(chooseLayout(1000, 1000, 'portrait')).toBe('portrait');
-    expect(chooseLayout(1000, 1000, 'landscape')).toBe('landscape');
+  it('相差 5% 以内按窗口形状，结果与之前的朝向无关', () => {
+    // 1280×700：竖版 1.0 vs 横版 0.972，差 2.9% → 带内，横向窗口选横版
+    expect(chooseLayout(1280, 700)).toBe('landscape');
+    // 1400×2000：两者 1:1，纵向窗口选竖版
+    expect(chooseLayout(1400, 2000)).toBe('portrait');
+    // 1440×900：两者 1:1，横向窗口选横版
+    expect(chooseLayout(1440, 900)).toBe('landscape');
+    // 同一分辨率往返缩放不改变结果：1280×800 横 → 900×800 竖 → 1280×800 仍横
+    expect(chooseLayout(1280, 800)).toBe('landscape');
+    expect(chooseLayout(900, 800)).toBe('portrait');
+    expect(chooseLayout(1280, 800)).toBe('landscape');
+  });
+
+  it('5% 以内按窗口形状：更高竖版、正方形回落横版', () => {
+    expect(chooseLayout(1400, 1400)).toBe('landscape'); // 两者 1:1，正方形
+    expect(chooseLayout(1280, 720)).toBe('landscape');
+    expect(chooseLayout(1920, 1080)).toBe('landscape');
   });
 });
 
@@ -92,5 +104,6 @@ describe('PORTRAIT_CANVAS — 竖版设计尺寸', () => {
   it('宽度 720（18 张一行），高度 786（信息带 + 3 行分牌预留，可超过横版 720）', () => {
     expect(PORTRAIT_CANVAS.w).toBe(720);
     expect(PORTRAIT_CANVAS.h).toBe(786);
+    expect(PORTRAIT_CORE_H).toBe(662);
   });
 });

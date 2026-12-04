@@ -21,6 +21,13 @@ export const LANDSCAPE_CANVAS: CanvasDims = { w: CANVAS_W, h: CANVAS_H };
  */
 export const PORTRAIT_CANVAS: CanvasDims = { w: 720, h: 786 };
 
+/**
+ * 竖版核心区高度（桌布 + 玩家1手牌，两版同尺寸、底部对齐）：
+ * 786 减去顶部信息带 124。朝向选择要求它在竖版缩放下能一屏放下，
+ * 否则竖版首屏看不到完整核心区。
+ */
+export const PORTRAIT_CORE_H = PORTRAIT_CANVAS.h - 124;
+
 export type CanvasLayout = 'landscape' | 'portrait';
 
 export const LAYOUT_CANVAS: Record<CanvasLayout, CanvasDims> = {
@@ -31,7 +38,7 @@ export const LAYOUT_CANVAS: Record<CanvasLayout, CanvasDims> = {
 /** 自动缩小的下限：更小的窗口不再缩，改为滚动/拖拽查看画布任意部分。 */
 export const MIN_SCALE = 0.5;
 
-/** 朝向切换的滞回带宽（5%）：窗口高/宽需超过另一侧 5% 才切换，避免相切点附近抖动。 */
+/** 朝向判据的显著优势门槛（5%）：核心区比例需超过另一侧 5% 才算更大；5% 以内按窗口形状。 */
 export const LAYOUT_SWITCH_MARGIN = 0.05;
 
 /** 等比缩放比例（未封顶/未封底）：仅用于横竖版比较。 */
@@ -63,22 +70,20 @@ export function layoutScale(layout: CanvasLayout, vw: number, vh: number): numbe
 }
 
 /**
- * 自动选择横/竖版画布：按窗口形状——更高选竖版，更宽选横版；正方形回落横版。
- * 不用“缩放比例谁大”判据：竖版只按窗口宽度缩放、高度靠滚动，与横版的
- * 宽高取小比例不可比（比较会几乎恒选竖版）。已有朝向时加
- * LAYOUT_SWITCH_MARGIN 滞回，避免拖动窗口经过相切点时来回重排。
+ * 自动选择横/竖版画布：比“核心区（桌布 + 玩家1手牌）能显示多大”。
+ * 两版核心区同尺寸；竖版只按窗口宽度缩放、核心区贴画布底部，顶部信息带
+ * 允许滚出，所以竖版的核心区比例总是 ≥ 横版。判据实际是：竖版核心区
+ * （PORTRAIT_CORE_H × scale）能一屏放下，且比横版大 LAYOUT_SWITCH_MARGIN
+ * 以上 → 竖版；放不下 → 横版；其余（1:1 平局或 5% 以内）按窗口形状
+ * （更高选竖版，正方形回落横版）。结果只取决于窗口尺寸，与之前的朝向无关。
  */
-export function chooseLayout(
-  vw: number,
-  vh: number,
-  current: CanvasLayout | null,
-): CanvasLayout {
-  if (current === 'landscape') {
-    return vh > vw * (1 + LAYOUT_SWITCH_MARGIN) ? 'portrait' : 'landscape';
-  }
-  if (current === 'portrait') {
-    return vw > vh * (1 + LAYOUT_SWITCH_MARGIN) ? 'landscape' : 'portrait';
-  }
+export function chooseLayout(vw: number, vh: number): CanvasLayout {
+  const landscapeScale = layoutScale('landscape', vw, vh);
+  const portraitScale = layoutScale('portrait', vw, vh);
+  // 竖版核心区一屏放不下（顶部信息带不参与）→ 横版
+  if (PORTRAIT_CORE_H * portraitScale > vh) return 'landscape';
+  if (portraitScale > landscapeScale * (1 + LAYOUT_SWITCH_MARGIN)) return 'portrait';
+  if (landscapeScale > portraitScale * (1 + LAYOUT_SWITCH_MARGIN)) return 'landscape';
   return vh > vw ? 'portrait' : 'landscape';
 }
 

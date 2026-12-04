@@ -16,11 +16,11 @@ const App: React.FC = () => {
   const startGame = useGameStore(s => s.startGame);
   const viewport = useViewportSize();
   const [layout, setLayout] = useState<CanvasLayout>(() =>
-    chooseLayout(window.innerWidth, window.innerHeight, null));
-  // 自动切换横/竖版：防抖 + chooseLayout 内部 5% 滞回，只在跨过临界点时重排
+    chooseLayout(window.innerWidth, window.innerHeight));
+  // 自动切换横/竖版：防抖 + 无历史状态的判据（5% 带内按窗口形状）
   useEffect(() => {
     const t = setTimeout(() => {
-      setLayout(prev => chooseLayout(viewport.w, viewport.h, prev));
+      setLayout(chooseLayout(viewport.w, viewport.h));
     }, LAYOUT_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [viewport.w, viewport.h]);
@@ -30,14 +30,16 @@ const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement>(null);
   // 设置页铺满窗口（不套画布缩放/平移）；进入牌局才挂画布交互
   useCanvasPan(viewportRef, mode !== 'setup');
-  // 0.5× 封底后画布溢出：横向居中；竖版从顶部开始看（高度不够时向下滚动），
-  // 横版维持整块居中（未溢出时 scroll 恒为 0）
+  // 0.5× 封底后画布溢出：横向居中；竖版核心区（桌布 + 手牌）底部对齐，
+  // 高度不够时从底部开始看（顶部信息带在上方、可滚出），横版维持整块居中
+  // （未溢出时 scroll 恒为 0）
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+    const maxTop = el.scrollHeight - el.clientHeight;
     el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
-    el.scrollTop = layout === 'portrait' ? 0 : (el.scrollHeight - el.clientHeight) / 2;
-  }, [scale, layout, mode]);
+    el.scrollTop = layout === 'portrait' ? maxTop : maxTop / 2;
+  }, [scale, layout, mode, viewport.w, viewport.h]);
 
   return (
     <div className="app-shell">
