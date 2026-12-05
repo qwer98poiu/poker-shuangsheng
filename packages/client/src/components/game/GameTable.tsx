@@ -91,6 +91,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     humanReveal, humanPassReveal,
     toggleLastTrickReview, getHint, getBottomHint,
     aiPlayers, teamLevels, matchOver, settledTrick, roundNumber, autoGrabDealer,
+    custody, toggleCustody,
   } = useGameStore();
 
   const [exportCopied, setExportCopied] = useState(false);
@@ -141,6 +142,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
   useEffect(() => {
     const gs = gameState;
     if (!gs || (gs.phase !== GamePhase.Dealing && gs.phase !== GamePhase.Revealing)) return;
+    if (custody) return; // 托管按 AI 语义亮主（含无主），自动抢庄让路
     if (roundNumber !== 0 || !autoGrabDealer) return;
     if (aiPlayers[localPlayerIndex]) return; // 本地为 AI / 观战不代操作
     const hand = gs.players[localPlayerIndex].hand;
@@ -150,13 +152,14 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     // 手牌张数：发牌期间每张新牌都要重评；currentReveal：他人亮/反即重挂
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState?.phase, gameState?.currentReveal, gameState?.players[localPlayerIndex]?.hand.length,
-    roundNumber, autoGrabDealer, aiPlayers, localPlayerIndex]);
+    roundNumber, autoGrabDealer, aiPlayers, localPlayerIndex, custody]);
 
   // 最后一墩自动打出：跟出张数 == 出牌前手牌张数（这墩后手牌清零），
   // 且人类跟出（非领出）→ 停留 1 秒后自动出全部手牌，无需确认。
   useEffect(() => {
     const gs = gameState;
     if (!gs || gs.phase !== GamePhase.Playing) return;
+    if (custody) return; // 托管由 store 统一选牌+出牌
     if (gs.currentPlayerIndex !== localPlayerIndex) return;
     if (gs.trickPlays.length === 0) return; // 领出不自动
     const leadLen = gs.trickPlays[0].cards.length;
@@ -176,7 +179,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     }, 1000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameState, localPlayerIndex, selectedCardIds.length]);
+  }, [gameState, localPlayerIndex, selectedCardIds.length, custody]);
 
   // 新墩重置自动选中标记 + 释放上一墩的锁定（每墩最多自动选中一次）
   useEffect(() => {
@@ -201,7 +204,8 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     const plan = computeFollowPlan(hand, gs.trickPlays, trump, gs.phase);
     if (plan.lockedIds.length === 0) return; // 无必出牌
     autoSelectedRef.current = true;
-    // 自动选中并锁定（不可放下，出牌后释放）
+    // 自动选中并锁定（不可放下，出牌后释放）。托管中同样生效：必出牌先直接选中，
+    // 随后由托管决策的完整选牌覆盖。
     useGameStore.getState().lockCards(plan.lockedIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState, localPlayerIndex, selectedCardIds.length]);
@@ -213,6 +217,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
   useEffect(() => {
     const gs = gameState;
     if (!gs || gs.phase !== GamePhase.Playing) return;
+    if (custody) return; // 托管由 store 统一选牌+出牌
     if (gs.currentPlayerIndex !== localPlayerIndex) return;
     if (gs.trickPlays.length === 0 || gs.trickPlays[0].cards.length !== 1) return; // 仅跟单张
     const trump = gs.trumpDeclaration;
@@ -226,13 +231,14 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
       && st.lockedCardIds.includes(split.selectId)) return;
     st.autoSelectCards([split.selectId]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameState, localPlayerIndex]);
+  }, [gameState, localPlayerIndex, custody]);
 
   // 领出只剩一张：自动选上并锁定（不可放下）但不自动打出——仍由玩家点出牌。
   // 剩一对不算（hand.length !== 1）：两张仍可自由选择拆对或成对领出。
   useEffect(() => {
     const gs = gameState;
     if (!gs || gs.phase !== GamePhase.Playing) return;
+    if (custody) return; // 托管由 store 统一选牌+出牌
     if (gs.currentPlayerIndex !== localPlayerIndex) return;
     if (gs.trickPlays.length > 0) return; // 仅领出（跟单张末墩由自动打分支处理）
     const hand = gs.players[localPlayerIndex].hand;
@@ -242,7 +248,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
       && st.lockedCardIds.includes(hand[0].id)) return;
     st.autoSelectCards([hand[0].id]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameState, localPlayerIndex]);
+  }, [gameState, localPlayerIndex, custody]);
 
   if (!gameState) return null;
 
@@ -293,8 +299,9 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
   // 非自己回合不传（手牌亮色展示，交互由 PlayerHand 内部闸门拦截）
   const myTurnToPlay = gameState.phase === GamePhase.Playing
     && gameState.currentPlayerIndex === localPlayerIndex;
-  // 强制拆对：跟单张可选恰为一对 → 可选域收窄为左张（另一张灰显），选择模式同源收窄
-  const forcedSplit = myTurnToPlay
+  // 强制拆对：跟单张可选恰为一对 → 可选域收窄为左张（另一张灰显），选择模式同源收窄。
+  // 托管中不做人类交互的收窄：两张都是合法牌，AI 选哪张都正常高亮
+  const forcedSplit = myTurnToPlay && !custody
     ? detectForcedPairSplit(
         localPlayer.hand, gameState.trickPlays, gameState.trumpDeclaration, gameState.phase,
       )
@@ -423,9 +430,9 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
             {pills.map(p => (
               <button
                 key={p.suit ?? p.label}
-                className={`reveal-pill${p.available ? '' : ' reveal-pill-off'}`}
+                className={`reveal-pill${p.available && !custody ? '' : ' reveal-pill-off'}`}
                 data-testid={`reveal-btn-${p.suit ?? p.label}`}
-                disabled={!p.available}
+                disabled={!p.available || custody}
                 onClick={() => humanReveal(p.suit)}
               >
                 {/* 胶囊即图标容器：花色符号直接显示在胶囊上（无内部圆圈） */}
@@ -440,12 +447,25 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
         );
       })()}
 
-      {/* 亮主倒计时（"回看上墩"槽位右侧）：3s 静默倒计时，亮/反即重置；
-          绝对定位不参与文档流——任何阶段零布局影响 */}
-      {isRevealing && revealLeft !== null && (
-        <span className="reveal-countdown" data-testid="reveal-countdown">
-          {revealLeft}
-        </span>
+      {/* 右缘操作角（"回看上墩"槽位右侧）：亮主倒计时在上、托管按钮在其下方；
+          整体绝对定位不参与文档流——任何阶段零布局影响。
+          局末结算时托管已自动关闭，不显示按钮 */}
+      {!isSpectator && localPlayer.isHuman && gameState.phase !== GamePhase.RoundEnd && (
+        <div className="action-side">
+          {isRevealing && revealLeft !== null && (
+            <span className="reveal-countdown" data-testid="reveal-countdown">
+              {revealLeft}
+            </span>
+          )}
+          <button
+            className={`custody-btn${custody ? ' custody-on' : ''}`}
+            data-testid="custody-btn"
+            onClick={toggleCustody}
+            title={custody ? '停止托管，恢复手动出牌' : '交给 AI 自动亮主/扣底/出牌（本小局有效）'}
+          >
+            {custody ? '取消托管' : '🤖 托管'}
+          </button>
+        </div>
       )}
 
       {/* action bar — 出牌/扣底主按键（ActionBar 内部按阶段决定渲染：Playing 当前玩家 / BottomExchange 庄家） */}
@@ -458,6 +478,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
           trumpDeclaration={gameState.trumpDeclaration}
           isHuman={localPlayer.isHuman}
           isReviewing={lastTrickReview}
+          custody={custody}
           onSubmitPlay={submitPlay}
           onSubmitBottomExchange={submitBottomExchange}
           onToggleReview={toggleLastTrickReview}
@@ -504,13 +525,13 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
       {(debug || (isDeclarer && localPlayer.isHuman)) && (
         <div className="debug-bar">
           {debug && isPlaying && (
-            <button className="debug-btn" onClick={getHint} data-testid="hint-btn">
-              🤖 建议出牌
+            <button className="debug-btn" onClick={getHint} data-testid="hint-btn" disabled={custody}>
+              💡 建议出牌
             </button>
           )}
           {debug && isBottomExchange && isDeclarer && localPlayer.isHuman && (
-            <button className="debug-btn" onClick={getBottomHint} data-testid="bottom-hint-btn">
-              🤖 建议扣底
+            <button className="debug-btn" onClick={getBottomHint} data-testid="bottom-hint-btn" disabled={custody}>
+              💡 建议扣底
             </button>
           )}
           {isDeclarer && localPlayer.isHuman && (
@@ -640,7 +661,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
             lockedCardIds={lockedCardIds}
             onSelectCard={selectCard}
             onDeselectCard={deselectCard}
-            isActive={isMyTurn && (isPlaying || isBottomExchange)}
+            isActive={isMyTurn && (isPlaying || isBottomExchange) && !custody}
             playerName={localPlayer.name}
             isHuman={localPlayer.isHuman}
             layout={layout}

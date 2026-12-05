@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "2977a07",
+    "commit": "73ad4ee",
     "viewport": "1280x720",
-    "generatedAt": "2026-12-04T16:07:40.919Z"
+    "generatedAt": "2026-12-05T13:57:11.003Z"
   },
   "states": {
     "dealing": {
@@ -85,6 +85,14 @@
         "right": 1180,
         "width": 1080,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 464,
+        "bottom": 486,
+        "left": 916,
+        "right": 980,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 486,
@@ -310,6 +318,14 @@
         "right": 1180,
         "width": 1080,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 464,
+        "bottom": 486,
+        "left": 916,
+        "right": 980,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 486,
@@ -543,6 +559,14 @@
         "width": 1080,
         "height": 48
       },
+      "custody-btn": {
+        "top": 464,
+        "bottom": 486,
+        "left": 916,
+        "right": 980,
+        "width": 64,
+        "height": 22
+      },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
@@ -774,6 +798,14 @@
         "right": 1180,
         "width": 1080,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 464,
+        "bottom": 486,
+        "left": 916,
+        "right": 980,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 486,
@@ -1028,6 +1060,14 @@
         "width": 1080,
         "height": 48
       },
+      "custody-btn": {
+        "top": 464,
+        "bottom": 486,
+        "left": 916,
+        "right": 980,
+        "width": 64,
+        "height": 22
+      },
       "debug-bar": {
         "top": 486,
         "bottom": 516,
@@ -1267,6 +1307,7 @@
         "width": 1080,
         "height": 48
       },
+      "custody-btn": null,
       "debug-bar": {
         "top": 530,
         "bottom": 560,

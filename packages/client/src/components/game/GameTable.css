@@ -547,23 +547,56 @@
   position: relative;
 }
 
-/* 亮主阶段倒计时：只显示剩余秒数，右缘与桌布（.table-center 内的
-   .center-area，max-width 680）对齐——
+/* 右缘操作角：亮主倒计时在上、托管按钮在下，竖排贴 48px 槽位底部。
+   右缘与桌布（.table-center 内的 .center-area，max-width 680）对齐——
    右偏移 = 侧边留白 (100%-1020px)/2 + table-middle 右内边距 20
            + table-right 140 + gap 10，即 calc((100% - 1020px)/2 + 170px)。
-   绝对定位零布局影响；高度与原 chip 一致 */
-.reveal-countdown {
+   绝对定位零布局影响；两枚 chip 合计 24 + 2 + 22 = 48px，正好放进槽位 */
+.action-side {
   position: absolute;
+  top: 0;
   right: calc((100% - 1020px) / 2 + 170px);
-  top: 50%;
-  transform: translateY(-50%);
+  height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 2px;
+  z-index: 10;
+}
+
+/* 亮主阶段倒计时：只显示剩余秒数；高度 24px（行高 20 + 上下内边距 4） */
+.reveal-countdown {
   color: #ffd740;
   background: rgba(0, 0, 0, 0.3);
-  padding: 4px 12px;
+  padding: 2px 12px;
   border-radius: 4px;
   font-size: 14px;
   line-height: 20px;
   white-space: nowrap;
+}
+
+/* AI 托管按钮：与倒计时同锚点、其下方的小 chip；开启时金色高亮 */
+.custody-btn {
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #ccc;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.custody-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.custody-btn.custody-on {
+  background: rgba(255, 215, 0, 0.2);
+  border-color: rgba(255, 215, 0, 0.5);
+  color: #ffd740;
 }
 
 /* 两行按键（主按键行 + debug 行）共用同一组两列（每列 136px、列距 12px）：
@@ -781,6 +814,12 @@
 
 .debug-btn:hover {
   background: rgba(255,255,255,0.1);
+}
+
+/* 托管中：建议出牌/建议扣底灰显不可点（按钮本身仍保留） */
+.debug-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* 调试二级菜单（手牌/记牌器）与文字输出 */
@@ -1028,8 +1067,8 @@
   opacity: 0.85;
 }
 
-/* 亮主倒计时：竖版桌布满宽，右缘固定在画布右上 */
-.game-table.layout-portrait .reveal-countdown {
+/* 右缘操作角：竖版桌布满宽，右缘固定在画布右上 */
+.game-table.layout-portrait .action-side {
   right: 12px;
 }
 

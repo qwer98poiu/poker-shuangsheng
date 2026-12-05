@@ -44,6 +44,33 @@ function playingState(): GameState {
   return { ...base, phase: GamePhase.Playing, trumpDeclaration: { declarerIndex: 0, trumpSuit: null, level: 2 } };
 }
 
+/** 托管用 playing 态：P0 人类领出，四家各有手牌，主 ♠2。 */
+function custodyPlayingState(): GameState {
+  const mk = (name: string, i: number, hand: Card[]): PlayerState =>
+    ({ name, index: i, isHuman: i === 0, hand });
+  const players = [
+    mk('玩家1', 0, [c('S', 3, 0), c('S', 4, 1), c('C', 5, 2)]),
+    mk('AI-2', 1, [c('H', 3, 3), c('H', 4, 4), c('H', 5, 5)]),
+    mk('AI-3', 2, [c('C', 6, 6), c('C', 7, 7), c('C', 8, 8)]),
+    mk('AI-4', 3, [c('D', 6, 9), c('D', 7, 10), c('D', 8, 11)]),
+  ] as [PlayerState, PlayerState, PlayerState, PlayerState];
+  const base = createInitialState(
+    [emptyPlayer('玩家1', 0), emptyPlayer('AI-2', 1), emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3)],
+    0, 2, false,
+  );
+  return {
+    ...base,
+    phase: GamePhase.Playing,
+    currentPlayerIndex: 0,
+    leadPlayerIndex: 0,
+    trickPlays: [],
+    trickHistory: [],
+    players,
+    initialHands: players.map(p => p.hand),
+    trumpDeclaration: { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 },
+  };
+}
+
 /** 合成 round_end 快照的 GameState（庄家 P1、无主、闲家 5 分）。 */
 function roundEndState(attackerPoints: number): GameState {
   const base = createInitialState(
@@ -66,6 +93,7 @@ function makeSnapshot(gameState: GameState, overrides: Partial<Snapshot> = {}): 
     localPlayerIndex: 0,
     aiPlayers: [true, true, true, true],
     debug: false,
+    custody: false,
     roundNumber: 0,
     teamLevels: [2, 2],
     matchOver: false,
@@ -87,6 +115,7 @@ function resetStore(): void {
     message: '',
     errorMessage: null,
     debug: false,
+    custody: false,
     lastTrickReview: false,
     highlightedCards: [],
     settledTrick: null,
@@ -207,7 +236,7 @@ describe('pickSnapshot', () => {
     const snap = pickSnapshot(useGameStore.getState());
     expect(snap).not.toBeNull();
     expect(Object.keys(snap!).sort()).toEqual([
-      'aiPlayers', 'dealingDeck', 'debug', 'gameState', 'localPlayerIndex',
+      'aiPlayers', 'custody', 'dealingDeck', 'debug', 'gameState', 'localPlayerIndex',
       'matchOver', 'message', 'roundNumber', 'settledTrick', 'teamLevels',
     ]);
     expect(snap!.gameState!.phase).toBe(GamePhase.Playing);
@@ -288,6 +317,31 @@ describe('attachPersistence — 防抖保存', () => {
     // 亮主落盘重置冷却：随后的普通变更仍被抑制
     useGameStore.getState().selectCard('d');
     expect(recorded.filter(r => r.init?.method === 'POST')).toHaveLength(2);
+  });
+
+  it('托管切换：绕过节流立即落盘（刷新保持托管）', async () => {
+    useGameStore.setState({
+      mode: 'playing',
+      gameState: custodyPlayingState(),
+      aiPlayers: [false, true, true, true],
+      custody: false,
+    });
+    detach = attachPersistence(useGameStore, { enabled: true });
+
+    // 首次变更立即保存：建立冷却与托管基线
+    useGameStore.getState().selectCard('x');
+    expect(recorded.filter(r => r.init?.method === 'POST')).toHaveLength(1);
+    // 冷却内普通变更被抑制
+    useGameStore.getState().selectCard('y');
+    expect(recorded.filter(r => r.init?.method === 'POST')).toHaveLength(1);
+    // 托管切换：立即落盘，快照 custody=true
+    useGameStore.getState().toggleCustody();
+    const posts = recorded.filter(r => r.init?.method === 'POST');
+    expect(posts).toHaveLength(2);
+    const saved = decodeSnapshot(JSON.parse(posts[1].init!.body as string).data);
+    expect(saved.custody).toBe(true);
+
+    useGameStore.getState().toggleCustody(); // 清理待执行托管动作
   });
 
   it('gate 关闭（?seed=N 且未显式 enabled）→ 零请求', async () => {
@@ -399,6 +453,31 @@ describe('restoreFromServer — 恢复与续链', () => {
     expect(useGameStore.getState().gameState!.phase).toBe(GamePhase.Revealing);
 
     await waitFor(() => useGameStore.getState().gameState!.phase === GamePhase.Playing);
+  });
+
+  it('托管中的 playing 快照：恢复后保持托管并续接选牌→出牌', async () => {
+    useGameStore.setState({
+      mode: 'playing',
+      gameState: custodyPlayingState(),
+      aiPlayers: [false, true, true, true],
+      localPlayerIndex: 0,
+      custody: true,
+      selectedCardIds: [],
+      lockedCardIds: [],
+    });
+    const snap = pickSnapshot(useGameStore.getState())!;
+    expect(snap.custody).toBe(true);
+    resetStore();
+
+    response = envelopeOf(snap);
+    await expect(restoreFromServer(useGameStore)).resolves.toBe(true);
+    expect(useGameStore.getState().custody).toBe(true);
+    // 恢复即开始托管选牌；停留 tick(800) @speed8 = 100ms 后出牌
+    expect(useGameStore.getState().selectedCardIds.length).toBeGreaterThan(0);
+    await advance(50);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(0);
+    await advance(100);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(1);
   });
 
   it('无存档（snapshot:null）返回 false，停留 setup', async () => {

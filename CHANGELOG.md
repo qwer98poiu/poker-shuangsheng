@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-05 21:20
+
+### 新增 AI 托管
+
+**问题**：人类座位在亮主、扣底、出牌阶段都要逐手操作；没有把手牌暂时交给 AI 的入口，离开或只想看牌时无法让 AI 代打本小局。
+
+**修复**：本地人类座位新增「AI 托管」。按钮固定在 `table-actions` 右缘锚点、亮主倒计时下方（两者合计 48px，绝对定位零布局影响），发牌到出牌阶段全程可见；局末结算不显示（此时托管已自动关闭），观战模式不显示。开启后本地座位与 AI 座位同源决策：发牌期逐张评估亮主（含无主；自动抢庄让路），亮主期一次性补评，扣底用 `aiChooseBottomCards` 选 8 张，出牌复用 `aiLeadPlay`/`aiFollowPlay`，执行统一走 `applyAiPlay`（甩牌失败回退/罚分、末墩停留、debug 理由日志与 AI 座位一致）。出牌与扣底先一次性选中 AI 决策的全部牌（同「建议出牌」），停留 0.8s 再落桌；上一家落牌后 0.3s 开始选牌，托管回合约 1.1s。托管中「建议出牌」「建议扣底」「出牌/跟牌/扣底」与亮主胶囊灰显不可点但保留，「回看上墩」「查看底牌」可点；手牌点击关闭，避免覆盖 AI 选牌，但不可出的牌仍按可出集合灰显，跟牌必出牌仍直接选中并锁定（随后由托管决策的完整选牌覆盖）。再次点击「取消托管」清除待执行动作与选牌。小局结束（RoundEnd 终态）自动写回 custody=false，下一局需重新手动开启；局内刷新由快照恢复 custody 并续接当前阶段的托管动作（发牌逐张亮主、亮主期补评、扣底、出牌），切换托管绕过节流立即落盘。
+
+**验证**：浏览器实测 1280×720：亮主阶段倒计时 24px（438..462）在上、托管 chip 22px（464..486）在下，同锚点 916..980，与亮主面板（452..828）、主按键行（498..782）无重叠；无倒计时时 chip 仍在 464..486，debug 行 486..516、手牌顶 524。托管中出牌键与建议键灰显，回看上墩、查看底牌可点；不可出的牌保持灰显，跟牌必出牌（♣5 对子）直接选中；托管座位先选中 AI 决策的牌、0.8s 后落桌；局末结算不显示托管按钮。`layout-regression` 横/竖各 6 阶段重新生成基线：5 个进行中阶段新增 custody-btn（横版 916..980×464..486、竖版 644..708×777..799），局末场景无此元素，其余 41 个组件位移 0。`npm run typecheck` / `npm run test:all` / `npm run build -w packages/client` 全绿。
+
+**新增 7 项测试**（gameStore.test.ts：新增 5 项；persistence.test.ts：新增 2 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 252 项 = 2073 项通过。
+
+- **影响文件**：`packages/client/src/store/gameStore.ts`、`packages/client/src/store/persistence.ts`、`packages/client/src/components/game/GameTable.tsx`、`packages/client/src/components/game/PlayerHand.tsx`、`packages/client/src/components/game/ActionBar.tsx`、`packages/client/src/components/game/GameTable.css`、`packages/client/src/__tests__/gameStore.test.ts`、`packages/client/src/__tests__/persistence.test.ts`、`packages/client/scripts/layout-regression.ts`、`packages/client/scripts/layout-baseline.json`、`packages/client/scripts/layout-baseline-portrait.json`
+
 ## 2026-12-05 15:31
 
 ### 窗口足够大时画布整块放大

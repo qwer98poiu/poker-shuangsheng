@@ -42,6 +42,8 @@ export interface Snapshot {
   localPlayerIndex: number;
   aiPlayers: boolean[];
   debug: boolean;
+  /** AI 托管状态：局内刷新保持不变（小局结束已由 store 复位为 false）。 */
+  custody: boolean;
   roundNumber: number;
   teamLevels: [number, number];
   matchOver: boolean;
@@ -79,6 +81,7 @@ export function pickSnapshot(s: GameStore): Snapshot | null {
     localPlayerIndex: s.localPlayerIndex,
     aiPlayers: [...s.aiPlayers] as [boolean, boolean, boolean, boolean],
     debug: s.debug,
+    custody: s.custody,
     roundNumber: s.roundNumber,
     teamLevels: [...s.teamLevels] as [number, number],
     matchOver: s.matchOver,
@@ -119,6 +122,7 @@ export function attachPersistence(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSaveAt = 0;
   let lastRevealCount = -1; // -1 = 尚无基线
+  let lastCustody: boolean | null = null; // null = 尚无基线
 
   const save = (snap: Snapshot) => {
     doFetch(SAVE_URL, {
@@ -133,6 +137,7 @@ export function attachPersistence(
     if (!snap) {
       latest = null;
       lastRevealCount = -1;
+      lastCustody = null;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -141,11 +146,13 @@ export function attachPersistence(
     }
     latest = snap;
 
-    // 亮主事件：绕过节流立即落盘
+    // 亮主事件 / 托管切换：绕过节流立即落盘——刷新必须看到最新状态
     const revealCount = snap.gameState!.reveals.length;
     const revealChanged = lastRevealCount >= 0 && revealCount !== lastRevealCount;
     lastRevealCount = revealCount;
-    if (revealChanged) {
+    const custodyChanged = lastCustody !== null && snap.custody !== lastCustody;
+    lastCustody = snap.custody;
+    if (revealChanged || custodyChanged) {
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -221,6 +228,7 @@ export async function restoreFromServer(
       localPlayerIndex: snap.localPlayerIndex,
       aiPlayers: snap.aiPlayers,
       debug: snap.debug,
+      custody: snap.custody === true, // 旧快照缺字段 → 未托管
       roundNumber: snap.roundNumber,
       teamLevels: snap.teamLevels,
       matchOver: snap.matchOver,
@@ -246,14 +254,20 @@ export async function restoreFromServer(
       case GamePhase.Revealing:
         if (st.aiPlayers.every(Boolean)) {
           setTimeout(() => store.getState().finalizeRevealAndBottom(), tick(300));
+        } else if (st.custody) {
+          // 人类座位托管：按 AI 语义补一次亮主决策；阶段结束仍由 3s 倒计时负责
+          store.getState().runCustody();
         }
+        break;
+      case GamePhase.BottomExchange:
+        if (st.custody) store.getState().runCustody(); // 托管庄家自动扣底
         break;
       case GamePhase.Playing:
       case GamePhase.RoundEnd:
         store.getState().runAiTurns();
         break;
       default:
-        break; // bottom_exchange 等人类操作
+        break;
     }
     return true;
   } finally {

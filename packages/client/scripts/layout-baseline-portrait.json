@@ -1,8 +1,8 @@
 {
   "meta": {
-    "commit": "2977a07",
+    "commit": "73ad4ee",
     "viewport": "720x1280",
-    "generatedAt": "2026-12-04T16:07:48.111Z"
+    "generatedAt": "2026-12-05T13:57:17.716Z"
   },
   "states": {
     "dealing": {
@@ -43,6 +43,14 @@
         "right": 720,
         "width": 720,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 777,
+        "bottom": 799,
+        "left": 644,
+        "right": 708,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 799,
@@ -226,6 +234,14 @@
         "right": 720,
         "width": 720,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 777,
+        "bottom": 799,
+        "left": 644,
+        "right": 708,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 799,
@@ -417,6 +433,14 @@
         "width": 720,
         "height": 48
       },
+      "custody-btn": {
+        "top": 777,
+        "bottom": 799,
+        "left": 644,
+        "right": 708,
+        "width": 64,
+        "height": 22
+      },
       "debug-bar": {
         "top": 799,
         "bottom": 829,
@@ -606,6 +630,14 @@
         "right": 720,
         "width": 720,
         "height": 48
+      },
+      "custody-btn": {
+        "top": 777,
+        "bottom": 799,
+        "left": 644,
+        "right": 708,
+        "width": 64,
+        "height": 22
       },
       "debug-bar": {
         "top": 799,
@@ -818,6 +850,14 @@
         "width": 720,
         "height": 48
       },
+      "custody-btn": {
+        "top": 777,
+        "bottom": 799,
+        "left": 644,
+        "right": 708,
+        "width": 64,
+        "height": 22
+      },
       "debug-bar": {
         "top": 799,
         "bottom": 829,
@@ -1015,6 +1055,7 @@
         "width": 720,
         "height": 48
       },
+      "custody-btn": null,
       "debug-bar": {
         "top": 799,
         "bottom": 829,

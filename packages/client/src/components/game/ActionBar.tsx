@@ -11,6 +11,8 @@ interface ActionBarProps {
   trumpDeclaration: TrumpDeclaration | null;
   isHuman: boolean;
   isReviewing: boolean;
+  /** AI 托管中：主按键灰显不可点，回看上墩保持可用。 */
+  custody: boolean;
   onSubmitPlay: () => void;
   onSubmitBottomExchange: () => void;
   onToggleReview: () => void;
@@ -30,6 +32,7 @@ const ActionBar: React.FC<ActionBarProps> = ({
   trumpDeclaration,
   isHuman,
   isReviewing,
+  custody,
   onSubmitPlay,
   onSubmitBottomExchange,
   onToggleReview,
@@ -54,7 +57,7 @@ const ActionBar: React.FC<ActionBarProps> = ({
           <button
             className={`action-btn play-btn${trumpCount > 0 ? ' trump-warn-btn' : ''}`}
             data-testid="bottom-confirm"
-            disabled={!canSubmit}
+            disabled={!canSubmit || custody}
             onClick={onSubmitBottomExchange}
           >
             扣底 ({selectedCards.length}/8)
@@ -85,7 +88,7 @@ const ActionBar: React.FC<ActionBarProps> = ({
       <button
         className="action-btn play-btn"
         data-testid="play-btn"
-        disabled={!canSubmit}
+        disabled={!canSubmit || custody}
         onClick={onSubmitPlay}
       >
         {isLeading

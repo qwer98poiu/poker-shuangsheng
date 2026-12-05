@@ -29,6 +29,7 @@ function emptyPlayer(name: string, index: number): PlayerState {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  useGameStore.setState({ custody: false });
 });
 
 afterEach(() => {
@@ -446,5 +447,145 @@ describe('gameStore — 甩牌失败流程（非 debug）', () => {
     expect(useGameStore.getState().gameState?.phase).toBe(GamePhase.Dealing);
     expect(useGameStore.getState().roundNumber).toBe(6);
     expect(useGameStore.getState().failedThrow).toBeNull();
+  });
+});
+
+describe('gameStore — AI 托管', () => {
+  const craftCustodyPlaying = (debug = false): GameState => {
+    const mk = (name: string, i: number, hand: Card[]): PlayerState =>
+      ({ name, index: i, isHuman: i === 0, hand });
+    const players = [
+      mk('玩家1', 0, [c('S', 3, 0), c('S', 4, 1), c('C', 5, 2)]),
+      mk('AI-2', 1, [c('H', 3, 3), c('H', 4, 4), c('H', 5, 5)]),
+      mk('AI-3', 2, [c('C', 6, 6), c('C', 7, 7), c('C', 8, 8)]),
+      mk('AI-4', 3, [c('D', 6, 9), c('D', 7, 10), c('D', 8, 11)]),
+    ] as [PlayerState, PlayerState, PlayerState, PlayerState];
+    const base = createInitialState(
+      [emptyPlayer('玩家1', 0), emptyPlayer('AI-2', 1), emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3)],
+      0, 2, debug,
+    );
+    return {
+      ...base,
+      phase: GamePhase.Playing,
+      currentPlayerIndex: 0,
+      leadPlayerIndex: 0,
+      trickPlays: [],
+      trickHistory: [],
+      players,
+      initialHands: players.map(p => p.hand),
+      trumpDeclaration: { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 },
+    };
+  };
+
+  const setCustodyState = (gs: GameState, debug = false): void => {
+    useGameStore.setState({
+      mode: 'playing',
+      gameState: gs,
+      aiPlayers: [false, true, true, true],
+      localPlayerIndex: 0,
+      selectedCardIds: [],
+      lockedCardIds: [],
+      custody: false,
+      debug,
+      errorMessage: null,
+      failedThrow: null,
+      settledTrick: null,
+      matchOver: false,
+      roundNumber: 0,
+      teamLevels: [2, 2],
+    });
+  };
+
+  it('选牌后停留 0.8s 再出牌；取消托管则不出牌', async () => {
+    setCustodyState(craftCustodyPlaying());
+    useGameStore.getState().toggleCustody();
+    expect(useGameStore.getState().custody).toBe(true);
+    // 一次性选中 AI 决策的全部牌（尚未落桌）
+    expect(useGameStore.getState().selectedCardIds.length).toBeGreaterThan(0);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(0);
+
+    // tick(800) @speed8 = 100ms：未到点不出牌
+    await advance(50);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(0);
+    await advance(100);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(1);
+    expect(useGameStore.getState().selectedCardIds).toEqual([]);
+  });
+
+  it('托管中取消：清掉待执行动作与选牌，回到人类操作', async () => {
+    setCustodyState(craftCustodyPlaying());
+    useGameStore.getState().toggleCustody();
+    expect(useGameStore.getState().selectedCardIds.length).toBeGreaterThan(0);
+    useGameStore.getState().toggleCustody();
+    expect(useGameStore.getState().custody).toBe(false);
+    expect(useGameStore.getState().selectedCardIds).toEqual([]);
+    await advance(500);
+    expect(useGameStore.getState().gameState!.trickPlays).toHaveLength(0);
+    expect(useGameStore.getState().gameState!.currentPlayerIndex).toBe(0);
+  });
+
+  it('托管扣底：先选中 8 张，停留 0.8s 后扣底进入出牌', async () => {
+    const hand = Array.from({ length: 33 }, (_, i) => c(
+      (['S', 'H', 'C', 'D'] as CardSuit[])[i % 4], 2 + (i % 13), 100 + i,
+    ));
+    const players = [
+      { name: '玩家1', index: 0, isHuman: true, hand },
+      emptyPlayer('AI-2', 1), emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3),
+    ] as [PlayerState, PlayerState, PlayerState, PlayerState];
+    const base = createInitialState(
+      [emptyPlayer('玩家1', 0), emptyPlayer('AI-2', 1), emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3)],
+      0, 2, false,
+    );
+    const gs: GameState = {
+      ...base,
+      phase: GamePhase.BottomExchange,
+      currentPlayerIndex: 0,
+      leadPlayerIndex: 0,
+      players,
+      trumpDeclaration: { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 },
+      bottomCards: [],
+    };
+    setCustodyState(gs);
+    useGameStore.getState().toggleCustody();
+    expect(useGameStore.getState().selectedCardIds).toHaveLength(8);
+    expect(useGameStore.getState().gameState!.phase).toBe(GamePhase.BottomExchange);
+
+    await advance(50);
+    expect(useGameStore.getState().gameState!.phase).toBe(GamePhase.BottomExchange);
+    await advance(100);
+    const after = useGameStore.getState().gameState!;
+    expect(after.phase).toBe(GamePhase.Playing);
+    expect(after.players[0].hand).toHaveLength(25);
+    expect(after.bottomCards).toHaveLength(8);
+  });
+
+  it('托管中的出牌理由在 debug 下记入 AI 日志', async () => {
+    setCustodyState(craftCustodyPlaying(true), true);
+    useGameStore.getState().toggleCustody();
+    await advance(100);
+    const reasons = useGameStore.getState().gameState!.aiReasons;
+    expect(reasons.some(r => r.playerIndex === 0)).toBe(true);
+  });
+
+  it('托管后整局自动打完；局末自动关闭，下一局不托管', async () => {
+    useGameStore.getState().startGame([false, true, true, true], false);
+    useGameStore.getState().toggleCustody();
+    expect(useGameStore.getState().custody).toBe(true);
+
+    // seed=42：托管座位发牌期按 AI 语义亮无主（对大王）
+    await waitFor(() => useGameStore.getState().gameState?.phase === 'revealing', 8000);
+    expect(useGameStore.getState().gameState!.currentReveal).toEqual(
+      expect.objectContaining({ playerIndex: 0, suit: null }),
+    );
+    // store 测试没有 GameTable 的 3s 倒计时：模拟到期确认
+    useGameStore.getState().humanPassReveal();
+
+    await waitFor(() => useGameStore.getState().gameState?.phase === 'round_end', 8000);
+    expect(useGameStore.getState().custody).toBe(false);
+
+    // 自动开下一局：托管仍为关闭，发完牌后等待人类
+    await waitFor(() => useGameStore.getState().gameState?.phase === 'revealing', 8000);
+    expect(useGameStore.getState().roundNumber).toBe(1);
+    expect(useGameStore.getState().custody).toBe(false);
   });
 });

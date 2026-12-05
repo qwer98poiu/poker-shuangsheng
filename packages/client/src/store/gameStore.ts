@@ -19,6 +19,22 @@ import { roundEndAdvance } from './roundAdvance.js';
 // Exported for persistence.ts (restore resume delays use the same speed logic).
 export const tick = (ms: number) => Math.max(1, Math.round(ms / devParams.speed));
 
+// ===== AI 托管 =====
+// 同一时刻最多一个待执行的托管动作。custodySeq 是代际 token：取消托管、开局、
+// 小局结束或开始新动作时自增，旧定时器回调发现代际不符即放弃。
+let custodySeq = 0;
+/** 选牌 → 出牌（或扣底）的停留定时器。 */
+let custodyTimer: ReturnType<typeof setTimeout> | null = null;
+/** 上一家落牌 → 托管选牌的前置等待定时器（0.3s，与 AI 的 0.8s 节拍衔接）。 */
+let custodySelectTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 结束当前托管代际：清掉待执行动作，旧回调据此放弃。 */
+const stopCustody = (): void => {
+  custodySeq += 1;
+  if (custodyTimer !== null) { clearTimeout(custodyTimer); custodyTimer = null; }
+  if (custodySelectTimer !== null) { clearTimeout(custodySelectTimer); custodySelectTimer = null; }
+};
+
 export type GameMode = 'setup' | 'playing';
 
 interface StoreState {
@@ -32,6 +48,9 @@ interface StoreState {
   message: string;
   errorMessage: string | null;
   debug: boolean;
+  /** AI 托管：本地人类座位交给 AI 决策（亮主/扣底/出牌），本小局结束自动关闭。
+   *  局内刷新从快照恢复；下一局需重新手动开启。 */
+  custody: boolean;
   lastTrickReview: boolean;
   highlightedCards: string[];
   /** 上一墩结算显示（第四家出牌后保留到下一墩第一张牌出现）。 */
@@ -72,6 +91,22 @@ interface StoreActions {
   getBottomHint: () => void;
   runDealStep: (deck: Card[]) => void;
   finalizeRevealAndBottom: () => void;
+  /** 开/关 AI 托管（本地人类座位）。 */
+  toggleCustody: () => void;
+  /** 按当前阶段执行合适的托管动作（开局/恢复/切换后调用）。 */
+  runCustody: () => void;
+  /** 托管亮主决策：发牌期由 runDealStep 逐张调用，亮主期一次性调用。 */
+  decideCustodyReveal: () => void;
+  /** 托管出牌：先一次性选牌，停留后走与 AI 座位相同的出牌路径。 */
+  beginCustodyTurn: () => void;
+  /** 托管扣底：选中 AI 推荐的 8 张，停留后扣底。 */
+  beginCustodyBottom: () => void;
+  /** 应用托管的出牌决策（与 AI 座位共用的执行路径）。 */
+  applyCustodyPlay: (playerIndex: number, cards: Card[], reason: string, isLeading: boolean) => void;
+  /** 应用任意座位的 AI 出牌决策（AI 座位立即调用，托管座位停留后调用）。 */
+  applyAiPlay: (playerIndex: number, cards: Card[], reason: string, isLeading: boolean) => void;
+  /** 出牌后安排下一手：托管座位 0.3s 后开始选牌，其余按既有 AI 节奏续链。 */
+  scheduleNextTurn: (stateAfter: GameState, opts: { humanJustPlayed: boolean; throwFailed: boolean }) => void;
 }
 
 export type GameStore = StoreState & StoreActions;
@@ -102,6 +137,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   message: '',
   errorMessage: null,
   debug: false,
+  custody: false,
   lastTrickReview: false,
   highlightedCards: [],
   settledTrick: null,
@@ -113,6 +149,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   dealingDeck: null,
 
   startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer = true) => {
+    stopCustody();
     // ?seed=N: deterministic deck (seededShuffle from engine, so the same
     // seed reproduces the same match).
     const seed = devParams.seed;
@@ -133,6 +170,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message: '发牌中...',
       errorMessage: null,
       debug,
+      custody: false,
       lastTrickReview: false,
       highlightedCards: [],
       roundNumber: 0,
@@ -192,10 +230,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const newState: GameState = { ...state, players: newPlayers, dealtCards: newDealt };
 
     // AI reveal check — all four seats, same as CLI (no break: tryReveal
-    // itself applies the strength hierarchy).
+    // itself applies the strength hierarchy). 托管中的本地座位也用同一节奏逐张评估。
+    const { aiPlayers, custody, localPlayerIndex } = get();
     let afterReveal = newState;
     for (const pi of [0, 1, 2, 3]) {
-      if (!get().aiPlayers[pi]) continue;
+      if (!aiPlayers[pi] && !(custody && pi === localPlayerIndex)) continue;
       // aiTryReveal 只在能生效时返回；规则上不可能生效就不调用。
       if (!canRevealOrOverride(
         newPlayers[pi].hand, pi, newState.currentLevel, newState.currentReveal,
@@ -279,6 +318,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         message: '请选择8张手牌扣入底牌',
         dealingDeck: null, // 发牌结束，洗牌堆不再需要（快照随之瘦身）
       });
+      // 托管庄家：进入扣底即由 AI 选 8 张（停留后扣底）
+      if (get().custody) get().beginCustodyBottom();
     }
   },
 
@@ -433,7 +474,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     if (finished) {
       setTimeout(() => {
-        set({ gameState: result.state, message: `本局结束！闲家得分: ${result.state.attackerPoints}` });
+        // 小局结束：托管自动停止（下一局需重新手动开启）
+        stopCustody();
+        set({
+          gameState: result.state,
+          custody: false,
+          message: `本局结束！闲家得分: ${result.state.attackerPoints}`,
+        });
         if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(4000));
       }, tick(800));
       return;
@@ -444,8 +491,109 @@ export const useGameStore = create<GameStore>((set, get) => ({
     setTimeout(() => get().runAiTurns(), tick(result.forcedPlay ? 2000 : 600));
   },
 
+  /** 出牌后安排下一手：托管座位 0.3s 后开始选牌，其余按既有 AI 节奏续链。 */
+  scheduleNextTurn: (stateAfter, opts) => {
+    const st = get();
+    const next = stateAfter.currentPlayerIndex;
+    if (st.custody && !st.aiPlayers[next] && next === st.localPlayerIndex) {
+      if (custodySelectTimer !== null) clearTimeout(custodySelectTimer);
+      custodySelectTimer = setTimeout(() => {
+        custodySelectTimer = null;
+        get().beginCustodyTurn();
+      }, tick(300));
+      return;
+    }
+    setTimeout(() => get().runAiTurns(),
+      tick(opts.throwFailed ? 2000 : (opts.humanJustPlayed ? 600 : 800)));
+  },
+
+  /** 应用任意 AI 出牌决策：AI 座位立即播放，托管座位在选牌停留结束后调用。 */
+  applyAiPlay: (cp, cards, reason, isLeading) => {
+    const { gameState, debug } = get();
+    if (!gameState || gameState.phase !== GamePhase.Playing) return;
+    if (gameState.currentPlayerIndex !== cp) return;
+
+    const player = gameState.players[cp];
+    const result = playCards(gameState, cp, cards);
+    let hadThrowFailure = false;
+    let roundFinal: GameState | null = null; // 末墩终态：先展示出牌落桌，延迟 tick(800) 应用
+    if (result.error) {
+      // fallback: single-card legal play
+      const fb = playCards(gameState, cp, [player.hand[0]]);
+      if (fb.state.phase === GamePhase.RoundEnd) roundFinal = fb.state;
+      set({
+        gameState: roundFinal ? { ...fb.state, phase: GamePhase.Playing } : fb.state,
+        errorMessage: `${result.error}（${reason}）`,
+        settledTrick: settledFrom(gameState, fb.state),
+        // fallback 可能直接结算本墩：结算即清失败回显（清空责任方仍归 store）
+        failedThrow: fb.state.tricksPlayed > gameState.tricksPlayed ? null : get().failedThrow,
+        selectedCardIds: [],
+        lockedCardIds: [],
+      });
+    } else {
+      // 甩牌失败（非 debug）：同人类路径，记录原始尝试牌供桌面回显与提示
+      hadThrowFailure = !!result.forcedPlay;
+      const failed = result.forcedPlay
+        ? buildFailedThrow({
+            playerIndex: cp,
+            playerName: player.name,
+            attempted: cards,
+            forcedPlay: result.forcedPlay,
+            penaltiesBefore: gameState.throwPenalties,
+            penaltiesAfter: result.state.throwPenalties,
+            declarerIndex: gameState.trumpDeclaration!.declarerIndex,
+          })
+        : null;
+      if (result.state.phase === GamePhase.RoundEnd) roundFinal = result.state;
+      set({
+        gameState: roundFinal ? { ...result.state, phase: GamePhase.Playing } : result.state,
+        errorMessage: null,
+        settledTrick: settledFrom(gameState, result.state),
+        // 跟牌保留领出者的失败回显；本墩结算才清零
+        failedThrow: result.state.tricksPlayed > gameState.tricksPlayed
+          ? null
+          : (failed ?? get().failedThrow),
+        selectedCardIds: [],
+        lockedCardIds: [],
+      });
+    }
+
+    // record AI reasoning in debug（托管座位同样记录，便于调试菜单查看）
+    if (debug && get().gameState) {
+      const aiReason: AIReason = {
+        playerIndex: cp,
+        phase: isLeading ? '领出' : '跟牌',
+        decision: cards.map(c => c.id).join(','),
+        reason,
+        cards: cards.map(c => c.id),
+      };
+      const ns = get().gameState!;
+      set({ gameState: { ...ns, aiReasons: [...ns.aiReasons, aiReason] } });
+    }
+
+    if (roundFinal) {
+      // 末家出牌已落桌（中间态以 Playing 相位展示）；停留 tick(800)（与前几家
+      // AI 出牌节奏一致）再应用终态结算底牌。debug 的 aiReasons 附在中间态上，
+      // 此处并入终态避免丢失。小局结束 → 托管自动停止。
+      const finalState: GameState = { ...roundFinal, aiReasons: get().gameState!.aiReasons };
+      setTimeout(() => {
+        stopCustody();
+        set({
+          gameState: finalState,
+          custody: false,
+          message: `本局结束！闲家得分: ${finalState.attackerPoints}`,
+        });
+        if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(4000));
+      }, tick(800));
+      return;
+    }
+
+    set({ message: `${get().gameState?.players[get().gameState!.currentPlayerIndex].name} 出牌` });
+    get().scheduleNextTurn(get().gameState!, { humanJustPlayed: false, throwFailed: hadThrowFailure });
+  },
+
   runAiTurns: () => {
-    const { gameState, aiPlayers, debug } = get();
+    const { gameState, aiPlayers, custody, localPlayerIndex } = get();
     if (!gameState) return;
     if (gameState.phase === GamePhase.Dealing || gameState.phase === GamePhase.Revealing
         || gameState.phase === GamePhase.BottomExchange) return;
@@ -456,9 +604,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     const cp = gameState.currentPlayerIndex;
-    if (!aiPlayers[cp]) {
+    const custodyTurn = custody && !aiPlayers[cp] && cp === localPlayerIndex;
+    if (!aiPlayers[cp] && !custodyTurn) {
       // 轮到人类：清除上一墩结算显示（否则人类领出时一直占位挤压手牌区）
       set({ message: `等待 ${gameState.players[cp].name} 出牌`, settledTrick: null });
+      return;
+    }
+    if (custodyTurn) {
+      // 托管座位与 AI 座位同源决策；先选牌、停留 0.8s 再出牌
+      get().beginCustodyTurn();
       return;
     }
 
@@ -482,75 +636,134 @@ export const useGameStore = create<GameStore>((set, get) => ({
         reason = r.reason;
       }
 
-      const result = playCards(gameState, cp, cards);
-      let hadThrowFailure = false;
-      let roundFinal: GameState | null = null; // 末墩终态：先展示出牌落桌，延迟 tick(800) 应用
-      if (result.error) {
-        // fallback: single-card legal play
-        const fb = playCards(gameState, cp, [player.hand[0]]);
-        if (fb.state.phase === GamePhase.RoundEnd) roundFinal = fb.state;
-        set({
-          gameState: roundFinal ? { ...fb.state, phase: GamePhase.Playing } : fb.state,
-          errorMessage: `${result.error}（${reason}）`,
-          settledTrick: settledFrom(gameState, fb.state),
-          // fallback 可能直接结算本墩：结算即清失败回显（清空责任方仍归 store）
-          failedThrow: fb.state.tricksPlayed > gameState.tricksPlayed ? null : get().failedThrow,
-        });
-      } else {
-        // 甩牌失败（非 debug）：同人类路径，记录原始尝试牌供桌面回显与提示
-        hadThrowFailure = !!result.forcedPlay;
-        const failed = result.forcedPlay
-          ? buildFailedThrow({
-              playerIndex: cp,
-              playerName: player.name,
-              attempted: cards,
-              forcedPlay: result.forcedPlay,
-              penaltiesBefore: gameState.throwPenalties,
-              penaltiesAfter: result.state.throwPenalties,
-              declarerIndex: config.declarerIndex,
-            })
-          : null;
-        if (result.state.phase === GamePhase.RoundEnd) roundFinal = result.state;
-        set({
-          gameState: roundFinal ? { ...result.state, phase: GamePhase.Playing } : result.state,
-          errorMessage: null,
-          settledTrick: settledFrom(gameState, result.state),
-          // 跟牌保留领出者的失败回显；本墩结算才清零
-          failedThrow: result.state.tricksPlayed > gameState.tricksPlayed
-            ? null
-            : (failed ?? get().failedThrow),
-        });
-      }
-
-      // record AI reasoning in debug
-      if (debug && get().gameState) {
-        const aiReason: AIReason = {
-          playerIndex: cp,
-          phase: isLeading ? '领出' : '跟牌',
-          decision: cards.map(c => c.id).join(','),
-          reason,
-          cards: cards.map(c => c.id),
-        };
-        const ns = get().gameState!;
-        set({ gameState: { ...ns, aiReasons: [...ns.aiReasons, aiReason] } });
-      }
-
-      if (roundFinal) {
-        // 末家出牌已落桌（中间态以 Playing 相位展示）；停留 tick(800)（与前几家
-        // AI 出牌节奏一致）再应用终态结算底牌。debug 的 aiReasons 附在中间态上，
-        // 此处并入终态避免丢失。
-        const finalState: GameState = { ...roundFinal, aiReasons: get().gameState!.aiReasons };
-        setTimeout(() => {
-          set({ gameState: finalState, message: `本局结束！闲家得分: ${finalState.attackerPoints}` });
-          if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(4000));
-        }, tick(800));
-        return;
-      }
-
-      set({ message: `${get().gameState?.players[get().gameState!.currentPlayerIndex].name} 出牌` });
-      // 甩牌失败：提示停留 ~2s 再续打
-      setTimeout(() => get().runAiTurns(), tick(hadThrowFailure ? 2000 : 800));
+      get().applyAiPlay(cp, cards, reason, isLeading);
     }
+  },
+
+  // ===== AI 托管 =====
+
+  toggleCustody: () => {
+    const st = get();
+    if (!st.gameState || st.aiPlayers[st.localPlayerIndex]) return;
+    if (st.custody) {
+      stopCustody();
+      const phase = st.gameState.phase;
+      set({
+        custody: false,
+        selectedCardIds: [],
+        lockedCardIds: [],
+        message: phase === GamePhase.Playing
+          && st.gameState.currentPlayerIndex === st.localPlayerIndex
+          ? `等待 ${st.gameState.players[st.localPlayerIndex].name} 出牌`
+          : '已取消托管',
+      });
+      return;
+    }
+    stopCustody();
+    set({ custody: true, selectedCardIds: [], lockedCardIds: [], message: '🤖 托管中…' });
+    get().runCustody();
+  },
+
+  /** 按当前阶段执行合适的托管动作（开启托管 / 刷新恢复后续链）。 */
+  runCustody: () => {
+    const st = get();
+    const gs = st.gameState;
+    if (!st.custody || !gs || st.aiPlayers[st.localPlayerIndex]) return;
+    if (gs.phase === GamePhase.Dealing || gs.phase === GamePhase.Revealing) {
+      get().decideCustodyReveal();
+    } else if (gs.phase === GamePhase.BottomExchange) {
+      get().beginCustodyBottom();
+    } else if (gs.phase === GamePhase.Playing && gs.currentPlayerIndex === st.localPlayerIndex) {
+      get().beginCustodyTurn();
+    }
+  },
+
+  /** 托管亮主：与 AI 座位同语义（能亮/自保/反则亮，无主也亮）。 */
+  decideCustodyReveal: () => {
+    const st = get();
+    const gs = st.gameState;
+    if (!st.custody || !gs || st.aiPlayers[st.localPlayerIndex]) return;
+    if (gs.phase !== GamePhase.Dealing && gs.phase !== GamePhase.Revealing) return;
+    const pi = st.localPlayerIndex;
+    const hand = gs.players[pi].hand;
+    // aiTryReveal 只在能生效时返回；规则上不可能生效就不调用。
+    if (!canRevealOrOverride(hand, pi, gs.currentLevel, gs.currentReveal)) return;
+    const rev = aiTryReveal(hand, hand, pi, gs.currentLevel, gs.currentReveal);
+    if (!rev) return;
+    const revealed = tryReveal(gs, pi, rev.suit);
+    if (revealed.currentReveal === gs.currentReveal && revealed.reveals.length === gs.reveals.length) return;
+    set({
+      gameState: revealed,
+      message: rev.suit
+        ? `🤖 托管亮主: ${suitLabel(rev.suit)}${rankLabel(revealed.currentLevel)}`
+        : '🤖 托管亮主: 无主',
+    });
+  },
+
+  /** 托管出牌：一次性选中 AI 决策的全部牌（同「建议出牌」），停留 0.8s 后出牌。 */
+  beginCustodyTurn: () => {
+    const st = get();
+    const gs = st.gameState;
+    if (!st.custody || !gs || st.aiPlayers[st.localPlayerIndex]) return;
+    if (gs.phase !== GamePhase.Playing || gs.currentPlayerIndex !== st.localPlayerIndex) return;
+    if (custodyTimer !== null) return; // 同一回合已有待执行的托管动作
+    if (custodySelectTimer !== null) { clearTimeout(custodySelectTimer); custodySelectTimer = null; }
+    const cp = st.localPlayerIndex;
+    const player = gs.players[cp];
+    const isLeading = gs.trickPlays.length === 0;
+    const config = buildAIContext(gs, cp);
+    if (!config) return;
+
+    let cards: Card[] = [];
+    let reason = '';
+    if (isLeading) {
+      const r = aiLeadPlay(player.hand, config);
+      cards = r.cards;
+      reason = r.reason;
+    } else {
+      const leadPlay = gs.trickPlays[0];
+      const r = aiFollowPlay(player.hand, leadPlay.cards, leadPlay.leadSuit, config);
+      cards = r.cards;
+      reason = r.reason;
+    }
+
+    custodySeq += 1;
+    const seq = custodySeq;
+    set({ selectedCardIds: cards.map(c => c.id), lockedCardIds: [], message: '🤖 托管中…' });
+    custodyTimer = setTimeout(() => {
+      custodyTimer = null;
+      if (custodySeq !== seq || !get().custody) return;
+      get().applyCustodyPlay(cp, cards, reason, isLeading);
+    }, tick(800));
+  },
+
+  /** 托管扣底：一次性选中 AI 推荐的 8 张，停留 0.8s 后扣底。 */
+  beginCustodyBottom: () => {
+    const st = get();
+    const gs = st.gameState;
+    if (!st.custody || !gs || st.aiPlayers[st.localPlayerIndex]) return;
+    if (gs.phase !== GamePhase.BottomExchange) return;
+    const trump = gs.trumpDeclaration;
+    if (!trump || trump.declarerIndex !== st.localPlayerIndex) return;
+    if (custodyTimer !== null) return;
+    if (custodySelectTimer !== null) { clearTimeout(custodySelectTimer); custodySelectTimer = null; }
+
+    const r = aiChooseBottomCards(gs.players[st.localPlayerIndex].hand, trump);
+    custodySeq += 1;
+    const seq = custodySeq;
+    set({ selectedCardIds: r.discard.map(c => c.id), lockedCardIds: [], message: '🤖 托管中…' });
+    custodyTimer = setTimeout(() => {
+      custodyTimer = null;
+      if (custodySeq !== seq || !get().custody) return;
+      get().submitBottomExchange();
+    }, tick(800));
+  },
+
+  applyCustodyPlay: (playerIndex, cards, reason, isLeading) => {
+    const st = get();
+    if (!st.custody || st.aiPlayers[playerIndex]) return;
+    if (playerIndex !== st.localPlayerIndex) return;
+    get().applyAiPlay(playerIndex, cards, reason, isLeading);
   },
 
   startNewRound: () => {

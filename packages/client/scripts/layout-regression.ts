@@ -204,6 +204,7 @@ const ELEMENTS: [string, string][] = [
   ['seat-right', '.table-right .player-seat'],
   ['message', '.table-message'],
   ['actions-slot', '.table-actions'],
+  ['custody-btn', '[data-testid=custody-btn]'],
   ['debug-bar', '.debug-bar'],
   ['hand-container', '.player-hand-container'],
   ['hand-label', '.player-hand-label'],
@@ -243,7 +244,8 @@ const injectState = (state: any, selected: string[] = []) => page.evaluate(`(fun
   const st = window.__POKER_STORE__;
   st.setState({ gameState: JSON.parse(JSON.stringify(${JSON.stringify(state)})), mode: 'playing',
     localPlayerIndex: 0, selectedCardIds: ${JSON.stringify(selected)}, lockedCardIds: [],
-    aiPlayers: [false,false,false,false], debug: true, matchOver: false, roundNumber: ${state.roundNumber} });
+    aiPlayers: [false,false,false,false], debug: true, matchOver: false,
+    custody: false, roundNumber: ${state.roundNumber} });
 })()`);
 
 const measure = () => page.evaluate(`(function(){

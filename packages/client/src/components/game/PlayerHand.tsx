@@ -265,7 +265,9 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
         size={isHuman ? 'medium' : 'small'}
         selected={selectedIds.includes(card.id)}
         highlighted={highlightedIds.includes(card.id)}
-        disabled={isHuman && isActive && playableIds !== null && !playableIds.has(card.id)}
+        /* 灰显只看可出集合，与交互闸门（isActive）解耦：托管中手牌不可点，
+           但不可出的牌仍要灰显 */
+        disabled={isHuman && playableIds !== null && !playableIds.has(card.id)}
         onClick={() => handleCardClick(card.id)}
         faceDown={!isHuman}
       />
