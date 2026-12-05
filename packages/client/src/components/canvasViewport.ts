@@ -22,7 +22,7 @@ export const LANDSCAPE_CANVAS: CanvasDims = { w: CANVAS_W, h: CANVAS_H };
  * 高 = 786 = 顶部信息带 124（左上信息块：等级框 + 得分 + 预留 3 行分牌）
  *      + 核心区 662（中部 356：桌布块 306 居中，上下各 25；消息 24 + 操作 48
  *      + debug 30 + 手牌 204），核心区与横版同尺寸、底部对齐。
- * 高度只是设计基准，渲染时只按窗口宽度缩放（见 layoutScale），不够高靠纵向滚动。
+ * 高度只是设计基准，渲染时按窗口铺满（见 renderScale），不够高靠纵向滚动。
  */
 export const PORTRAIT_CANVAS: CanvasDims = { w: 720, h: 786 };
 
@@ -64,14 +64,31 @@ export function computeCanvasScale(
 }
 
 /**
- * 指定朝向的渲染缩放：
+ * 指定朝向的名义缩放（朝向判据用，也是放大前的现状比例）：
  * - 竖版只按窗口宽度（高度不参与；不够高时画布纵向溢出、靠滚动查看）；
  * - 横版沿用宽高取小的等比缩放（0.5× 封底、只缩不放）。
+ * 实际渲染用 renderScale（窗口够大时会放大）。
  */
 export function layoutScale(layout: CanvasLayout, vw: number, vh: number): number {
   return layout === 'portrait'
     ? Math.max(MIN_SCALE, Math.min(1, vw / PORTRAIT_CANVAS.w))
     : computeCanvasScale(vw, vh, LANDSCAPE_CANVAS);
+}
+
+/**
+ * 实际渲染缩放：取名义比例（layoutScale，≤1×）与整幅画布铺满比例的较大者。
+ * - 窗口够大 → 整块放大，铺满可用空间；
+ * - 整幅放不下 → 保持名义比例，不因想放大而缩小。
+ * 竖版放大要求整幅画布（含顶部信息带）放得下，因此放大不会让核心区之上的
+ * 信息带露出变少；高度不足 786 的窗口不放大（与改前一致，信息带靠滚动）。
+ * 朝向判据仍用 layoutScale，不受本函数影响。
+ */
+export function renderScale(layout: CanvasLayout, vw: number, vh: number): number {
+  return Math.max(
+    MIN_SCALE,
+    layoutScale(layout, vw, vh),
+    rawFitScale(vw, vh, LAYOUT_CANVAS[layout]),
+  );
 }
 
 /**

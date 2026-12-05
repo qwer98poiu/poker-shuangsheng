@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-05 15:31
+
+### 窗口足够大时画布整块放大
+
+**问题**：画布缩放封顶 1×（只缩不放），1280×800、1920×1080 等大窗口下画布两侧留白，界面不随可用空间变大。
+
+**修复**：新增 `renderScale`：取名义比例（`layoutScale`，≤1×）与整幅画布铺满比例的较大者。窗口够大时整块放大；整幅放不下时保持现状，不因想放大而缩小。竖版放大要求整幅画布（含顶部信息带）放得下（786×scale ≤ 窗口高），因此放大不会让核心区之上的信息带露出变少；高度不足 786 的窗口不放大，与改前一致。朝向判据不变，仍用名义 ≤1× 比例。`App` 渲染与 `WindowSizeWarning` 的百分比改用 `renderScale`；`canvas-space` 尺寸取整，避免恰好铺满时出现 1px 滚动条。
+
+**验证**：浏览器实测 1620×1080 → 横版 1.5×（画布 1620×1080 铺满）、1920×1080 → 横版 1.5×（居中，两侧各 150）、900×900 → 竖版 1.145×（整幅 824×900，顶部信息带完整、无滚动）、1000×1200 → 竖版 1.389×（整幅 1000×1092、无滚动）、1024×768 → 竖版 1×（整幅高 786 > 768，保持 18px 滚动，与改前一致）、720×1280 → 竖版 1×；Chrome 在 1.5×/2×、DPR1/2 下文字、牌面与 emoji 均由浏览器按缩放后尺寸重新栅格化，清晰无位图放大模糊；`layout-regression` 横/竖两个基线视口仍为 1×、复查通过；`npm run typecheck` / `npm run test:all` / `npm run build -w packages/client` / `ui-smoke` 全绿。
+
+**新增 3 项测试**（canvasScale.test.ts：新增 3 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 245 项 = 2066 项通过。
+
+- **影响文件**：`packages/client/src/components/canvasViewport.ts`、`packages/client/src/App.tsx`、`packages/client/src/components/WindowSizeWarning.tsx`、`packages/client/src/__tests__/canvasScale.test.ts`
+
 ## 2026-12-04 23:57
 
 ### 横版画布收窄到 1080×720

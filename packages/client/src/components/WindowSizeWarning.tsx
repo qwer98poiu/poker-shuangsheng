@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  layoutScale, type CanvasDims, type CanvasLayout, type ViewportSize,
+  renderScale, type CanvasDims, type CanvasLayout, type ViewportSize,
 } from './canvasViewport.js';
 
 interface WindowSizeWarningProps {
@@ -20,7 +20,7 @@ const WindowSizeWarning: React.FC<WindowSizeWarningProps> = ({
     ? size.w < canvas.w
     : size.w < canvas.w || size.h < canvas.h;
   const show = visible && tooSmall;
-  const pct = Math.round(layoutScale(orientation, size.w, size.h) * 100);
+  const pct = Math.round(renderScale(orientation, size.w, size.h) * 100);
   const label = orientation === 'portrait' ? '竖版' : '横版';
 
   return (

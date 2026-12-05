@@ -4,7 +4,7 @@ import SetupPanel from './components/game/SetupPanel.js';
 import GameTable from './components/game/GameTable.js';
 import WindowSizeWarning from './components/WindowSizeWarning.js';
 import {
-  LAYOUT_CANVAS, chooseLayout, layoutScale, useCanvasPan, useViewportSize,
+  LAYOUT_CANVAS, chooseLayout, renderScale, useCanvasPan, useViewportSize,
   type CanvasLayout,
 } from './components/canvasViewport.js';
 
@@ -25,8 +25,8 @@ const App: React.FC = () => {
     return () => clearTimeout(t);
   }, [viewport.w, viewport.h]);
   const canvas = LAYOUT_CANVAS[layout];
-  // 竖版只按窗口宽度缩放；横版宽高取小。
-  const scale = layoutScale(layout, viewport.w, viewport.h);
+  // 窗口够大时整块放大；竖版放大要求整幅画布放得下（见 renderScale）。
+  const scale = renderScale(layout, viewport.w, viewport.h);
   const viewportRef = useRef<HTMLDivElement>(null);
   // 设置页铺满窗口（不套画布缩放/平移）；进入牌局才挂画布交互
   useCanvasPan(viewportRef, mode !== 'setup');
@@ -58,7 +58,7 @@ const App: React.FC = () => {
         /* 固定画布（横版 1080×720 / 竖版 720×786）整块等比缩放；
            0.5× 封底后溢出视口，可滚动/拖拽查看任意部分 */
         <div className="canvas-viewport" ref={viewportRef}>
-          <div className="canvas-space" style={{ width: canvas.w * scale, height: canvas.h * scale }}>
+          <div className="canvas-space" style={{ width: Math.round(canvas.w * scale), height: Math.round(canvas.h * scale) }}>
             <div
               className={`game-frame layout-${layout}`}
               style={{ width: canvas.w, height: canvas.h, transform: `scale(${scale})` }}

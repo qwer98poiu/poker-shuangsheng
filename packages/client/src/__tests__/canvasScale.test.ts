@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   CANVAS_W, CANVAS_H, MIN_SCALE, PORTRAIT_CANVAS, PORTRAIT_CORE_H, LAYOUT_CANVAS,
-  chooseLayout, computeCanvasScale, layoutScale, rawFitScale,
+  chooseLayout, computeCanvasScale, layoutScale, rawFitScale, renderScale,
+  type CanvasLayout,
 } from '../components/canvasViewport.js';
 
 describe('computeCanvasScale — 横版画布等比缩放', () => {
@@ -51,6 +52,39 @@ describe('layoutScale — 竖版只按窗口宽度缩放', () => {
     expect(layoutScale('landscape', 960, 540)).toBe(0.75);
     expect(layoutScale('landscape', 2000, 540)).toBe(0.75);
     expect(layoutScale('landscape', 1280, 720)).toBe(1);
+  });
+});
+
+describe('renderScale — 窗口够大时整块放大', () => {
+  it('横版按整幅铺满放大，宽或高恰好的窗口不放大', () => {
+    expect(renderScale('landscape', 1280, 720)).toBe(1); // 高恰好用满
+    expect(renderScale('landscape', 1620, 1080)).toBe(1.5);
+    expect(renderScale('landscape', 2560, 1440)).toBe(2);
+    expect(renderScale('landscape', 960, 540)).toBe(0.75); // 小窗口仍缩
+  });
+
+  it('竖版只有整幅画布放得下才放大；放不下时保持现状', () => {
+    expect(renderScale('portrait', 1000, 1200)).toBe(1000 / 720); // 整幅 1000×1092
+    expect(renderScale('portrait', 900, 900)).toBe(900 / 786);   // 高度是约束
+    expect(renderScale('portrait', 720, 1280)).toBe(1);          // 宽恰好用满
+    expect(renderScale('portrait', 1024, 768)).toBe(1);          // 整幅高 786 > 768
+    expect(renderScale('portrait', 1000, 700)).toBe(1);
+  });
+
+  it('不小于名义比例；放大后整幅画布仍放得下', () => {
+    const cases: [CanvasLayout, number, number][] = [
+      ['landscape', 1620, 1080], ['landscape', 2560, 1440], ['landscape', 1280, 720],
+      ['portrait', 1000, 1200], ['portrait', 900, 900], ['portrait', 1024, 768],
+    ];
+    for (const [layout, vw, vh] of cases) {
+      const s = renderScale(layout, vw, vh);
+      expect(s).toBeGreaterThanOrEqual(layoutScale(layout, vw, vh));
+      if (s > 1) {
+        const canvas = LAYOUT_CANVAS[layout];
+        expect(canvas.w * s).toBeLessThanOrEqual(vw + 1e-6);
+        expect(canvas.h * s).toBeLessThanOrEqual(vh + 1e-6);
+      }
+    }
   });
 });
 
