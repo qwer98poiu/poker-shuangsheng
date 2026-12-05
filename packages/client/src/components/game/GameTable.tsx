@@ -88,7 +88,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     message, errorMessage, failedThrow, lastTrickReview, highlightedCards, lockedCardIds,
     selectCard, deselectCard,
     submitPlay, submitBottomExchange,
-    humanReveal, humanPassReveal,
+    humanReveal, humanPassReveal, startGame, quitGame,
     toggleLastTrickReview, getHint, getBottomHint,
     aiPlayers, teamLevels, matchOver, settledTrick, roundNumber, autoGrabDealer,
     custody, toggleCustody,
@@ -96,6 +96,8 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
 
   const [exportCopied, setExportCopied] = useState(false);
   const [showBottomView, setShowBottomView] = useState(false);
+  /** 退出当前游戏的二次确认：首点提示数据将清空，5 秒内再点才退出。 */
+  const [confirmQuit, setConfirmQuit] = useState(false);
   /** 亮主阶段剩余秒数（null = 不显示）：3 秒静默倒计时，亮/反即重置。 */
   const [revealLeft, setRevealLeft] = useState<number | null>(null);
 
@@ -105,6 +107,27 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     const t = setTimeout(() => setShowBottomView(false), 5000);
     return () => clearTimeout(t);
   }, [showBottomView]);
+
+  // 退出确认：5 秒内未再点自动复位；整场结束（matchOver）时复位——
+  // 局末按钮变为「开始新游戏」，单击直接重开，不再需要二次确认。
+  useEffect(() => {
+    if (!confirmQuit) return;
+    const t = setTimeout(() => setConfirmQuit(false), 5000);
+    return () => clearTimeout(t);
+  }, [confirmQuit]);
+  useEffect(() => { setConfirmQuit(false); }, [matchOver]);
+
+  /** 右上角常驻按钮：局中二次确认退出到设置界面；整场结束后直接开新局。 */
+  const onGameControl = () => {
+    if (matchOver) {
+      setConfirmQuit(false);
+      startGame(aiPlayers, debug, autoGrabDealer);
+      return;
+    }
+    if (!confirmQuit) { setConfirmQuit(true); return; }
+    setConfirmQuit(false);
+    quitGame();
+  };
   // 每墩重置：唯一可出自动选中只发生一次，用户清空后不再自动
   const autoSelectedRef = useRef(false);
 
@@ -558,8 +581,10 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
         </div>
       )}
 
-      {/* 调试菜单 — 右上角（absolute，展开不覆盖手牌） */}
-      {debug && (
+      {/* 右上角常驻控制（absolute，零布局影响）：调试在上、退出/重开在下。
+          调试关闭时只显示退出按钮；整场结束后按钮变「开始新游戏」。 */}
+      <div className="top-right-controls">
+        {debug && (
         <details
           className="debug-menu"
           data-testid="debug-menu"
@@ -642,7 +667,21 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
             )}
           </div>
         </details>
-      )}
+        )}
+
+        <button
+          className={`game-control-btn${!matchOver && confirmQuit ? ' confirm' : ''}${matchOver ? ' restart' : ''}`}
+          data-testid="game-control-btn"
+          onClick={onGameControl}
+          title={matchOver ? '从等级 2 重新开始' : '结束当前对局并回到设置界面'}
+        >
+          {matchOver
+            ? '🔄 开始新游戏'
+            : confirmQuit
+              ? '⚠ 确认退出？当前对局数据将清空'
+              : '🚪 退出当前游戏'}
+        </button>
+      </div>
 
       {/* spectator banner */}
       {isSpectator && (

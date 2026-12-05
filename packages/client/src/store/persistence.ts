@@ -109,7 +109,9 @@ async function loadSnapshot(fetchImpl: typeof fetch): Promise<Snapshot> {
  * 例外：亮主事件（reveals 数量变化）绕过冷却立即落盘——发牌中刷新若回退掉
  * 人类玩家的亮主将无法通过重放恢复（runDealStep 只重放 AI 座位的自动亮主）。
  * pickSnapshot 为 null（未开局/无牌堆的发牌）时取消挂起保存并直接 return：
- * 绝不能 POST {snapshot:null} 清槽。返回退订函数。POST 失败静默——持久化永不干扰对局。
+ * 绝不能 POST {snapshot:null} 清槽。唯一例外是「退出当前游戏」（mode 由
+ * playing 变 setup）：此时显式 DELETE 清槽——否则刷新会恢复已退出的对局。
+ * 返回退订函数。POST/DELETE 失败静默——持久化永不干扰对局。
  */
 export function attachPersistence(
   store: GameStoreApi,
@@ -123,6 +125,7 @@ export function attachPersistence(
   let lastSaveAt = 0;
   let lastRevealCount = -1; // -1 = 尚无基线
   let lastCustody: boolean | null = null; // null = 尚无基线
+  let lastMode: GameStore['mode'] = store.getState().mode;
 
   const save = (snap: Snapshot) => {
     doFetch(SAVE_URL, {
@@ -132,7 +135,13 @@ export function attachPersistence(
     }).catch(() => {});
   };
 
+  const clearRemote = () => {
+    doFetch(SAVE_URL, { method: 'DELETE' }).catch(() => {});
+  };
+
   const unsubscribe = store.subscribe(state => {
+    const wasPlaying = lastMode === 'playing';
+    lastMode = state.mode;
     const snap = pickSnapshot(state);
     if (!snap) {
       latest = null;
@@ -142,6 +151,8 @@ export function attachPersistence(
         clearTimeout(timer);
         timer = null;
       }
+      // 退出当前游戏：playing → setup。初始 setup / 发牌缺洗牌堆等瞬态 null 不清槽。
+      if (wasPlaying && state.mode === 'setup') clearRemote();
       return;
     }
     latest = snap;
@@ -253,7 +264,10 @@ export async function restoreFromServer(
         break;
       case GamePhase.Revealing:
         if (st.aiPlayers.every(Boolean)) {
-          setTimeout(() => store.getState().finalizeRevealAndBottom(), tick(300));
+          const gen = st.generation;
+          setTimeout(() => {
+            if (store.getState().generation === gen) store.getState().finalizeRevealAndBottom();
+          }, tick(300));
         } else if (st.custody) {
           // 人类座位托管：按 AI 语义补一次亮主决策；阶段结束仍由 3s 倒计时负责
           store.getState().runCustody();

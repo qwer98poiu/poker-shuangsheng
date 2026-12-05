@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 
 interface SetupPanelProps {
+  /** 退出当前游戏回到设置界面时，以本局设置作为初值（首次进入为默认值）。 */
+  initialAiConfig: boolean[];
+  initialDebug: boolean;
+  initialAutoGrabDealer: boolean;
   onStart: (aiConfig: boolean[], debug: boolean, autoGrabDealer: boolean) => void;
 }
 
-const SetupPanel: React.FC<SetupPanelProps> = ({ onStart }) => {
-  const [aiConfig, setAiConfig] = useState<boolean[]>([false, true, true, true]);
-  const [debug, setDebug] = useState(false);
-  const [autoGrabDealer, setAutoGrabDealer] = useState(true);
+const SetupPanel: React.FC<SetupPanelProps> = ({
+  initialAiConfig, initialDebug, initialAutoGrabDealer, onStart,
+}) => {
+  const [aiConfig, setAiConfig] = useState<boolean[]>(() => [...initialAiConfig]);
+  const [debug, setDebug] = useState(initialDebug);
+  const [autoGrabDealer, setAutoGrabDealer] = useState(initialAutoGrabDealer);
 
   const toggleAi = (index: number) => {
     // Only seat 0 (南, the human player) can toggle; seats 1-3 stay AI.

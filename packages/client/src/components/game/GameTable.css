@@ -774,16 +774,55 @@
   justify-self: center;
 }
 
-/* 调试菜单 — 游戏画布右上角（absolute 相对 .game-table，展开不覆盖手牌） */
-.debug-menu {
+/* 右上角常驻控制：调试菜单在上、退出/重开按钮在下，上下排列、右对齐。
+   绝对定位于 .game-table（零布局影响）；调试关闭时只显示按钮。 */
+.top-right-controls {
   position: absolute;
-  right: 12px;
   top: 8px;
+  right: 12px;
   z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+/* 调试菜单（不再自行定位，交给 .top-right-controls 排列） */
+.debug-menu {
   background: rgba(0, 0, 0, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   padding: 4px 10px;
+}
+
+/* 常驻的退出/重开一级按钮：中局「退出当前游戏」，整场结束变「开始新游戏」 */
+.game-control-btn {
+  padding: 4px 14px;
+  border: 1px solid rgba(255, 215, 0, 0.45);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffd740;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.game-control-btn:hover {
+  background: rgba(255, 215, 0, 0.18);
+}
+
+/* 首点后的二次确认态：警示当前对局数据将清空 */
+.game-control-btn.confirm {
+  border-color: rgba(255, 82, 82, 0.8);
+  background: rgba(255, 82, 82, 0.2);
+  color: #ff8a80;
+}
+
+/* 整场结束后：开始新游戏（金色高亮，单击直接重开） */
+.game-control-btn.restart {
+  border-color: rgba(255, 215, 0, 0.7);
+  background: rgba(255, 215, 0, 0.2);
 }
 
 .debug-menu summary {

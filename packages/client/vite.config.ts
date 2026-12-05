@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
  * Dev-only: dev server 内存里保留一份最新牌局快照（单槽，进程退出即消失）。
  * GET  /__poker-game-state -> {version, savedAt, data: string|null}
  * POST /__poker-game-state -> 覆盖槽（{version, data}）
+ * DELETE /__poker-game-state -> 清空槽（退出当前游戏时调用，避免刷新复活旧局）
  * data 为快照 JSON 的 base64 编码——URL/F12 里看不到明文手牌（防普通用户
  * 手滑剧透的混淆；base64 是编码不是加密）。服务器解码做最小校验后原样
  * 存字符串，不理解内容。仅同源 localhost 可达（无 CORS）。
@@ -29,6 +30,14 @@ function gameStatePersist(): Plugin {
             savedAt,
             data: slotBody?.data ?? null,
           }));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          slot = null;
+          savedAt = null;
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end('{"ok":true}');
           return;
         }
         if (req.method === 'POST') {

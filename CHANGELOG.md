@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-05 22:38
+
+### 新增「退出当前游戏」与「开始新游戏」：右上角常驻按钮
+
+**问题**：对局中没有回到设置界面的入口，且 dev server 的单槽快照会在刷新时恢复当前局；整场结束后也没有开新局的按钮，刷新只会回到终局画面。此前只有调试菜单里的临时重开实现，没有上线。
+
+**修复**：右上角新增常驻一级按钮，调试菜单在上、按钮在下（绝对定位零布局影响；调试关闭时按钮独占右上角）。对局中显示「🚪 退出当前游戏」：首点变为「⚠ 确认退出？当前对局数据将清空」，5 秒内再点执行 `quitGame()`；5 秒未确认或整场结束（`matchOver`）时自动复位。`quitGame()` 停止 AI 托管、对局代际号 +1（作废全部延迟链：发牌、AI 出牌、墩结算、局末续局、托管选牌、恢复续链）、清空牌局/等级/局数并 `mode='setup'`；AI 配置、调试、自动抢庄保留，设置面板以本局设置为初值。persistence 检测到 `playing → setup` 时向 dev server 发 DELETE 清空单槽快照，退出后刷新不会复活旧局。整场结束后按钮变「🔄 开始新游戏」，单击用本局设置从等级 2 重开、停留牌局视图，不再提示。代际守卫经变异验证：移除 `later()` 的 generation 判断后，「退出后立即开新局」测试失败（牌堆只剩 78 张唯一牌）。
+
+**验证**：`npm run typecheck` / `npm run test:all` / `npm run build -w packages/client` 全绿；`layout-regression` 横版与竖版 6 个阶段全部组件 ≤1px 位移（新按钮为绝对定位覆盖层，不计入基线）；Chrome 1280×720 E2E：按钮文案/二次确认/5 秒复位正确，二次点击回设置且调试开关保留，DELETE 清槽后刷新仍在设置界面，非调试模式按钮仍可见，注入 `matchOver` 后变「开始新游戏」且单击从等级 2 重开，无页面错误。
+
+**新增 4 项测试**（gameStore.test.ts：新增 2 项；persistence.test.ts：新增 2 项），引擎 291 项 + ai 1178 项 + arena 265 项 + CLI 87 项 + client 256 项 = 2077 项通过。
+
+- **影响文件**：`packages/client/src/store/gameStore.ts`、`packages/client/src/store/persistence.ts`、`packages/client/src/components/game/GameTable.tsx`、`packages/client/src/components/game/GameTable.css`、`packages/client/src/components/game/SetupPanel.tsx`、`packages/client/src/App.tsx`、`packages/client/vite.config.ts`、`packages/client/src/__tests__/gameStore.test.ts`、`packages/client/src/__tests__/persistence.test.ts`
+
 ## 2026-12-05 21:20
 
 ### 新增 AI 托管

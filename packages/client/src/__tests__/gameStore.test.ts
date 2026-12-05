@@ -589,3 +589,79 @@ describe('gameStore — AI 托管', () => {
     expect(useGameStore.getState().custody).toBe(false);
   });
 });
+
+describe('gameStore — 退出当前游戏 / 整场后重开', () => {
+  afterEach(() => { mockDev.seed = 42; });
+
+  it('退出作废旧发牌链：随后开新局，牌堆纯净且从等级 2 开始', async () => {
+    const gen0 = useGameStore.getState().generation;
+    useGameStore.getState().startGame([false, true, true, true], false);
+    expect(useGameStore.getState().generation).toBe(gen0 + 1);
+    await advance(500); // 旧局发到一半
+    useGameStore.getState().toggleCustody(); // 退出也要停掉托管
+    expect(useGameStore.getState().custody).toBe(true);
+
+    useGameStore.getState().quitGame();
+    const quit = useGameStore.getState();
+    expect(quit.mode).toBe('setup');
+    expect(quit.gameState).toBeNull();
+    expect(quit.generation).toBe(gen0 + 2);
+    expect(quit.custody).toBe(false);
+    expect(quit.dealingDeck).toBeNull();
+    expect(quit.roundNumber).toBe(0);
+    expect(quit.teamLevels).toEqual([2, 2]);
+
+    // 退出后立刻开新局：旧局定时器此时仍挂着，若无代际守卫会把牌落进新局
+    mockDev.seed = 43;
+    useGameStore.getState().startGame([false, true, true, true], false);
+    expect(useGameStore.getState().generation).toBe(gen0 + 3);
+    await advance(16000); // 100 张 × 120ms ÷ speed 8 ≈ 1.5s，留足余量
+
+    const gs = useGameStore.getState().gameState!;
+    expect(gs.phase).toBe(GamePhase.Revealing);
+    const deck = useGameStore.getState().dealingDeck!;
+    expect(gs.players[0].hand.map(c => c.id))
+      .toEqual(deck.slice(0, 100).filter((_, i) => i % 4 === 0).map(c => c.id));
+    const all = gs.players.flatMap(p => p.hand.map(c => c.id));
+    expect(all).toHaveLength(100);
+    expect(new Set(all).size).toBe(100);
+    expect(useGameStore.getState().roundNumber).toBe(0);
+    expect(useGameStore.getState().teamLevels).toEqual([2, 2]);
+    expect(useGameStore.getState().matchOver).toBe(false);
+  });
+
+  it('整场结束后「开始新游戏」：从等级 2 重开，不再停在结算画面', async () => {
+    // 与 match over 测试相同的终局状态：庄家在 A 打赢
+    const players: [PlayerState, PlayerState, PlayerState, PlayerState] = [
+      emptyPlayer('玩家1', 0), emptyPlayer('AI-2', 1),
+      emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3),
+    ];
+    const base = createInitialState(players, 0, 14, false);
+    const fake: GameState = {
+      ...base,
+      phase: GamePhase.RoundEnd,
+      attackerPoints: 40,
+      trumpDeclaration: { declarerIndex: 0, trumpSuit: Suit.Spades, level: 14 },
+      bottomCards: [],
+      trickHistory: [],
+    };
+    useGameStore.setState({
+      mode: 'playing',
+      gameState: fake,
+      aiPlayers: [true, true, true, true],
+      roundNumber: 5,
+      teamLevels: [14, 2],
+      matchOver: false,
+    });
+    useGameStore.getState().startNewRound();
+    expect(useGameStore.getState().matchOver).toBe(true);
+
+    useGameStore.getState().startGame(useGameStore.getState().aiPlayers, false);
+    const st = useGameStore.getState();
+    expect(st.mode).toBe('playing');
+    expect(st.matchOver).toBe(false);
+    expect(st.roundNumber).toBe(0);
+    expect(st.teamLevels).toEqual([2, 2]);
+    expect(st.gameState!.phase).toBe(GamePhase.Dealing);
+  });
+});

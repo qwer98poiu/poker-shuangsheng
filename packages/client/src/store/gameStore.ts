@@ -70,10 +70,16 @@ interface StoreState {
   /** 当前局的洗牌结果（108 张）：发牌进度快照恢复所需（runDealStep 原以闭包持有，
    *  刷新即丢）；扣底开始后清空。 */
   dealingDeck: Card[] | null;
+  /** 对局代际号：每次 startGame / quitGame +1。旧代排期的延迟回调（发牌链、
+   *  AI 出牌链、墩结算、局末开新局、托管选牌）一律作废——否则退出后马上开
+   *  新局，旧局定时器会落进新局；连点重开也会让两条发牌链互相穿插。 */
+  generation: number;
 }
 
 interface StoreActions {
   startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer?: boolean) => void;
+  /** 结束当前对局并回到设置界面：停托管、作废延迟链、清空牌局数据（设置保留）。 */
+  quitGame: () => void;
   selectCard: (cardId: string) => void;
   deselectCard: (cardId: string) => void;
   clearSelection: () => void;
@@ -127,7 +133,12 @@ const emptyPlayersOf = (aiConfig: boolean[]): [PlayerState, PlayerState, PlayerS
     index: i,
   })) as [PlayerState, PlayerState, PlayerState, PlayerState];
 
-export const useGameStore = create<GameStore>((set, get) => ({
+export const useGameStore = create<GameStore>((set, get) => {
+  /** 代际守卫的延迟调度：ms 后执行 fn；期间若发生过 startGame / quitGame 则作废。 */
+  const later = (gen: number, ms: number, fn: () => void): ReturnType<typeof setTimeout> =>
+    setTimeout(() => { if (get().generation === gen) fn(); }, tick(ms));
+
+  return {
   mode: 'setup',
   gameState: null,
   autoGrabDealer: true,
@@ -147,6 +158,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   matchOver: false,
   lockedCardIds: [],
   dealingDeck: null,
+  generation: 0,
 
   startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer = true) => {
     stopCustody();
@@ -178,9 +190,33 @@ export const useGameStore = create<GameStore>((set, get) => ({
       matchOver: false,
       dealingDeck: deck,
       failedThrow: null,
+      generation: get().generation + 1, // 旧局挂起的延迟回调全部作废（见 later）
     });
 
     get().runDealStep(deck);
+  },
+
+  quitGame: () => {
+    if (get().mode !== 'playing') return;
+    stopCustody();
+    set({
+      generation: get().generation + 1, // 旧局挂起的延迟回调全部作废（见 later）
+      mode: 'setup',
+      gameState: null,
+      selectedCardIds: [],
+      lockedCardIds: [],
+      message: '',
+      errorMessage: null,
+      custody: false,
+      lastTrickReview: false,
+      highlightedCards: [],
+      settledTrick: null,
+      failedThrow: null,
+      roundNumber: 0,
+      teamLevels: [2, 2],
+      matchOver: false,
+      dealingDeck: null,
+    });
   },
 
   runDealStep: (deck: Card[]) => {
@@ -212,7 +248,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       // spectator (all AI): finalize shortly; otherwise wait for the human.
       if (get().aiPlayers.every(Boolean)) {
-        setTimeout(() => get().finalizeRevealAndBottom(), tick(300));
+        later(get().generation, 300, () => get().finalizeRevealAndBottom());
       }
       return;
     }
@@ -255,11 +291,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message: `发牌中... ${newPlayers[get().localPlayerIndex].hand.length}/25`,
     });
 
-    setTimeout(() => get().runDealStep(deck), tick(120)); // 100 张 × 120ms ≈ 12 秒发完
+    later(get().generation, 120, () => get().runDealStep(deck)); // 100 张 × 120ms ≈ 12 秒发完
   },
 
   /** Finalize reveal (human "确定" or spectator auto) then run bottom exchange. */
   finalizeRevealAndBottom: () => {
+    const gen = get().generation;
     const gs = get().gameState;
     if (!gs || gs.phase !== GamePhase.Revealing) return;
 
@@ -295,7 +332,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         message: `出牌开始！${ready.players[declarerIdx].name} 领出`,
         dealingDeck: null, // 发牌结束，洗牌堆不再需要（快照随之瘦身）
       });
-      setTimeout(() => get().runAiTurns(), tick(600));
+      later(gen, 600, () => get().runAiTurns());
     } else {
       // Human declarer: merge bottom into hand (33 cards) and wait for selection.
       const withBottom = [...declarer.hand, ...finalized.bottomCards];
@@ -388,6 +425,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   submitBottomExchange: () => {
+    const gen = get().generation;
     const { gameState, selectedCardIds } = get();
     if (!gameState || gameState.phase !== GamePhase.BottomExchange) return;
     if (!gameState.trumpDeclaration) return;
@@ -427,10 +465,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
       errorMessage: null,
     });
 
-    setTimeout(() => get().runAiTurns(), tick(600));
+    later(gen, 600, () => get().runAiTurns());
   },
 
   submitPlay: () => {
+    const gen = get().generation;
     const { gameState, selectedCardIds, localPlayerIndex } = get();
     if (!gameState || gameState.phase !== GamePhase.Playing) return;
     if (gameState.currentPlayerIndex !== localPlayerIndex) return;
@@ -473,7 +512,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
 
     if (finished) {
-      setTimeout(() => {
+      later(gen, 800, () => {
         // 小局结束：托管自动停止（下一局需重新手动开启）
         stopCustody();
         set({
@@ -481,34 +520,36 @@ export const useGameStore = create<GameStore>((set, get) => ({
           custody: false,
           message: `本局结束！闲家得分: ${result.state.attackerPoints}`,
         });
-        if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(4000));
-      }, tick(800));
+        if (!get().matchOver) later(gen, 4000, () => get().startNewRound());
+      });
       return;
     }
 
     set({ message: `${result.state.players[result.state.currentPlayerIndex].name} 出牌` });
     // 甩牌失败：提示停留 ~2s 再续打，否则下一家出牌立刻覆盖文案
-    setTimeout(() => get().runAiTurns(), tick(result.forcedPlay ? 2000 : 600));
+    later(gen, result.forcedPlay ? 2000 : 600, () => get().runAiTurns());
   },
 
   /** 出牌后安排下一手：托管座位 0.3s 后开始选牌，其余按既有 AI 节奏续链。 */
   scheduleNextTurn: (stateAfter, opts) => {
+    const gen = get().generation;
     const st = get();
     const next = stateAfter.currentPlayerIndex;
     if (st.custody && !st.aiPlayers[next] && next === st.localPlayerIndex) {
       if (custodySelectTimer !== null) clearTimeout(custodySelectTimer);
-      custodySelectTimer = setTimeout(() => {
+      custodySelectTimer = later(gen, 300, () => {
         custodySelectTimer = null;
         get().beginCustodyTurn();
-      }, tick(300));
+      });
       return;
     }
-    setTimeout(() => get().runAiTurns(),
-      tick(opts.throwFailed ? 2000 : (opts.humanJustPlayed ? 600 : 800)));
+    later(gen, opts.throwFailed ? 2000 : (opts.humanJustPlayed ? 600 : 800),
+      () => get().runAiTurns());
   },
 
   /** 应用任意 AI 出牌决策：AI 座位立即播放，托管座位在选牌停留结束后调用。 */
   applyAiPlay: (cp, cards, reason, isLeading) => {
+    const gen = get().generation;
     const { gameState, debug } = get();
     if (!gameState || gameState.phase !== GamePhase.Playing) return;
     if (gameState.currentPlayerIndex !== cp) return;
@@ -576,15 +617,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
       // AI 出牌节奏一致）再应用终态结算底牌。debug 的 aiReasons 附在中间态上，
       // 此处并入终态避免丢失。小局结束 → 托管自动停止。
       const finalState: GameState = { ...roundFinal, aiReasons: get().gameState!.aiReasons };
-      setTimeout(() => {
+      later(gen, 800, () => {
         stopCustody();
         set({
           gameState: finalState,
           custody: false,
           message: `本局结束！闲家得分: ${finalState.attackerPoints}`,
         });
-        if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(4000));
-      }, tick(800));
+        if (!get().matchOver) later(gen, 4000, () => get().startNewRound());
+      });
       return;
     }
 
@@ -599,7 +640,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         || gameState.phase === GamePhase.BottomExchange) return;
 
     if (gameState.phase === GamePhase.RoundEnd) {
-      if (!get().matchOver) setTimeout(() => get().startNewRound(), tick(3000));
+      if (!get().matchOver) later(get().generation, 3000, () => get().startNewRound());
       return;
     }
 
@@ -825,6 +866,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   toggleLastTrickReview: () => {
+    const gen = get().generation;
     const s = get();
     if (!s.gameState || s.gameState.trickHistory.length === 0) {
       // 无历史墩时给提示（否则点击无反应）
@@ -844,10 +886,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
     // 5 秒后自动关闭回看，回到当前出牌
     if (isOpening) {
-      setTimeout(() => {
+      later(gen, 5000, () => {
         const st = get();
         if (st.lastTrickReview) set({ lastTrickReview: false, highlightedCards: [] });
-      }, 5000);
+      });
     }
   },
 
@@ -893,4 +935,5 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message: `💡 建议: ${r.reason}`,
     });
   },
-}));
+  };
+});

@@ -507,3 +507,29 @@ describe('restoreFromServer — 恢复与续链', () => {
     expect(useGameStore.getState().mode).toBe('setup');
   });
 });
+
+describe('attachPersistence — 退出当前游戏清槽', () => {
+  it('playing → setup 时 DELETE 清槽，且只清一次', async () => {
+    useGameStore.setState({ mode: 'playing', gameState: playingState() });
+    detach = attachPersistence(useGameStore, { enabled: true });
+    useGameStore.getState().selectCard('x'); // 建立快照基线（POST）
+    expect(recorded.filter(r => r.init?.method === 'POST')).toHaveLength(1);
+
+    useGameStore.getState().quitGame();
+    const deletes = recorded.filter(r => r.init?.method === 'DELETE');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].url).toBe('/__poker-game-state');
+
+    // 之后停留在 setup：普通变更不再清槽
+    useGameStore.setState({ message: 'a' });
+    useGameStore.setState({ message: 'b' });
+    expect(recorded.filter(r => r.init?.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it('初始 setup 的普通变更不发送 DELETE', async () => {
+    detach = attachPersistence(useGameStore, { enabled: true });
+    useGameStore.setState({ message: 'a' });
+    useGameStore.setState({ message: 'b' });
+    expect(recorded.filter(r => r.init?.method === 'DELETE')).toHaveLength(0);
+  });
+});

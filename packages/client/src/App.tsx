@@ -14,6 +14,10 @@ const LAYOUT_DEBOUNCE_MS = 120;
 const App: React.FC = () => {
   const mode = useGameStore(s => s.mode);
   const startGame = useGameStore(s => s.startGame);
+  // 退出当前游戏回到设置界面时，用本局设置作为面板初值（AI 配置/调试/自动抢庄）
+  const aiPlayers = useGameStore(s => s.aiPlayers);
+  const debug = useGameStore(s => s.debug);
+  const autoGrabDealer = useGameStore(s => s.autoGrabDealer);
   const viewport = useViewportSize();
   const [layout, setLayout] = useState<CanvasLayout>(() =>
     chooseLayout(window.innerWidth, window.innerHeight));
@@ -52,7 +56,12 @@ const App: React.FC = () => {
       />
       {mode === 'setup' ? (
         <div className="app-container setup-screen">
-          <SetupPanel onStart={(aiConfig: boolean[], debug: boolean, autoGrabDealer: boolean) => startGame(aiConfig, debug, autoGrabDealer)} />
+          <SetupPanel
+            initialAiConfig={aiPlayers}
+            initialDebug={debug}
+            initialAutoGrabDealer={autoGrabDealer}
+            onStart={(aiConfig: boolean[], debugMode: boolean, autoGrab: boolean) => startGame(aiConfig, debugMode, autoGrab)}
+          />
         </div>
       ) : (
         /* 固定画布（横版 1080×720 / 竖版 720×786）整块等比缩放；
