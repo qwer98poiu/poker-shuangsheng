@@ -27,7 +27,7 @@ import { computeLongSuit } from '../ai-latest/suit-memory.js';
 import {
   detectFlushEvidence, tryLeadFlushThrow, isFlushFollow, avoidBeatingTeammate,
   detectDrainedSuit, tryLeadDrainedSuitThrow, evaluateDrainedSuitLead,
-  detectTeammateSafeLead, detectTrumpDrain, tryLeadTrumpDump,
+  detectTeammateSafeLead, detectTrumpDrain, tryLeadTrumpDump, tryLeadWholeSuitDump,
 } from '../ai-latest/flush-detector.js';
 import type { NTTrumpState } from '../ai-latest/types.js';
 import { canAddPoints } from '../ai-latest/helpers.js';
@@ -92,6 +92,8 @@ interface CtxOpts {
   throwPenalties?: readonly [number, number];
   /** 无主局：传 NT 记牌器状态并把 trumpSuit 置 null。 */
   ntState?: NTTrumpState;
+  /** 庄家可见的底牌（knownOutOfPlay 的跨墩记忆）。 */
+  bottomCards?: Card[];
 }
 
 /** 只填 possibleTrumps/maxTrumpCounts 的 NT 记牌器状态（其余字段本组测试不读）。 */
@@ -144,7 +146,7 @@ function ctxOf(o: CtxOpts = {}): AIContext {
     trickPlays: o.trickPlays ?? [],
     bestSoFar: o.bestSoFar ?? null,
     ntState: o.ntState ?? null,
-    bottomCards: null,
+    bottomCards: o.bottomCards ?? null,
     debug: false,
   };
 }
@@ -1570,5 +1572,237 @@ describe('端到端 — aiLeadPlay 走 0c', () => {
     expect(r.tier).toBe('0c');
     expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
     expect(r.reason).toBe('最后4张手牌，必出');
+  });
+});
+
+// ================================================================
+// 0c 增补：整手同一门副牌 → 整手出完、一墩结束本局
+// ================================================================
+// 两支证据：
+//   - 上一墩：自己领该门并赢下、三家都跟不满（`detectDrainedSuit`）；
+//   - 长花色记忆（仅无主）：扣掉 knownOutOfPlay（已出牌 + 庄家底牌）后，最坏手
+//     盖不过整手。整手副牌不套 0a 的 0 对/1 对门槛；有主局只认上一墩证据。
+
+/** 证据墩：hero 领该门两张单牌、三家全缺（与手牌 rank 不重叠，避免三张同牌）。 */
+const drainSinglesTrick = (hero: number, suit: CardSuit): Trick =>
+  trickOf(hero, hero, [
+    [c(suit, 7), c(suit, 6)],
+    voidOfTwo(), voidOfTwo(), voidOfTwo(),
+  ]);
+
+describe('tryLeadWholeSuitDump — 上一墩整门已绝（4 视角 × 3 副花色）', () => {
+  for (const hero of [0, 1, 2, 3]) {
+    for (const suit of SIDE_SUITS) {
+      it(`P${hero} 视角 ${SUIT_CN[suit]} 整手 3 张（对+单）→ 整手出，理由精确`, () => {
+        const hand = [c(suit, 9), c(suit, 9), c(suit, 8)];
+        const ctx = ctxOf({ myIndex: hero, history: [drainSinglesTrick(hero, suit)] });
+        const r = tryLeadWholeSuitDump(hand, ctx, null)!;
+        expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+        expect(r.reason).toBe(`甩${SUIT_CN[suit]}副牌(三家已绝，3张)`);
+      });
+    }
+  }
+});
+
+describe('tryLeadWholeSuitDump — 牌型与不设门槛', () => {
+  const evCtx = (extra: CtxOpts = {}) =>
+    ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)], ...extra });
+
+  it('整手一对 → 出对子理由', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9)];
+    expect(tryLeadWholeSuitDump(hand, evCtx(), null)?.reason).toBe('出♠对子(三家已绝)');
+  });
+
+  it('整手拖拉机 → 出拖拉机理由', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8), c(DRAIN_SUIT, 8)];
+    expect(tryLeadWholeSuitDump(hand, evCtx(), null)?.reason).toBe('出♠拖拉机(2对，三家已绝)');
+  });
+
+  it('整手 0 对（两张不同单张）→ 仍整手出（0a 的 0 对门槛不适用）', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    expect(tryLeadWholeSuitDump(hand, evCtx(), null)?.reason).toBe('甩♠副牌(三家已绝，2张)');
+  });
+
+  it('整手 1 对且已出 < 13 张 → 仍整手出（0a 的 1 对门槛不适用）', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    expect(tryLeadWholeSuitDump(hand, evCtx(), null)).not.toBeNull();
+  });
+
+  it('整手甩牌引擎判合法（三家都没有该门）', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    const others = [
+      [c(Suit.Diamonds, 14)], [c(Suit.Diamonds, 13)], [c(Suit.Diamonds, 12)],
+    ];
+    expect(validateThrow(hand, hand, others, CFG).valid).toBe(true);
+  });
+});
+
+describe('tryLeadWholeSuitDump — 负向', () => {
+  it('无上一墩证据 → null', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    expect(tryLeadWholeSuitDump(hand, ctxOf({ myIndex: 0 }), null)).toBeNull();
+  });
+
+  it('证据花色与手牌不同 → null', () => {
+    const hand = [c(Suit.Clubs, 9), c(Suit.Clubs, 9), c(Suit.Clubs, 8)];
+    const ctx = ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] });
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+
+  it('手牌含两种花色 → null', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8), c(Suit.Clubs, 7)];
+    const ctx = ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] });
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+
+  it('手牌全主 → null（由 tryLeadTrumpDump 处理）', () => {
+    const hand = [c(Suit.Hearts, 9), c(Suit.Hearts, 9), c(Suit.Hearts, 8)];
+    const ctx = ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] });
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+
+  it('只剩 1 张 → null（交给原有单张档）', () => {
+    const hand = [c(DRAIN_SUIT, 9)];
+    const ctx = ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] });
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+
+  it('不是领出（playCount > 0）→ null', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    const ctx = ctxOf({
+      myIndex: 0, playCount: 1, history: [drainSinglesTrick(0, DRAIN_SUIT)],
+    });
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+
+  it('上一墩某家跟满该门 → 无证据，null', () => {
+    const plays: Card[][] = [
+      [c(DRAIN_SUIT, 7), c(DRAIN_SUIT, 6)],
+      [c(DRAIN_SUIT, 5), c(DRAIN_SUIT, 4)],
+      voidOfTwo(), voidOfTwo(),
+    ];
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 0, plays)] });
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    expect(tryLeadWholeSuitDump(hand, ctx, null)).toBeNull();
+  });
+});
+
+// ---- 无主长花色：未见牌盖不过整手 ----
+
+/** 长花色 ♠ 10 张（AA KK QQ JJ TT）；未见 ♠ 全是 9 以下 → 整手盖不过。 */
+const wholeLongHand = (): Card[] => [
+  c(Suit.Spades, 14), c(Suit.Spades, 14), c(Suit.Spades, 13), c(Suit.Spades, 13),
+  c(Suit.Spades, 12), c(Suit.Spades, 12), c(Suit.Spades, 11), c(Suit.Spades, 11),
+  c(Suit.Spades, 10), c(Suit.Spades, 10),
+];
+
+/** 同门 11 张（AA KK QQ JJ TT + 单 9）：拖拉机 + 单张 → 甩牌牌型，仍盖不过。 */
+const wholeLongThrowHand = (): Card[] => [...wholeLongHand(), c(Suit.Spades, 9)];
+
+/** 同门 12 张但单张 8 会被未见 9 盖过 → 整手不合法。 */
+const blockedLongHand = (): Card[] => [
+  c(Suit.Spades, 14), c(Suit.Spades, 14), c(Suit.Spades, 13), c(Suit.Spades, 13),
+  c(Suit.Spades, 12), c(Suit.Spades, 12), c(Suit.Spades, 11), c(Suit.Spades, 11),
+  c(Suit.Spades, 10), c(Suit.Spades, 10), c(Suit.Spades, 9), c(Suit.Spades, 8),
+];
+
+function ntWholeCtx(extra: Omit<CtxOpts, 'ntState'> = {}): AIContext {
+  return ctxOf({ myIndex: 0, ntState: ntStateOf({}), ...extra });
+}
+
+describe('tryLeadWholeSuitDump — 无主长花色放宽到未见牌盖不过', () => {
+  it('未见牌都盖不过整手（纯拖拉机）→ 整手出，理由精确', () => {
+    const hand = wholeLongHand();
+    const r = tryLeadWholeSuitDump(hand, ntWholeCtx(), Suit.Spades)!;
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('出♠拖拉机(5对，未见牌盖不过)');
+  });
+
+  it('未见牌都盖不过整手（甩牌牌型）→ 整手出，理由精确', () => {
+    const hand = wholeLongThrowHand();
+    const r = tryLeadWholeSuitDump(hand, ntWholeCtx(), Suit.Spades)!;
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('甩♠副牌(未见牌盖不过，11张)');
+  });
+
+  it('未见 9 盖得过单张 8 → null', () => {
+    expect(tryLeadWholeSuitDump(blockedLongHand(), ntWholeCtx(), Suit.Spades)).toBeNull();
+  });
+
+  it('只认当前长花色：传 null 或不传该门 → null', () => {
+    expect(tryLeadWholeSuitDump(wholeLongHand(), ntWholeCtx(), null)).toBeNull();
+    expect(tryLeadWholeSuitDump(wholeLongHand(), ntWholeCtx(), Suit.Hearts)).toBeNull();
+  });
+
+  it('庄家底牌里的 9/8 已出局 → 未见牌盖不过，整手出', () => {
+    const ctx = ntWholeCtx({ bottomCards: [c(Suit.Spades, 9), c(Suit.Spades, 8)] });
+    expect(tryLeadWholeSuitDump(blockedLongHand(), ctx, Suit.Spades)).not.toBeNull();
+  });
+
+  it('已出牌的 9/8 已出局 → 未见牌盖不过，整手出', () => {
+    // 上一墩是主牌领出，detectDrainedSuit 不会触发，只验证 knownOutOfPlay 的跨墩累积。
+    const history = [trickOf(0, 0, [
+      [c(Suit.Hearts, 6)], [c(Suit.Spades, 9)], [c(Suit.Spades, 8)], [c(Suit.Hearts, 10)],
+    ])];
+    const ctx = ntWholeCtx({ history });
+    expect(tryLeadWholeSuitDump(blockedLongHand(), ctx, Suit.Spades)).not.toBeNull();
+  });
+
+  it('有主局不用长花色记忆：底牌排除 9/8 也不整手出', () => {
+    const ctx = ctxOf({ myIndex: 0, bottomCards: [c(Suit.Spades, 9), c(Suit.Spades, 8)] });
+    expect(tryLeadWholeSuitDump(blockedLongHand(), ctx, null)).toBeNull();
+  });
+
+  it('有主局即使传入长花色也不整手出（只认上一墩证据）', () => {
+    const ctx = ctxOf({ myIndex: 0, bottomCards: [c(Suit.Spades, 9), c(Suit.Spades, 8)] });
+    expect(tryLeadWholeSuitDump(blockedLongHand(), ctx, Suit.Spades)).toBeNull();
+  });
+});
+
+describe('端到端 — aiLeadPlay 走 0c 整手副牌', () => {
+  it('上一墩整门已绝、整手 0 对 → tier=0c（0a 会拒绝，0c 补上）', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 8)];
+    const r = aiLeadPlay(hand, ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] }));
+    expect(r.tier).toBe('0c');
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('最后2张手牌，必出');
+  });
+
+  it('上一墩整门已绝、整手一对（0b 无对子证据）→ tier=0c', () => {
+    const hand = [c(DRAIN_SUIT, 9), c(DRAIN_SUIT, 9)];
+    const r = aiLeadPlay(hand, ctxOf({ myIndex: 0, history: [drainSinglesTrick(0, DRAIN_SUIT)] }));
+    expect(r.tier).toBe('0c');
+    expect(r.reason).toBe('出最后一对');
+  });
+
+  it('无主局长花色未见牌盖不过 → tier=0c', () => {
+    const hand = wholeLongHand();
+    const mkPlayer = (name: string, idx: number, cards: Card[]): PlayerState =>
+      ({ name, index: idx, hand: cards, isHuman: false });
+    const offHand = (base: number, suit: CardSuit): Card[] =>
+      [c(suit, base), c(suit, base - 1), c(suit, base - 2), c(suit, base - 3),
+        c(suit, base - 4), c(suit, base - 5), c(suit, base - 6), c(suit, base - 7),
+        c(suit, base - 8), c(suit, base - 9)];
+    const bottom = [
+      c(Suit.Hearts, 3), c(Suit.Hearts, 4), c(Suit.Hearts, 5), c(Suit.Hearts, 6),
+      c(Suit.Hearts, 7), c(Suit.Hearts, 8), c(Suit.Hearts, 9), c(Suit.Hearts, 10),
+    ];
+    const state: GameState = {
+      ...createInitialState([
+        mkPlayer('P0', 0, hand), mkPlayer('P1', 1, offHand(14, Suit.Clubs)),
+        mkPlayer('P2', 2, offHand(14, Suit.Diamonds)), mkPlayer('P3', 3, offHand(14, Suit.Clubs)),
+      ], 0, 2, false),
+      phase: GamePhase.Playing,
+      trumpDeclaration: { declarerIndex: 0, trumpSuit: null, level: Rank.Two },
+      currentPlayerIndex: 0,
+      leadPlayerIndex: 0,
+      bottomCards: bottom,
+    };
+    const ctx = buildAIContext(state, 0)!;
+    expect(computeLongSuit(hand, ctx)).toBe(Suit.Spades);
+    const r = aiLeadPlay(hand, ctx);
+    expect(r.tier).toBe('0c');
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('最后10张手牌，必出');
   });
 });

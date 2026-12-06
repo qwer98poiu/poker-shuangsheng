@@ -8,7 +8,7 @@ import { isTrump } from '../model.js';
 import { detectTractors } from '../pattern/index.js';
 import type { AIContext } from './types.js';
 import {
-  tryLeadFlushThrow, evaluateDrainedSuitLead, tryLeadTrumpDump,
+  tryLeadFlushThrow, evaluateDrainedSuitLead, tryLeadTrumpDump, tryLeadWholeSuitDump,
 } from './flush-detector.js';
 import { tryDrain } from './drain.js';
 import { tryAttackerTractor, tryAttackerTop, tryAttackerDrain } from './attacker-lead.js';
@@ -153,10 +153,15 @@ export function _aiLeadPlay(
   const flushResult = tryLeadFlushThrow(hand, ctx, longSuit ?? undefined);
   if (flushResult) return { ...flushResult, tier: '0b' };
 
-  // 0c：手牌全主、三家已无主 → 整手甩出，一墩结束本局。上一墩证据同样只有一墩
-  // 窗口；无主局额外允许 NT 记牌器的跨墩推断（见 tryLeadTrumpDump）。
+  // 0c：整手一次出完、直接结束本局的两支整手牌——
+  //   (a) 手牌全主、三家已无主（上一墩证据，或无主局 NT 记牌器的跨墩推断）；
+  //   (b) 手牌全部是同一门副牌，且该门三家已绝（上一墩证据），或长花色记忆
+  //       （有主/无主）扣掉 knownOutOfPlay 后未见牌盖不过整手。副牌整手不套
+  //       0a 对子门槛。
   const trumpDump = tryLeadTrumpDump(hand, ctx);
   if (trumpDump) return { ...trumpDump, tier: '0c' };
+  const wholeSuitDump = tryLeadWholeSuitDump(hand, ctx, longSuit);
+  if (wholeSuitDump) return { ...wholeSuitDump, tier: '0c' };
 
   const isDeclarerSide = ctx.isDeclarer || ctx.isDeclarerPartner;
 
