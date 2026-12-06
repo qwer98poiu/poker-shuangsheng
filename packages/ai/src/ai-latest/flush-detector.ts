@@ -313,6 +313,81 @@ export function tryLeadDrainedSuitThrow(
     : null;
 }
 
+/** 上一墩留下的"三家已无主"证据。 */
+export interface TrumpDrainEvidence {
+  /** 上一墩领出的主牌张数。 */
+  readonly leadLen: number;
+}
+
+/**
+ * 从上一墩推断三家是否都已无主牌：上一墩由 hero 领出**全主牌**牌型并赢下，
+ * 三家各自实出的主牌张数 < 领出张数。
+ *
+ * 跟牌强制出尽：手上主牌不够领出张数时必须把这门（主牌组）全部打出，故
+ * "实出 < 领出"⇒ 该家此刻已无主。`leadLen === 1` 时即"三家一张主都没出"。
+ * 与 `detectDrainedSuit` 同口径，只认**上一墩**（不做跨墩累积）。
+ */
+export function detectTrumpDrain(ctx: AIContext, heroIndex: number): TrumpDrainEvidence | null {
+  if (heroIndex < 0 || ctx.myIndex < 0) return null;
+  const history = ctx.trickHistory;
+  if (history.length === 0) return null;
+  const last = history[history.length - 1];
+  if (last.leadPlayerIndex !== heroIndex || last.winnerIndex !== heroIndex) return null;
+
+  const leadCards = last.plays[0].cards;
+  if (leadCards.length === 0) return null;
+  if (!leadCards.every(c => isTrump(c, ctx))) return null;
+
+  for (let i = 1; i <= 3; i++) {
+    const playedTrumps = last.plays[i].cards.filter(c => isTrump(c, ctx)).length;
+    if (playedTrumps >= leadCards.length) return null; // 跟满 ⇒ 该家手上可能还有主牌
+  }
+  return { leadLen: leadCards.length };
+}
+
+/** 无主局：NT 记牌器能否证明除自己外的三家都没有主牌。 */
+function ntTrackerFindsNoOpponentTrump(ctx: AIContext): boolean {
+  const nt = ctx.ntState;
+  if (nt === null || ctx.myIndex < 0) return false;
+  for (let p = 0; p < 4; p++) {
+    if (p !== ctx.myIndex && nt.maxTrumpCounts[p] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * 领出优先级 0c：手牌全主且三家已无主 → 整手一次领出，一墩结束本局。
+ *
+ * 两条证据来源：
+ *   - 有主/无主通用：上一墩由自己领主牌并赢下、三家实出主牌数 < 领出张数
+ *     （`detectTrumpDrain`，只认上一墩）；
+ *   - 无主额外允许：NT 记牌器推出三家最大可能主牌数均为 0（跨墩累积）。
+ *
+ * 三家都没有主牌 ⇒ 整手主牌作为甩牌必然合法（`validateThrow` 只看同组阻断），
+ * 且引擎对主牌甩牌恒判赢；四家手牌数相同，整手打完四家同时清空，本局立即结束。
+ * 只有 1 张时没有加速空间，交给原有单张档。
+ */
+export function tryLeadTrumpDump(
+  hand: Card[], ctx: AIContext,
+): { cards: Card[]; reason: string } | null {
+  if (ctx.playCount !== 0) return null; // 只在领出时
+  if (hand.length < 2) return null;
+  if (!hand.every(c => isTrump(c, ctx))) return null;
+
+  if (!ntTrackerFindsNoOpponentTrump(ctx) && detectTrumpDrain(ctx, ctx.myIndex) === null) {
+    return null;
+  }
+
+  const type = classify(hand, ctx).type;
+  if (type === 'throw') {
+    return { cards: hand, reason: `甩主牌(三家已无主，${hand.length}张)` };
+  }
+  if (type === 'tractor') {
+    return { cards: hand, reason: `出主拖拉机(${hand.length / 2}对，三家已无主)` };
+  }
+  return { cards: hand, reason: '出主对(三家已无主)' };
+}
+
 /** 领出是否全是对（每个 rank 恰好出现两次；拖拉机与多对甩牌都满足）。 */
 function isAllPairs(cards: readonly Card[]): boolean {
   const rankCounts = new Map<number, number>();

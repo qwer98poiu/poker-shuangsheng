@@ -7,7 +7,9 @@ import { cardPointsFromRank } from '../types.js';
 import { isTrump } from '../model.js';
 import { detectTractors } from '../pattern/index.js';
 import type { AIContext } from './types.js';
-import { tryLeadFlushThrow, evaluateDrainedSuitLead } from './flush-detector.js';
+import {
+  tryLeadFlushThrow, evaluateDrainedSuitLead, tryLeadTrumpDump,
+} from './flush-detector.js';
 import { tryDrain } from './drain.js';
 import { tryAttackerTractor, tryAttackerTop, tryAttackerDrain } from './attacker-lead.js';
 import { computeActiveLongSuit } from './suit-memory.js';
@@ -16,7 +18,7 @@ import { sortPreferLevelSingle } from './utils.js';
 
 /** 领出阶梯档位标签（诊断/测试用，随 `_aiLeadPlay` 的结果一起返回）。 */
 export type LeadTier =
-  | '0a' | '0b'
+  | '0a' | '0b' | '0c'
   | '庄1'
   | '通用2' | '通用3' | '庄3.5' | '通用4'
   | '通用' | '兜底';
@@ -150,6 +152,11 @@ export function _aiLeadPlay(
   }
   const flushResult = tryLeadFlushThrow(hand, ctx, longSuit ?? undefined);
   if (flushResult) return { ...flushResult, tier: '0b' };
+
+  // 0c：手牌全主、三家已无主 → 整手甩出，一墩结束本局。上一墩证据同样只有一墩
+  // 窗口；无主局额外允许 NT 记牌器的跨墩推断（见 tryLeadTrumpDump）。
+  const trumpDump = tryLeadTrumpDump(hand, ctx);
+  if (trumpDump) return { ...trumpDump, tier: '0c' };
 
   const isDeclarerSide = ctx.isDeclarer || ctx.isDeclarerPartner;
 

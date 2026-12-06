@@ -13,8 +13,10 @@
  */
 import { describe, it, expect } from 'vitest';
 import { createCard, isTrump } from '../model.js';
-import { Suit, Rank, cardPointsFromRank } from '../types.js';
-import type { Card, CardSuit, PlayedCards, Trick, TrumpDeclaration } from '../types.js';
+import { Suit, Rank, SpecialSuit, cardPointsFromRank, GamePhase, createInitialState } from '../types.js';
+import type {
+  Card, CardSuit, GameState, PlayedCards, PlayerState, Trick, TrumpDeclaration,
+} from '../types.js';
 import { classify } from '../pattern/index.js';
 import { validateThrow } from '../leading/index.js';
 import { validateFollow } from '../following/index.js';
@@ -25,11 +27,11 @@ import { computeLongSuit } from '../ai-latest/suit-memory.js';
 import {
   detectFlushEvidence, tryLeadFlushThrow, isFlushFollow, avoidBeatingTeammate,
   detectDrainedSuit, tryLeadDrainedSuitThrow, evaluateDrainedSuitLead,
-  detectTeammateSafeLead,
+  detectTeammateSafeLead, detectTrumpDrain, tryLeadTrumpDump,
 } from '../ai-latest/flush-detector.js';
 import type { NTTrumpState } from '../ai-latest/types.js';
 import { canAddPoints } from '../ai-latest/helpers.js';
-import { aiLeadPlay, aiFollowPlay } from '../ai-latest/index.js';
+import { aiLeadPlay, aiFollowPlay, buildAIContext } from '../ai-latest/index.js';
 
 // ---- 夹具 ----
 
@@ -1323,5 +1325,250 @@ describe('tryLeadFlushThrow — 无主长花色排除', () => {
       c(Suit.Spades, 3), c(Suit.Spades, 3), c(Suit.Hearts, 7), c(Suit.Clubs, 4),
     ];
     expect(aiLeadPlay(hand, suited).reason).toBe('甩♠副牌(对子已绝，3对)');
+  });
+});
+
+// ================================================================
+// 0c：手牌全主 + 三家已无主 → 整手甩出（一墩结束本局）
+// ================================================================
+// 跟牌强制出尽：领主牌时手上主牌不足领出张数必须全部打出，故"实出 < 领出"⇒ 已无主。
+// 三家都没主 ⇒ 整手主牌甩牌必然合法（validateThrow 只看同组阻断）且必赢；四家手牌
+// 数相同，一墩打完四家同时清空，本局立即结束。无主局额外允许 NT 记牌器的跨墩推断。
+
+/** 全主手牌：7 张、含两对（H5/H10），整体是甩牌而非单一牌型。 */
+const trumpHand = (): Card[] => [
+  c(Suit.Hearts, 5), c(Suit.Hearts, 5),
+  c(Suit.Hearts, 10), c(Suit.Hearts, 10),
+  c(Suit.Hearts, 9), c(Suit.Hearts, 7), c(Suit.Hearts, 6),
+];
+
+/** n 张无主副牌（指定花色，rank 从 base 向下；调用方避开级牌 2）。 */
+const offSuitCards = (n: number, base = 7, suit: CardSuit = Suit.Clubs): Card[] =>
+  Array.from({ length: n }, (_, i) => c(suit, base - i));
+
+/** 主牌领出牌型：单张 / 对子 / 拖拉机 / 甩牌。 */
+const TRUMP_LEAD_SHAPES: [string, Card[]][] = [
+  ['单张', [c(Suit.Hearts, 8)]],
+  ['对子', [c(Suit.Hearts, 8), c(Suit.Hearts, 8)]],
+  ['拖拉机', [c(Suit.Hearts, 8), c(Suit.Hearts, 8), c(Suit.Hearts, 7), c(Suit.Hearts, 7)]],
+  ['甩牌', [c(Suit.Hearts, 8), c(Suit.Hearts, 8), c(Suit.Hearts, 6), c(Suit.Hearts, 5)]],
+];
+
+describe('detectTrumpDrain — 正向穷举（4 视角 × 4 种主牌领出牌型）', () => {
+  for (const hero of [0, 1, 2, 3]) {
+    for (const [label, lead] of TRUMP_LEAD_SHAPES) {
+      it(`P${hero} 领主${label}、三家都垫副牌 → 有证据`, () => {
+        const plays = [lead, offSuitCards(lead.length), offSuitCards(lead.length), offSuitCards(lead.length)];
+        const ctx = ctxOf({ myIndex: hero, history: [trickOf(hero, hero, plays)] });
+        expect(detectTrumpDrain(ctx, hero)).toEqual({ leadLen: lead.length });
+      });
+    }
+  }
+});
+
+describe('detectTrumpDrain — 实出主牌 < 领出张数（跟牌强制出尽）', () => {
+  for (const hero of [0, 1, 2, 3]) {
+    it(`P${hero} 领对子、某家跟 1 张主 + 1 张副牌 → 有证据`, () => {
+      const plays = [
+        TRUMP_LEAD_SHAPES[1][1],
+        [c(Suit.Hearts, 3), c(Suit.Clubs, 6)],
+        offSuitCards(2, 5), offSuitCards(2, 4),
+      ];
+      const ctx = ctxOf({ myIndex: hero, history: [trickOf(hero, hero, plays)] });
+      expect(detectTrumpDrain(ctx, hero)).toEqual({ leadLen: 2 });
+    });
+  }
+
+  it('领甩牌、某家只跟 2 张主 + 2 张副牌 → 有证据', () => {
+    const lead = TRUMP_LEAD_SHAPES[3][1];
+    const plays = [
+      lead,
+      [c(Suit.Hearts, 3), c(Suit.Hearts, 4), c(Suit.Clubs, 6), c(Suit.Clubs, 5)],
+      offSuitCards(4, 9), offSuitCards(4, 8),
+    ];
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 0, plays)] });
+    expect(detectTrumpDrain(ctx, 0)).toEqual({ leadLen: 4 });
+  });
+});
+
+describe('detectTrumpDrain — 任一家跟满主牌张数 → 无证据', () => {
+  const fullFollow: [number, Card[]][] = [
+    [1, [c(Suit.Hearts, 3), c(Suit.Hearts, 4)]],
+    [2, [c(Suit.Hearts, 3), c(Suit.Hearts, 4), c(Suit.Hearts, 5), c(Suit.Hearts, 6)]],
+  ];
+  for (let slot = 1; slot <= 3; slot++) {
+    for (const [shapeIdx, trumps] of fullFollow) {
+      it(`第 ${slot} 家在${TRUMP_LEAD_SHAPES[shapeIdx][0]}领出时跟满 ${trumps.length} 张主 → 无证据`, () => {
+        const lead = TRUMP_LEAD_SHAPES[shapeIdx][1];
+        const plays = [lead, offSuitCards(lead.length), offSuitCards(lead.length), offSuitCards(lead.length)];
+        plays[slot] = trumps;
+        const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 0, plays)] });
+        expect(detectTrumpDrain(ctx, 0)).toBeNull();
+      });
+    }
+  }
+});
+
+describe('detectTrumpDrain — 负向场景', () => {
+  const pairPlays = () => [
+    TRUMP_LEAD_SHAPES[1][1], offSuitCards(2, 7), offSuitCards(2, 6), offSuitCards(2, 5),
+  ];
+
+  it('领出者不是 hero → null', () => {
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(1, 1, pairPlays())] });
+    expect(detectTrumpDrain(ctx, 0)).toBeNull();
+  });
+
+  it('hero 没赢下这墩 → null', () => {
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 1, pairPlays())] });
+    expect(detectTrumpDrain(ctx, 0)).toBeNull();
+  });
+
+  it('领出含副牌 → null', () => {
+    const plays = [
+      [c(Suit.Hearts, 8), c(Suit.Clubs, 8)], offSuitCards(2, 7), offSuitCards(2, 6), offSuitCards(2, 5),
+    ];
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 0, plays)] });
+    expect(detectTrumpDrain(ctx, 0)).toBeNull();
+  });
+
+  it('trickHistory 为空 → null', () => {
+    expect(detectTrumpDrain(ctxOf({ myIndex: 0 }), 0)).toBeNull();
+  });
+
+  it('myIndex 为 -1 → null', () => {
+    const ctx = ctxOf({ myIndex: -1, history: [trickOf(0, 0, pairPlays())] });
+    expect(detectTrumpDrain(ctx, -1)).toBeNull();
+  });
+
+  it('hero 传 -1 → null', () => {
+    const ctx = ctxOf({ myIndex: 0, history: [trickOf(0, 0, pairPlays())] });
+    expect(detectTrumpDrain(ctx, -1)).toBeNull();
+  });
+});
+
+/** 上一墩 P0 领主牌对子并赢下、三家都垫副牌（0c 的证据墩）。 */
+const trumpDrainTrick = (): Trick =>
+  trickOf(0, 0, [
+    TRUMP_LEAD_SHAPES[1][1], offSuitCards(2, 7), offSuitCards(2, 6), offSuitCards(2, 5),
+  ]);
+
+describe('tryLeadTrumpDump — 手牌全主时整手甩出', () => {
+  const evCtx = (extra: CtxOpts = {}) =>
+    ctxOf({ myIndex: 0, history: [trumpDrainTrick()], ...extra });
+
+  it('全主 7 张 + 上一墩证据 → 整手，理由精确', () => {
+    const hand = trumpHand();
+    const r = tryLeadTrumpDump(hand, evCtx())!;
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('甩主牌(三家已无主，7张)');
+  });
+
+  it('整手甩牌引擎判合法（三家都没有主牌）', () => {
+    const hand = trumpHand();
+    const others = [
+      offSuitCards(7, 14, Suit.Clubs),
+      offSuitCards(7, 14, Suit.Diamonds),
+      offSuitCards(7, 14, Suit.Spades),
+    ];
+    expect(validateThrow(hand, hand, others, CFG).valid).toBe(true);
+  });
+
+  it('整手恰好一对 → 出主对理由', () => {
+    const hand = [c(Suit.Hearts, 5), c(Suit.Hearts, 5)];
+    expect(tryLeadTrumpDump(hand, evCtx())?.reason).toBe('出主对(三家已无主)');
+  });
+
+  it('整手恰好拖拉机 → 出主拖拉机理由', () => {
+    const hand = [c(Suit.Hearts, 5), c(Suit.Hearts, 5), c(Suit.Hearts, 4), c(Suit.Hearts, 4)];
+    expect(tryLeadTrumpDump(hand, evCtx())?.reason).toBe('出主拖拉机(2对，三家已无主)');
+  });
+
+  it('手牌含副牌 → null', () => {
+    const hand = [...trumpHand(), c(Suit.Clubs, 4)];
+    expect(tryLeadTrumpDump(hand, evCtx())).toBeNull();
+  });
+
+  it('只剩 1 张 → null（交给原有单张档）', () => {
+    expect(tryLeadTrumpDump([c(Suit.Hearts, 5)], evCtx())).toBeNull();
+  });
+
+  it('无证据 → null', () => {
+    expect(tryLeadTrumpDump(trumpHand(), ctxOf({ myIndex: 0 }))).toBeNull();
+  });
+
+  it('不是领出（playCount > 0）→ null', () => {
+    expect(tryLeadTrumpDump(trumpHand(), evCtx({ playCount: 1 }))).toBeNull();
+  });
+
+  it('NT 记牌器证明三家都没主、无需上一墩证据 → 整手甩出', () => {
+    const hand = [c(Suit.Spades, 2), c(Suit.Hearts, 2), c(Suit.Clubs, 2), c(SpecialSuit.Joker, 16)];
+    const ctx = ctxOf({ myIndex: 0, ntState: ntStateOf({}) });
+    const r = tryLeadTrumpDump(hand, ctx)!;
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('甩主牌(三家已无主，4张)');
+  });
+
+  it('NT 记牌器显示某对手仍可能持主 → null', () => {
+    const hand = [c(Suit.Spades, 2), c(Suit.Hearts, 2), c(Suit.Clubs, 2), c(SpecialSuit.Joker, 16)];
+    const ctx = ctxOf({ myIndex: 0, ntState: ntStateOf({ 1: { 'H-2': 1 } }) });
+    expect(tryLeadTrumpDump(hand, ctx)).toBeNull();
+  });
+
+  it('NT 记牌器显示队友仍可能持主（也盖得住甩牌）→ null', () => {
+    const hand = [c(Suit.Spades, 2), c(Suit.Hearts, 2), c(Suit.Clubs, 2), c(SpecialSuit.Joker, 16)];
+    const ctx = ctxOf({ myIndex: 0, ntState: ntStateOf({ 2: { 'H-2': 1 } }) });
+    expect(tryLeadTrumpDump(hand, ctx)).toBeNull();
+  });
+});
+
+describe('端到端 — aiLeadPlay 走 0c', () => {
+  it('有证据时整手领出，tier=0c，公开理由改写为最后手牌', () => {
+    const hand = trumpHand();
+    const r = aiLeadPlay(hand, ctxOf({ myIndex: 0, history: [trumpDrainTrick()] }));
+    expect(r.tier).toBe('0c');
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('最后7张手牌，必出');
+  });
+
+  it('同一手牌无证据时仍按通用阶梯出最小主对（不改旧行为）', () => {
+    const hand = trumpHand();
+    const r = aiLeadPlay(hand, ctxOf({ myIndex: 0 }));
+    expect(r.tier).toBe('通用');
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['H5', 'H5']);
+  });
+
+  it('无主局：庄家已知底牌含其余常主 → 记牌器推出三家无主，整手甩出', () => {
+    // 无主 2 级：常主 = 王 + 四个花色的 2。其余 8 张常主全部在已知底牌里，
+    // 庄家视角下三家未现常主为 0。
+    const hand = [c(Suit.Spades, 2), c(Suit.Hearts, 2), c(Suit.Clubs, 2), c(SpecialSuit.Joker, 16)];
+    const bottom = [
+      c(Suit.Spades, 2), c(Suit.Hearts, 2), c(Suit.Clubs, 2), c(SpecialSuit.Joker, 16),
+      c(SpecialSuit.Joker, 15), c(SpecialSuit.Joker, 15), c(Suit.Diamonds, 2), c(Suit.Diamonds, 2),
+    ];
+    const others = [
+      [c(Suit.Clubs, 14), c(Suit.Clubs, 13), c(Suit.Clubs, 12), c(Suit.Clubs, 11)],
+      [c(Suit.Diamonds, 14), c(Suit.Diamonds, 13), c(Suit.Diamonds, 12), c(Suit.Diamonds, 11)],
+      [c(Suit.Spades, 14), c(Suit.Spades, 13), c(Suit.Spades, 12), c(Suit.Spades, 11)],
+    ];
+    const mkPlayer = (name: string, idx: number, cards: Card[]): PlayerState =>
+      ({ name, index: idx, hand: cards, isHuman: false });
+    const state: GameState = {
+      ...createInitialState([
+        mkPlayer('P0', 0, hand), mkPlayer('P1', 1, others[0]),
+        mkPlayer('P2', 2, others[1]), mkPlayer('P3', 3, others[2]),
+      ], 0, 2, false),
+      phase: GamePhase.Playing,
+      trumpDeclaration: { declarerIndex: 0, trumpSuit: null, level: Rank.Two },
+      currentPlayerIndex: 0,
+      leadPlayerIndex: 0,
+      bottomCards: bottom,
+    };
+    const ctx = buildAIContext(state, 0)!;
+    expect(ctx.ntState!.maxTrumpCounts).toEqual([4, 0, 0, 0]);
+    const r = aiLeadPlay(hand, ctx);
+    expect(r.tier).toBe('0c');
+    expect(r.cards.map(x => x.id)).toEqual(hand.map(x => x.id));
+    expect(r.reason).toBe('最后4张手牌，必出');
   });
 });
