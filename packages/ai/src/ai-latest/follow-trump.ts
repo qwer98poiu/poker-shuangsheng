@@ -74,15 +74,34 @@ function pickSecondLosingSingle(pool: Card[], ctx: AIContext): Card {
   return sorted[0];
 }
 
+/** 有主局的 A 以上主牌：主 A、所有级牌、王。
+ *  打 A 时副门级牌 A 的 eff=700 < aceEff=800，靠 rank === level 补进来。 */
+function isAceOrAbove(c: Card, ctx: AIContext): boolean {
+  return ctx.trumpSuit !== null
+    && (getEffectiveRank(c, ctx) >= aceEff(ctx) || c.rank === ctx.level);
+}
+
 /**
- * 单张吊主盖不过时的垫牌（第三家队友不大、第四家不加分时共用）：
+ * 单张吊主盖不过时的垫牌（第二家 >15、第三家队友不大、第四家不加分时共用）：
  * 点数优先——非分牌先于分牌，A 以下非分对先于分单；
  * 仅当首选会拆 A 以下非分对、且手里有 A 以下非分单张时，改出最小非分单张，
- * 做到「不花分也能保对」。A/王不再单独保底；有主局级牌仍由 discardSort 排在分牌之后。
+ * 做到「不花分也能保对」。A/王/非分级牌仍先于分牌垫出（不保底），档内按有效点数
+ * 从小到大：主 A < 副级牌 < 主级牌 < 小王 < 大王——旧 discardSort 按原始点数
+ * 会把王排到级牌之前。级牌为 5/10/K 时它本身是分牌，仍按旧口径排在非分牌之后。
  */
 function pickLosingTrumpSingle(pool: Card[], ctx: AIContext): Card {
   const sorted = [...pool].sort(discardSort(false, ctx, pool, ctx));
   const oldPick = sorted[0];
+  if (isAceOrAbove(oldPick, ctx)) {
+    const highs = sorted.filter(c => isAceOrAbove(c, ctx));
+    // 分牌级牌（等级 5/10/K）不参与“非分 A 以上”的升序：否则会拿 10 分的
+    // 级牌换 0 分的王。只在没有非分 A 以上时，才在级牌之间按有效点数升序。
+    const nonPointHighs = highs.filter(c => !isPointRank(c.rank));
+    const highPool = nonPointHighs.length > 0 ? nonPointHighs : highs;
+    return [...highPool].sort((a, b) =>
+      (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+      || levelSingleTiebreak(a, b, highPool, ctx))[0];
+  }
   if (isLowNonPoint(oldPick, ctx) && hasPairPartner(sorted, oldPick)) {
     const lowSingles = sorted.filter(c =>
       isLowNonPoint(c, ctx) && !hasPairPartner(sorted, c));
