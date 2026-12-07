@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-07 23:54
+
+### 新增领出优先级 0d：整手副牌冒险甩（次顶张、纯对 ≥7）
+
+**问题**：整手同门副牌时，通用 12 只在 `validateThrow` 保证能甩时才整手甩出；K/A 单张为主的 ≤5 张小手（样本以「一对 + K/A 单张」的 3 张为主）实际甩牌成功率约 86%，但常被庄1/通用2/3/4 抢先拆成单张或对子，失去一墩出完、直接结束本局的机会。
+
+**修复**：新增领出优先级 0d，插在 0c 之后、庄1 之前。整手同一门副牌、牌型为甩、张数 2–5 时直接整手甩出，单张成分必须均 ≥ 该门次顶张（常规 K；等级 A/K 时 Q）；纯对子手（无单张成分）要求每个对子成分 ≥7；非 A/K 等级、最小单张为 Q 的档还要求该门初始 ≥9 张（当前整手 + 我已打出的该门，只取张数聚合，不读具体出牌、对手出牌或底牌）。纯单张 2 张与次顶张档不设初始门槛。不要求 `validateThrow` 必胜；甩牌失败仍由引擎罚分并强制出最小受阻子牌型。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x20261209d0d0000b`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为全部 0d 候选（领出时整手 2–5 张同门非主）；实际发牌 20 000 副：
+
+- 受影响发牌 1 075（5.4%）：A/B/平 = 193/71/811，p̂=0.5567，**99% Wilson 下界 0.5175 > 0.5，显著**。
+- 受影响三元组 1 137 个：A/B/平 = 196/73/868，胜率 0.5541。
+- 受影响三元组均值：净升级 +0.123、得分差 +5.04。
+- 全场景同口径：A/B/平 = 193/71/19 736（n=20 000），pA=0.5030，99% Wilson 下界 0.4939。
+
+**新增 10 项测试、修改 1 项测试**（lead-general-ladder.test.ts：新增 10 项；strategy-fingerprint.test.ts：修改 1 项），引擎 291 项 + ai 1280 项 + arena 265 项 + CLI 87 项 + client 256 项 = 2179 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/generic-lead.ts`、`packages/ai/src/ai-latest/utils.ts`、`packages/ai/src/ai-latest/lead.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/lead-general-ladder.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-06 22:56
 
 ### 领出优先级 0c 增补：整手同一门副牌一墩打完

@@ -7,8 +7,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { createCard } from '../model.js';
-import { Rank, SpecialSuit, Suit } from '../types.js';
-import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
+import { classify, Rank, SpecialSuit, Suit } from '../types.js';
+import type { Card, CardSuit, PlayedCards, Trick, TrumpDeclaration } from '../types.js';
 import type { AIContext } from '../ai-latest/types.js';
 import { minimalContext } from '../ai-latest/types.js';
 import { aiLeadPlay } from '../ai-latest/index.js';
@@ -157,6 +157,144 @@ describe('庄3.5 — 座位与张数限制', () => {
     expect(forbidsDeclarerSideMainTractor(low, p, 14)).toBe(false);
     expect(forbidsDeclarerSideMainTractor(points, p, 20)).toBe(false);
     expect(forbidsDeclarerSideMainTractor(low, a, 20)).toBe(false);
+  });
+});
+
+/** 一墩里只有我在某一槽位的出牌，用于构造「我已打出的该门」历史。
+ *  领出者与赢家都设为别人，避免触发 0a/0b/0c 的「上一墩我领出」证据。 */
+function trickOfMyPlays(myIndex: number, cards: Card[], cfg: TrumpDeclaration = CFG): Trick {
+  const lead = (myIndex + 1) % 4;
+  const slots = [0, 1, 2, 3].map(() => ({
+    cards: [] as Card[], pattern: classify([], cfg), leadSuit: null as CardSuit | null,
+  }));
+  slots[(myIndex - lead + 4) % 4] = { cards, pattern: classify(cards, cfg), leadSuit: null };
+  return {
+    plays: slots as [PlayedCards, PlayedCards, PlayedCards, PlayedCards],
+    leadPlayerIndex: lead,
+    winnerIndex: lead,
+    points: 0,
+  };
+}
+
+/** 初始该门张数 = 当前整手 + 我已打出的该门（不含底牌）。 */
+function ctxWithPlayed(
+  role: 'declarer' | 'partner' | 'attacker',
+  hand: Card[],
+  played: Card[],
+  cfg: TrumpDeclaration = CFG,
+): AIContext {
+  const base = ctxOf(role, hand.length, cfg);
+  return { ...base, trickHistory: [trickOfMyPlays(base.myIndex, played, cfg)] };
+}
+
+/** 同门低点数填充牌（默认等级 2，从 3 起避开 2）。 */
+const fillers = (n: number, from = 3): Card[] =>
+  Array.from({ length: n }, (_, i) => c(S, from + i));
+
+describe('0d — 整手副牌冒险甩', () => {
+  it('K+A 两张：纯单张不设初始门槛，仍甩', () => {
+    // 另一张 ♠A 还没现身，最坏情况下会盖住 ♠K；0d 仍整手甩出。
+    const hand = [c(S, 13), c(S, 14)];
+    for (const role of ['declarer', 'partner', 'attacker'] as const) {
+      const r = aiLeadPlay(hand, ctxOf(role, 2));
+      expect(r.tier).toBe('0d');
+      expect(show(r.cards)).toBe('S13,S14');
+    }
+  });
+
+  it('带对子的高单整手：次顶张档不设初始门槛，仍甩', () => {
+    // 无出牌历史（初始张数 = 当前张数）也甩；有历史照甩，不参与次顶张档判据。
+    const cases: Card[][] = [
+      [c(S, 12), c(S, 12), c(S, 14)],
+      [c(S, 13), c(S, 13), c(S, 14)],
+      [c(S, 14), c(S, 14), c(S, 12), c(S, 12), c(S, 13)],
+    ];
+    for (const hand of cases) {
+      expect(aiLeadPlay(hand, ctxOf('declarer', hand.length)).tier).toBe('0d');
+      const r = aiLeadPlay(hand, ctxWithPlayed('declarer', hand, fillers(2)));
+      expect(r.tier).toBe('0d');
+      expect(show(r.cards)).toBe(show(hand));
+    }
+  });
+
+  it('含对子的 Q 档仍要初始 ≥9；次顶张档不再受初始张数影响', () => {
+    // Q + K + K：最小单张 Q 低于次顶张 K，走 Q 档。
+    const qMixed = [c(S, 12), c(S, 13), c(S, 13)];
+    // 3 + 4 = 7：不到 Q 档门槛 9。
+    expect(aiLeadPlay(qMixed, ctxWithPlayed('declarer', qMixed, fillers(4))).tier).not.toBe('0d');
+    // 3 + 6 = 9：Q 档。
+    expect(aiLeadPlay(qMixed, ctxWithPlayed('declarer', qMixed, fillers(6))).tier).toBe('0d');
+    // 对照：K+ 混合手（Q + Q + A）初始 3 + 4 = 7 仍甩。
+    const kMixed = [c(S, 12), c(S, 12), c(S, 14)];
+    expect(aiLeadPlay(kMixed, ctxWithPlayed('declarer', kMixed, fillers(4))).tier).toBe('0d');
+  });
+
+  it('纯单张 Q 档：初始该门 ≥9 才甩', () => {
+    const qa = [c(S, 12), c(S, 14)];
+    // 2 + 6 = 8：不到 Q 档门槛
+    expect(aiLeadPlay(qa, ctxWithPlayed('declarer', qa, fillers(6))).tier).not.toBe('0d');
+    // 2 + 7 = 9：Q 档
+    expect(aiLeadPlay(qa, ctxWithPlayed('declarer', qa, fillers(7))).tier).toBe('0d');
+  });
+
+  it('混合手 Q 档：初始该门 ≥9 才甩', () => {
+    const qMixed = [c(S, 12), c(S, 13), c(S, 13)];
+    // 3 + 5 = 8：不到 Q 档门槛
+    expect(aiLeadPlay(qMixed, ctxWithPlayed('declarer', qMixed, fillers(5)))
+      .tier).not.toBe('0d');
+    // 3 + 6 = 9：Q 档
+    expect(aiLeadPlay(qMixed, ctxWithPlayed('declarer', qMixed, fillers(6))).tier).toBe('0d');
+  });
+
+  it('等级 A/K：Q 是次顶张，与 K 同判据', () => {
+    const levelA: TrumpDeclaration = { ...CFG, level: Rank.Ace };
+    const levelK: TrumpDeclaration = { ...CFG, level: Rank.King };
+    // 等级 A：K 是顶张、Q 是次顶张；KK + Q 初始 8 可甩。
+    const qa = [c(S, 13), c(S, 13), c(S, 12)];
+    expect(aiLeadPlay(qa, ctxWithPlayed('declarer', qa, fillers(5), levelA)).tier).toBe('0d');
+    // 等级 2 同一手：Q 低于次顶张 K，初始 8 不够（Q 档要 9）。
+    expect(aiLeadPlay(qa, ctxWithPlayed('declarer', qa, fillers(5))).tier).not.toBe('0d');
+    // 等级 K：A 是顶张、Q 是次顶张；AA + Q 初始 8 可甩。
+    const qk = [c(S, 14), c(S, 14), c(S, 12)];
+    expect(aiLeadPlay(qk, ctxWithPlayed('declarer', qk, fillers(5), levelK)).tier).toBe('0d');
+  });
+
+  it('纯对子：所有对子 ≥7 即甩，不设初始门槛', () => {
+    // AA + QQ（非连续对，牌型为甩）；无出牌历史也甩。
+    const big = [c(S, 14), c(S, 14), c(S, 12), c(S, 12)];
+    expect(aiLeadPlay(big, ctxOf('declarer', big.length)).tier).toBe('0d');
+    // 4 + 3 = 7：初始张数不参与判据，仍甩。
+    expect(aiLeadPlay(big, ctxWithPlayed('declarer', big, fillers(3))).tier).toBe('0d');
+    // 7 是对子门槛的边界：AA + 77 可甩。
+    const boundary = [c(S, 14), c(S, 14), c(S, 7), c(S, 7)];
+    expect(aiLeadPlay(boundary, ctxOf('declarer', boundary.length)).tier).toBe('0d');
+    // 小对（66 + 44）低于对子门槛，仍不甩。
+    const small = [c(S, 6), c(S, 6), c(S, 4), c(S, 4)];
+    expect(aiLeadPlay(small, ctxOf('declarer', small.length)).tier).not.toBe('0d');
+  });
+
+  it('最小单张低于门槛且无初始张数时不甩', () => {
+    const hands = [
+      [c(S, 13), c(S, 7)],
+      [c(S, 12), c(S, 14)],
+      [c(S, 13), c(S, 13), c(S, 12)],
+      [c(S, 14), c(S, 14), c(S, 13), c(S, 12)],
+      [c(S, 14), c(S, 13), c(S, 7)],
+    ];
+    for (const hand of hands) {
+      expect(aiLeadPlay(hand, ctxOf('declarer', hand.length)).tier).not.toBe('0d');
+    }
+  });
+
+  it('超过 5 张不甩', () => {
+    // 拖拉机 + K/A 单张共 6 张；最小单张满足 K+，但张数超上限。
+    const hand = [c(S, 9), c(S, 9), c(S, 10), c(S, 10), c(S, 13), c(S, 14)];
+    expect(aiLeadPlay(hand, ctxOf('attacker', 6)).tier).not.toBe('0d');
+  });
+
+  it('整手主牌不甩', () => {
+    const hand = [c(H, 13), c(H, 14)];
+    expect(aiLeadPlay(hand, ctxOf('declarer', 2)).tier).not.toBe('0d');
   });
 });
 

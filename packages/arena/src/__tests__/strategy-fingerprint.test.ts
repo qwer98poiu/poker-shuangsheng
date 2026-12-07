@@ -72,8 +72,9 @@ describe('AI 策略指纹', () => {
     // 2026-11-28 第二家副顶单同花色避分（不拆结构，NT 同步）后为 177
     // 2026-11-29 第二家/第三家“已证明不可盖”规则后仍为 177
     // 2026-12-06 吊主单张 A 以上按有效点数升序后为 179
-    expect(statsA.matches.oppLevel).toEqual({ n: 179, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 179, d: 20 });
+    // 2026-12-07 新增 0d 整手副牌冒险甩（次顶张 / 纯对 ≥7 / Q 档初始 ≥9）后为 186
+    expect(statsA.matches.oppLevel).toEqual({ n: 186, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 186, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);

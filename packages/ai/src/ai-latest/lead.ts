@@ -13,12 +13,14 @@ import {
 import { tryDrain } from './drain.js';
 import { tryAttackerTractor, tryAttackerTop, tryAttackerDrain } from './attacker-lead.js';
 import { computeActiveLongSuit } from './suit-memory.js';
-import { tryGenericLadder, hasWorthGenericLead } from './generic-lead.js';
+import {
+  tryGenericLadder, hasWorthGenericLead, tryZeroDWholeSuitThrow,
+} from './generic-lead.js';
 import { sortPreferLevelSingle } from './utils.js';
 
 /** 领出阶梯档位标签（诊断/测试用，随 `_aiLeadPlay` 的结果一起返回）。 */
 export type LeadTier =
-  | '0a' | '0b' | '0c'
+  | '0a' | '0b' | '0c' | '0d'
   | '庄1'
   | '通用2' | '通用3' | '庄3.5' | '通用4'
   | '通用' | '兜底';
@@ -162,6 +164,11 @@ export function _aiLeadPlay(
   if (trumpDump) return { ...trumpDump, tier: '0c' };
   const wholeSuitDump = tryLeadWholeSuitDump(hand, ctx, longSuit);
   if (wholeSuitDump) return { ...wholeSuitDump, tier: '0c' };
+
+  // 0d：整手同一副花色的冒险甩（最小单张 ≥K、≤5 张）。纯静态条件，不看历史；
+  // 允许甩牌失败，失败由引擎强制出小并罚分。必须排在庄1 之前。
+  const wholeSuitThrow = tryZeroDWholeSuitThrow(hand, ctx);
+  if (wholeSuitThrow) return { ...wholeSuitThrow, tier: '0d' };
 
   const isDeclarerSide = ctx.isDeclarer || ctx.isDeclarerPartner;
 

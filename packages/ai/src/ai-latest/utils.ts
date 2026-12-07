@@ -83,6 +83,19 @@ export function getTopOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
   return Rank.Ten; // fallback
 }
 
+/**
+ * Get the second-highest non-trump rank for a given off-suit.
+ * Level rank cards are trump and skipped: level 2 -> A, K; level=A -> K, Q;
+ * level=K -> A, Q; level=Q -> A, K.
+ */
+export function getSecondOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
+  const top = getTopOffSuitRank(suit, config);
+  for (const r of [Rank.Ace, Rank.King, Rank.Queen, Rank.Jack, Rank.Ten]) {
+    if (r !== config.level && r !== top) return r;
+  }
+  return Rank.Nine; // fallback
+}
+
 /** Whether a card is a "big card" (大牌) in its off-suit. */
 export function isBigOffSuitCard(card: Card, config: TrumpDeclaration): boolean {
   if (isTrump(card, config)) return false;
