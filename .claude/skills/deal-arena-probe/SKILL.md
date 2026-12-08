@@ -8,7 +8,8 @@
 - 需要确认「改动是否真的改牌」以及只在这批牌上算胜负。
 - 策略类分析里的「该不该加分 / 为什么这么打」也可以先用 probe 定位命中面。
 
-不要在以下场景用它：只看对局结果、不限定决策分支时，直接用 `arena` / `arena:deal`。
+不要在以下场景用它：只看对局结果、不限定决策分支时，用 `arena:deal` 全场景。
+**一般不运行对局竞技场（`arena`），除非用户明确要求。**
 
 ## 0. 粗筛与路由（先跑这个）
 
@@ -20,7 +21,7 @@ npm run arena:deal -- --min-deals 2500 --max-deals 2500 --seed <S1> \
   --out /tmp/screen-<slug>.json
 ```
 
-默认口径：6 个等级（2,5,10,Q,K,A）、固定 P0、无 filter。粗筛与后续正式 run 必须同口径；
+默认口径：6 个等级（2,5,10,Q,K,A）、固定 P0。粗筛与后续正式 run 必须同口径；
 改动涉及其他庄位时，显式加 `--declarer-seats`，并让后续步骤保持一致。
 
 读数用 JSON 里的 `stats.dealOutcome`（**不要用 `outcome.pHat`**）：
@@ -216,7 +217,7 @@ npm run arena:deal -- --min-deals 10000 --max-deals 20000 --seed <S3> \
 - 达到 `--min-deals` 后，受影响发牌显著即停；到 20000 未显著也停，不自行加样本。
 - `--workers` 可用；probe 统计跨 worker 合并，注意 worker 数一般不超过开发机物理核数。
 - 中断会写 `"partial": true` 的 JSON，probe 统计包含已跑部分；固定预算重跑用同一 seed。
-- 正式 run 的 seed、等级、庄位、filter、样本量、发牌 p̂/CI 写 Changelog；三元组只写胜率，不写下界/显著性；pilot 不写。
+- 正式 run 的 seed、等级、庄位、实际发牌、发牌 p̂/CI 写 Changelog；三元组只写计数、A/B/平、胜率与均值，不写下界与显著性。新条目不写粗筛、a/b 初判、pilot。
 
 ### 7. 读结果
 
@@ -234,19 +235,51 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
 `shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`。
 `stats.skippedLegs/skippedTriples` 是短路合成量；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
 不能再用「handPlayed = 3 × 三元组」反推三元组数。
-`tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组胜率。
+`tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组计数、A/B/平、胜率与均值。
 `dealSignificance.pHat` 与 `ciLower` 是 **leader** 口径；要报告「A 是否更好」，用
 `p̂_aff = (dealA + 0.5*dealDraw) / affectedDeals` 与 `leader` 一起判断。
 
 ### 8. 写 Changelog
 
+**发牌竞技场 probe**（只统计实际改牌的发牌）：
+
 ```markdown
-**验证（只统计实际改牌的发牌）**：发牌竞技场 A=改动后 ai-latest，B=main 上一提交（YYYY-MM-DD HH:MM 的…）的 ai-latest（临时副本，逐字节相同），seed `0x…`，6 个默认等级（2/5/10/Q/K/A），固定 P0，无 filter，N 副；条件命中 X 次，实际改牌发牌 Y 副（Z%）、受影响三元组 W 个。发牌多数决 A/B/平 = …，p̂=…，99% Wilson 下界 …，显著/未显著；受影响三元组 …，胜率 …（三元组不独立，仅报胜率）；均值 tierNorthStar …、ptsNorthStar …。
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为…；`--probe-check N` 假阴性 0、影子校验一致；实际发牌 N 副：
+
+- 受影响发牌 X（Z%）：A/B/平 = …, p̂=…，**99% Wilson 下界 … > 0.5，显著**。
+- 受影响三元组 W 个：A/B/平 = …，胜率 …。
+- 受影响三元组均值：净升级 …、得分差 …。
+- 全场景同口径：A/B/平 = …，p̂=…，99% Wilson 下界 …。
 ```
 
-- 只写正式 run；粗筛、a/b 初判、probe pilot 的数字不进 Changelog。
+**发牌竞技场全场景**（非 probe）：
+
+```markdown
+**验证（发牌竞技场，全场景）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 N 副：
+
+- 发牌 A/B/平 = …（改判 X 副，d%），p̂=…，**99% Wilson 下界 … > 0.5，显著**。
+- 得分差 …（有则写）。
+```
+
+**对局竞技场**（一般不跑，见注意事项）：
+
+```markdown
+**验证（对局竞技场）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，固定 N 场（N/2 对决，M 小手）。胜率 A/B/平 = …，p̂=…，99% Wilson 下界 …。
+```
+
+- **条件行只写**：A/B 是什么策略、seed、等级、probe 条件、实际发牌；自检压成一句。不写
+  `--min-deals/--max-deals`、早停、`--skip-follow-verify`、命中次数、实际改牌决策数、`无 filter`。
+- **数据分条**：受影响发牌在前（显著性只对它）；三元组只写计数、A/B/平、胜率与均值，
+  不写下界或「显著/未显著」；全场景同口径只写数字，不写「未显著」。
+- **多种子合并**：条件行列 seed；每个种子一条只写「发牌 N 副，受影响发牌 X 副」；
+  合并数据按受影响发牌、受影响三元组、受影响三元组均值各占一条，胜率与均值只写合并后的。
+- **只写正式 run**；新条目不写粗筛、a/b 初判、probe pilot 的数字（除非用于验证策略不改变或性能指标）。
+- **改写不新增信息**：缺失的字段保持缺失，不补算、不补测。
+- 均值用中文名：**净升级**（`tierNorthStar` 的均值）、**得分差**（`ptsNorthStar` 的均值）；
+  分母是受影响三元组数，格式固定为 `受影响三元组均值：净升级 …、得分差 …`。控制台与 JSON
+  仍用英文字段名。
 - **不写提交哈希**（S11），用日期指代历史。
-- 未显著但有趋势：写清预算、p̂、下界与已测样本，不扩大样本，不重测 Elo（若刻度行已是「待重测」）。
+- 未显著但有趋势：写清 p̂、下界与已测样本，不扩大样本，不重测 Elo（若刻度行已是「待重测」）。
 
 ### 9. 收口清理
 
@@ -259,9 +292,11 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
 
 - **先粗筛再 probe**：2500 副全场景都看不出改判子集有方向性时，probe 通常也救不回来；
   宽而弱的改动应停下报告，而不是换更窄的条件重跑。
+- **一般不运行对局竞技场（`arena`）**：除非用户明确要求；判断策略强弱先用发牌竞技场 probe。
 - **q 的 90% 检验只做 triage**：不是项目 99% 判据，不能写进 Changelog 显著性。
 - **三元组不独立**：三元组共享牌局与决策，不能当独立样本做显著性；项目判据只对发牌。
-  Changelog 只写三元组 A/B/平与胜率，不写下界或「显著/未显著」。
+  Changelog 只写三元组计数、A/B/平、胜率与均值（净升级/得分差），不写下界、「显著/未显著」
+  或括号说明（「三元组不独立」只写在本节，不进 Changelog）。
 - **2500 副的单位是（牌组 × 等级）**：6 级约 417 个牌组，跨级之间相关；`n_F / q` 只作规划参考。
 - **两种「受影响」不可混用**：probe 的受影响子集是决策级、在结果之前定义；a/b 的 q 是结果级、
   在结果之后，可能高估分支效应。
