@@ -5,8 +5,9 @@
  * `/proc/cpuinfo` 的 (physical id, core id) 去重；探测失败时退回逻辑核数
  * （宁可多用也不悄悄少用）。
  *
- * 超线程并不带来线性吞吐：本机 4 逻辑核 / 2 物理核实测，record 4,000 手
- * 4 worker 反而比 2 worker 慢（35s vs 30s）。CLI 的 `--workers` 仍可显式覆盖。
+ * 超线程并不带来线性吞吐：worker 数超过物理核数后，多出的 worker 只会互相
+ * 争抢物理核，通常反而更慢。CLI 的 `--workers` 仍可显式覆盖，但不要超过本机
+ * 物理核数。
  */
 import fs from 'node:fs';
 import os from 'node:os';
