@@ -352,7 +352,7 @@ function report(
 }
 
 // ────────────────────────────────────────────────────────────
-// 结构类检查 S1–S14
+// 结构类检查 S1–S18
 // ────────────────────────────────────────────────────────────
 
 function checkS1Dates(commits: CommitInfo[]): void {
@@ -934,6 +934,75 @@ function checkS16MeasuredData(c: CommitInfo): void {
   for (const token of measuredDataTokens(c.body)) {
     report('S16', MODE.INFO, c.short, `提交信息含浮点数 \`${token}\`，疑似测试数据`,
       '测量值（耗时、p̂/CI、胜率、Elo、样本量）写 Changelog；确认不是测试数据可忽略');
+  }
+}
+
+/**
+ * S17：提交信息单行宽度上限。
+ *
+ * 72 列是 git 提交信息的通行上限；中文按**每个非 ASCII 字符 2 列**计，与终端
+ * 显示宽度一致。`Co-Authored-By:` 是署名行，长度由模型名与邮箱决定，不受此限。
+ *
+ * 与 S16/T8 一样按自描述门禁生效：只检查「自己的树里已含本规则」的提交，
+ * 不追溯引入之前的提交——历史里的长行不因此被翻出来重写。
+ */
+const MAX_COMMIT_LINE_WIDTH = 72;
+
+/** 显示宽度：非 ASCII 一律计 2 列（按本项约定，不细分 East Asian Width）。 */
+function commitLineWidth(line: string): number {
+  let width = 0;
+  for (const ch of line) width += (ch.codePointAt(0) ?? 0) > 0x7f ? 2 : 1;
+  return width;
+}
+
+function hasS17Rule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkS17CommitLineWidth');
+}
+
+function checkS17CommitLineWidth(c: CommitInfo): void {
+  if (c.isMerge || !hasS17Rule(c.sha)) return;
+  const lines = c.body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (/^Co-Authored-By:/i.test(lines[i])) continue;
+    const width = commitLineWidth(lines[i]);
+    if (width > MAX_COMMIT_LINE_WIDTH) {
+      report(
+        'S17',
+        MODE.ERROR,
+        c.short,
+        `提交信息第 ${i + 1} 行宽 ${width} 列，超过 ${MAX_COMMIT_LINE_WIDTH} 列上限`,
+        `实际：${lines[i].length > 60 ? `${lines[i].slice(0, 60)}…` : lines[i]}`,
+      );
+    }
+  }
+}
+
+/**
+ * S18：提交信息不用 bullet。需要枚举时用数字序号（`1. `、`2. `）——纯文本终端里
+ * 更易读，也不会与 diff 的 `-`/`+` 混淆。
+ */
+const COMMIT_BULLET_RE = /^[\s　]*([-*•])[\s　]+/;
+
+function hasS18Rule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkS18NoBullets');
+}
+
+function checkS18NoBullets(c: CommitInfo): void {
+  if (c.isMerge || !hasS18Rule(c.sha)) return;
+  const lines = c.body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(COMMIT_BULLET_RE);
+    if (m) {
+      report(
+        'S18',
+        MODE.ERROR,
+        c.short,
+        `提交信息第 ${i + 1} 行使用了列表符号「${m[1]}」`,
+        '提交信息不用 bullet；需要枚举时用数字序号（1. 2. 3.）',
+      );
+    }
   }
 }
 
@@ -2160,6 +2229,8 @@ async function main(): Promise<number> {
     checkS14(c);
     checkS15(c);
     checkS16MeasuredData(c);
+    checkS17CommitLineWidth(c);
+    checkS18NoBullets(c);
     checkS6(c, readFileAt(c.sha, 'CHANGELOG.md'));
     checkT8ModifiedTests(c);
     checkStrictTestLines(c);
