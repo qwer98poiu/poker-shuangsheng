@@ -13,6 +13,7 @@ import {
 } from '../deal-arena.js';
 import type { DealSweepResult, Scenario, Triple } from '../deal-arena.js';
 import { tierOf } from '../tier.js';
+import { emptyProbeStats } from '../probe.js';
 
 const LEVEL = 2;
 
@@ -260,6 +261,58 @@ describe('场景矩阵', () => {
     const suited = acc.scenarios.get(scenarioKey({ level: null, suit: 'suited', role: 'overall' }))!;
     expect(suited.pts.n).toBe(1);
     expect(suited.pts.sumD).toBeCloseTo(20, 12);
+  });
+});
+
+describe('probe 场景样本（probeScenarios）', () => {
+  const coreKey = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
+
+  it('只收相关 A 腿改牌的发牌；分子仍按全副合格三元组聚合', () => {
+    const acc = createDealStats([LEVEL]);
+    const triples = [
+      syntheticTriple(0, 40, 120, 40), // A 胜
+      syntheticTriple(1, 120, 40, 40), // B 胜
+    ];
+    triples[0].changedAB = true; // 只有 AB 腿、第一个三元组改牌
+    const res = sweepOf(0, triples);
+    res.probe = { ...emptyProbeStats(), affectedDeals: 1, dealDraw: 1 };
+    addDealSweep(acc, res);
+
+    // 核心场景：两副三元组多数决为平；样本只有这一副改牌发牌。
+    const core = acc.probeScenarios.get(coreKey)!;
+    expect(core.tier).toEqual({ n: 1, a: 0, b: 0, draw: 1 });
+    expect(core.pts.n).toBe(1);
+    expect(core.pts.sumD).toBeCloseTo(0, 12);
+    // 与 probe 全局计数逐数一致（核心场景 = 发牌口径）。
+    expect(core.tier).toEqual({
+      n: acc.probe.affectedDeals, a: acc.probe.dealA,
+      b: acc.probe.dealB, draw: acc.probe.dealDraw,
+    });
+    // 庄家行只看 AB：样本含该副，分子仍是全副多数决（t0 平、t1 B → B）。
+    const declarer = acc.probeScenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'declarer' }))!;
+    expect(declarer.tier).toEqual({ n: 1, a: 0, b: 1, draw: 0 });
+    // 闲家行只看 BA：两条 BA 都未改牌 → 空样本。
+    const defender = acc.probeScenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'defender' }))!;
+    expect(defender.tier).toEqual({ n: 0, a: 0, b: 0, draw: 0 });
+    expect(defender.pts.n).toBe(0);
+  });
+
+  it('merge 与 JSON 往返保留 probeScenarios', () => {
+    const build = (changed: boolean): ReturnType<typeof createDealStats> => {
+      const acc = createDealStats([LEVEL]);
+      const triples = [syntheticTriple(0, 40, 120, 40)];
+      if (changed) triples[0].changedAB = true;
+      addDealSweep(acc, sweepOf(0, triples));
+      return acc;
+    };
+    const merged = mergeDealStats(build(true), build(false));
+    expect(merged.probeScenarios.get(coreKey)!.tier).toEqual({ n: 1, a: 1, b: 0, draw: 0 });
+
+    const back = dealStatsFromJSON(dealStatsToJSON(merged));
+    expect([...back.probeScenarios.keys()].sort()).toEqual([...merged.probeScenarios.keys()].sort());
+    for (const key of merged.probeScenarios.keys()) {
+      expect(back.probeScenarios.get(key)).toEqual(merged.probeScenarios.get(key));
+    }
   });
 });
 

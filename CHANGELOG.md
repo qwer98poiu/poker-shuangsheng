@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-10 00:12
+
+### Deal 竞技场 probe：目标按改牌子集推算，场景表改用改牌发牌作分母
+
+**问题**：probe 模式下进度目标与 ETA 仍按总胜率推算。改动只影响一小部分发牌时，总 p̂ 被稀释到接近 0.5，目标基本直接顶到上限，进度条对实际早停点没有信息量；sticky 行的 probe 数据只有一行后缀，报告的两张场景表也仍按全部发牌统计，验收判据不显眼。
+
+**修复**：进度、早停提示与报告头的「有效发牌」统一改为「发牌」。进度行改为固定每 100 副刷新一次（与整体竞技场一致），`--step-deals`（显著性检查间隔与目标取整粒度）默认由 250 改为 1000。probe 模式 sticky 行成对展示「改牌/全局」的 leader、p̂ 与 99% CI 下界（尚无实际改牌时改牌侧记 `—`），目标与 ETA 改用 `requiredMatchesForSignificance` 求改牌发牌所需样本，再按受影响率换算回总发牌数并钳制在 `[minDeals, maxDeals]`；目标调整行改用 probe 文案。
+
+`DealStats` 新增 `probeScenarios`，三元组记录 `changedAB/changedBA`。probe 模式报告的两张场景表只收「本场景内相关 A 腿实际改牌」的发牌作分母，分子仍是该副原本的多数决/均值，核心行与 `probe.dealA/B/draw` 逐数一致；小局分析与全局指标保持全样本。报告头部新增 probe 结论区，总胜率结论降为辅助。`probeScenarios` 纳入 worker merge 与 JSON 往返；README 中英同步。
+
+**新增 8 项测试、删除 1 项测试**（deal-arena.test.ts：新增 2 项；deal-ladder.test.ts：新增 5 项、删除 1 项；deal-report.test.ts：新增 1 项），引擎 291 项 + ai 1280 项 + arena 272 项 + CLI 87 项 + client 256 项 = 2186 项通过。
+
+- **影响文件**：`packages/arena/src/deal-arena.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-report.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/__tests__/deal-arena.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`、`README.md`
+
 ## 2026-12-08 19:40
 
 ### workers.ts 注释去掉本机实测数据

@@ -143,6 +143,25 @@ describe('得分差表', () => {
   });
 });
 
+describe('probe 受限样本表', () => {
+  it('tier/pts 行可改用 probeScenarios 作分母', () => {
+    const acc = createDealStats([2]);
+    const key = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
+    acc.scenarios.get(key)!.tier = { n: 10, a: 6, b: 3, draw: 1 };
+    acc.probeScenarios.get(key)!.tier = { n: 2, a: 2, b: 0, draw: 0 };
+    const row = tierScenarioRows(acc, [2], acc.probeScenarios)[0];
+    expect(row.cells).toEqual([
+      '总体（核心）',
+      '1.0000（2/2）',
+      '0.0000（0/2）',
+      '0.0000（0/2）',
+      '不显著',
+    ]);
+    const ptsRow = ptsScenarioRows(acc, [2], acc.probeScenarios)[0];
+    expect(ptsRow.cells).toEqual(['总体', '—', '—']);
+  });
+});
+
 describe('小局分析表', () => {
   it('胜率行改名；只有胜率类指标带显著性，其余为 —', () => {
     const acc = createDealStats([2]);

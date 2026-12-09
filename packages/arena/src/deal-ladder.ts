@@ -4,8 +4,9 @@
  * 与 CLI 分离：`deal-run.ts` 在模块加载时执行 `main()`，测试 import 它会直接跑 CLI；
  * 这里只放与进程/IO 无关的循环逻辑，批量跑牌、时钟、输出经 `deps` 注入。
  *
- * 统计单位 = 发牌。每 `--step-deals` 副（有效发牌）检查一次发牌口径的显著性；
- * 显著且达到最小样本即停；未显著则按当前 p̂ 推算所需发牌数并上调目标。
+ * 统计单位 = 发牌。进度行每 `PROGRESS_DEALS` 副刷新一次；每 `--step-deals` 副
+ * 检查一次发牌口径的显著性并输出保留行；显著且达到最小样本即停；未显著则按
+ * 当前 p̂ 推算所需发牌数并上调目标。
  */
 import { mergeDealStats } from './deal-arena.js';
 import type { DealStats } from './deal-arena.js';
@@ -14,8 +15,11 @@ import type { SignificanceResult } from './significance.js';
 import { formatDuration, estimateRemaining } from './progress.js';
 import type { ProgressLines } from './progress.js';
 
-/** 进度行节奏（有效发牌数）。 */
+/** 工作分块粒度（发牌数）：一批最多跑这么多副，也是最小样本的下限。 */
 export const BATCH_DEALS = 25;
+
+/** 进度行刷新节奏（发牌数），与整体竞技场的每 100 场一致。 */
+export const PROGRESS_DEALS = 100;
 
 export interface DealLadderArgs {
   workers: number;
@@ -29,9 +33,19 @@ export interface DealLadderArgs {
 export interface DealLadderState {
   acc: DealStats;
   outcome: SignificanceResult;
-  /** 当前目标有效发牌数（达标未显著时被推算上调）。 */
+  /** 当前目标发牌数（达标未显著时被推算上调）。 */
   target: number;
   interrupted: boolean;
+}
+
+/** probe 受影响子集的显著性快照（sticky 行成对展示用）。 */
+export interface ProbeStatus {
+  leader: 'A' | 'B' | null;
+  pHat: number;
+  ciLower: number;
+  significant: boolean;
+  affectedDeals: number;
+  acceptedDeals: number;
 }
 
 export interface DealLadderDeps {
@@ -43,8 +57,13 @@ export interface DealLadderDeps {
   lines: ProgressLines;
   /** probe 模式：受影响发牌已显著（99% 下界 > 0.5）。 */
   probeStopSignificant?(): boolean;
-  /** probe 模式下受影响子集的进度行；null/未提供 = 不打印。 */
-  probeStatus?(): string | null;
+  /** probe 受影响子集的显著性快照；null/未提供 = 不打印。 */
+  probeStatus?(): ProbeStatus | null;
+  /**
+   * probe 模式的目标推算（总发牌单位）；null/未提供 = 按总胜率推算。
+   * 改牌子集显著所需样本换算回总发牌数，进度与 ETA 才对应实际早停点。
+   */
+  probeProjectTarget?(): { target: number; why: string } | null;
 }
 
 /** 发牌口径显著性：A 对多则 A 胜，B 对多则 B 胜，相等算平（平局折 0.5）。 */
@@ -62,7 +81,7 @@ export function verdictOf(acc: DealStats, nameA: string, nameB: string): string 
 }
 
 /**
- * 按当前胜率推算显著所需有效发牌数（动态目标，与整体竞技场同一函数同一口径）。
+ * 按当前胜率推算显著所需发牌数（动态目标，与整体竞技场同一函数同一口径）。
  * 中止局已结算，不再有「作废」折算；p̂ ≤ 0.5 或推算值超过上限时取上限。
  */
 export function projectTarget(
@@ -71,7 +90,7 @@ export function projectTarget(
   maxDeals: number,
 ): { target: number; why: string } {
   const n = acc.dealOutcome.n;
-  if (n === 0) return { target: maxDeals, why: '尚无有效发牌，按上限计' };
+  if (n === 0) return { target: maxDeals, why: '尚无发牌，按上限计' };
   const required = requiredMatchesForSignificance(
     acc.dealOutcome.a, acc.dealOutcome.b, acc.dealOutcome.draw, n, stepDeals, maxDeals,
   );
@@ -106,6 +125,12 @@ export function shouldStopForProbe(
   return acc.acceptedDeals >= minDeals && probeStopSignificant?.() === true;
 }
 
+/** sticky 行里的显著性状态词（成对展示时不带「继续」后缀）。 */
+function statusToken(significant: boolean, reachedMin: boolean): string {
+  if (!significant) return '未显著';
+  return reachedMin ? '★显著' : '★显著·样本未满';
+}
+
 /**
  * 样本阶梯主循环：跑到目标 → 显著即停 / 达标未显著则按当前胜率推算并上调目标。
  * 每次显著性检查（每 stepDeals 副）都判停，不等跑满当前目标。
@@ -117,14 +142,15 @@ export async function runDealLadder(
 ): Promise<void> {
   const { lines } = deps;
   let nextDeal = 0;
-  let nextProgress = BATCH_DEALS;
+  let nextChunk = BATCH_DEALS;
+  let nextProgress = PROGRESS_DEALS;
   let nextSignificance = args.stepDeals;
   // --until-significant 无最小样本，进度基准先按第一次检查（stepDeals）计
   state.target = args.untilSignificant ? args.stepDeals : args.minDeals;
 
   for (;;) {
     while (state.acc.acceptedDeals < state.target && !state.interrupted) {
-      const aim = Math.min(nextProgress, state.target);
+      const aim = Math.min(nextChunk, state.target);
       const attempts = Math.max(1, aim - state.acc.acceptedDeals);
       const W = args.workers;
       const chunk = Math.ceil(attempts / W);
@@ -138,39 +164,60 @@ export async function runDealLadder(
       const results = await Promise.all(tasks);
       for (const r of results) state.acc = mergeDealStats(state.acc, r);
       nextDeal += attempts;
+      nextChunk += BATCH_DEALS;
       // 让出一个宏任务，让 --workers 1 时也能收到 SIGINT。
       await new Promise<void>(resolve => setImmediate(resolve));
 
-      if (state.acc.acceptedDeals < nextProgress) continue;
-      nextProgress += BATCH_DEALS;
+      const progressDue = state.acc.acceptedDeals >= nextProgress;
+      const significanceDue = state.acc.acceptedDeals >= nextSignificance;
+      if (!progressDue && !significanceDue) continue;
 
       const elapsedMs = deps.elapsedMs();
       const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
       const abortNote = state.acc.abortedHands > 0
         ? `（已中止 ${state.acc.abortedHands} 小局）`
         : '';
-      const progress = `有效发牌 ${state.acc.acceptedDeals} 副${abortNote}`
-        + ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
+      const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
+      const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
         + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
 
-      if (state.acc.acceptedDeals < nextSignificance) {
-        lines.progress(progress);
+      if (progressDue) {
+        nextProgress = (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS;
+      }
+      if (!significanceDue) {
+        lines.progress(base + tail);
         continue;
       }
-      nextSignificance += args.stepDeals;
+      // 显著性行自带进度信息，与进度行同刻时只输出前者。
+      nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
       state.outcome = dealOutcome(state.acc);
-      const status = state.outcome.significant
-        ? (state.acc.acceptedDeals >= args.minDeals ? '★ 显著' : '★ 显著（未达最小样本，继续）')
-        : '未显著，继续';
-      const probeLine = deps.probeStatus?.();
-      lines.sticky(
-        `${progress} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
-        + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}`
-        + (probeLine ? ` | ${probeLine}` : ''),
-      );
+      const reachedMin = state.acc.acceptedDeals >= args.minDeals;
+      const probe = deps.probeStatus?.() ?? null;
+      if (probe) {
+        const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
+        const affected = probe.affectedDeals > 0;
+        const fmt = (v: number): string => affected ? v.toFixed(4) : '—';
+        const probeLeader = affected ? (probe.leader ?? '—') : '—';
+        const probeStatus = affected ? statusToken(probe.significant, reachedMin) : '—';
+        lines.sticky(
+          `${base} | 改牌 ${probe.affectedDeals} 副（${rate.toFixed(2)}%）${tail}`
+          + ` | leader=${probeLeader}/${state.outcome.leader ?? '—'}`
+          + ` p̂=${fmt(probe.pHat)}/${state.outcome.pHat.toFixed(4)}`
+          + ` | 99% CI 下界=${fmt(probe.ciLower)}/${state.outcome.ciLower.toFixed(4)}`
+          + ` | ${probeStatus}/${statusToken(state.outcome.significant, reachedMin)}（改牌/全局）`,
+        );
+      } else {
+        const status = state.outcome.significant
+          ? (reachedMin ? '★ 显著' : '★ 显著（未达最小样本，继续）')
+          : '未显著，继续';
+        lines.sticky(
+          `${base}${tail} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
+          + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}`,
+        );
+      }
       if (shouldStopAfterCheck(state.outcome, state.acc, args.minDeals)) break;
       if (shouldStopForProbe(state.acc, args.minDeals, deps.probeStopSignificant)) {
-        lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：有效发牌 ${state.acc.acceptedDeals} 副`);
+        lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
         return;
       }
     }
@@ -179,18 +226,30 @@ export async function runDealLadder(
     state.outcome = dealOutcome(state.acc);
     if (shouldStopAfterCheck(state.outcome, state.acc, args.minDeals)) break;
     if (shouldStopForProbe(state.acc, args.minDeals, deps.probeStopSignificant)) {
-      lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：有效发牌 ${state.acc.acceptedDeals} 副`);
+      lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
       break;
     }
     if (state.target >= args.maxDeals) break;
-    const proj = projectTarget(state.acc, args.stepDeals, args.maxDeals);
+    const probeProj = deps.probeProjectTarget?.() ?? null;
+    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals);
     if (proj.target <= state.target) break; // 推算不再增长，别空转
-    lines.sticky(
-      `总胜率尚未显著（p̂=${state.outcome.pHat.toFixed(4)}，99% CI 下界=${state.outcome.ciLower.toFixed(4)}）`
-      + `，目标调整: ${state.target} → ${proj.target} 副（${proj.why}）`,
-    );
+    if (probeProj) {
+      const p = deps.probeStatus?.() ?? null;
+      const detail = p && p.affectedDeals > 0
+        ? `改牌 p̂=${p.pHat.toFixed(4)}，99% CI 下界=${p.ciLower.toFixed(4)}`
+        : '尚无实际改牌';
+      lines.sticky(
+        `probe 尚未显著（${detail}），目标调整: ${state.target} → ${proj.target} 副（${proj.why}）`,
+      );
+    } else {
+      lines.sticky(
+        `总胜率尚未显著（p̂=${state.outcome.pHat.toFixed(4)}，99% CI 下界=${state.outcome.ciLower.toFixed(4)}）`
+        + `，目标调整: ${state.target} → ${proj.target} 副（${proj.why}）`,
+      );
+    }
     state.target = proj.target;
-    nextProgress = Math.max(nextProgress, (Math.floor(state.acc.acceptedDeals / BATCH_DEALS) + 1) * BATCH_DEALS);
+    nextChunk = Math.max(nextChunk, (Math.floor(state.acc.acceptedDeals / BATCH_DEALS) + 1) * BATCH_DEALS);
+    nextProgress = Math.max(nextProgress, (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS);
     nextSignificance = Math.max(nextSignificance, (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals);
   }
 }

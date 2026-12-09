@@ -9,10 +9,11 @@
  * 等级胜率）附 99% 显著性，其余指标显示 —。显著性走逐副配对差（内部字段
  * `winRates`），导出 JSON 不写该字段。
  */
-import type { DealStats, DeclarerIdx, Scenario } from './deal-arena.js';
+import type { DealStats, DeclarerIdx, Scenario, ScenarioStats } from './deal-arena.js';
 import { scenariosForLevels, scenarioKey } from './deal-arena.js';
 import { Z, checkSignificance } from './significance.js';
 import type { SignificanceResult } from './significance.js';
+import type { ProbeStats } from './probe.js';
 import { pairedInterval } from './intervals.js';
 import type { PairedBucket } from './intervals.js';
 import { betterSide, ratioText, renderColumns } from './report.js';
@@ -68,10 +69,15 @@ export interface ScenarioRow {
   tints: CellTint[];
 }
 
-/** 净升级：发牌级 A/B/平比例 + 99% 显著性。 */
-export function tierScenarioRows(stats: DealStats, levels: readonly number[]): ScenarioRow[] {
+/** 净升级：发牌级 A/B/平比例 + 99% 显著性。默认全样本；传 scenarios 可改用子集。 */
+export function tierScenarioRows(
+  stats: DealStats,
+  levels: readonly number[],
+  scenarios?: ReadonlyMap<string, ScenarioStats>,
+): ScenarioRow[] {
+  const source = scenarios ?? stats.scenarios;
   return scenariosForLevels(levels).map(scenario => {
-    const b = stats.scenarios.get(scenarioKey(scenario))?.tier
+    const b = source.get(scenarioKey(scenario))?.tier
       ?? { n: 0, a: 0, b: 0, draw: 0 };
     const sig = tierSignificance(b);
     return {
@@ -87,10 +93,15 @@ export function tierScenarioRows(stats: DealStats, levels: readonly number[]): S
   });
 }
 
-/** 得分差：按副均值 + 分子（1 位小数）/分母 + 99% 配对显著性。 */
-export function ptsScenarioRows(stats: DealStats, levels: readonly number[]): ScenarioRow[] {
+/** 得分差：按副均值 + 分子（1 位小数）/分母 + 99% 配对显著性。默认全样本。 */
+export function ptsScenarioRows(
+  stats: DealStats,
+  levels: readonly number[],
+  scenarios?: ReadonlyMap<string, ScenarioStats>,
+): ScenarioRow[] {
+  const source = scenarios ?? stats.scenarios;
   return scenariosForLevels(levels).map(scenario => {
-    const p = stats.scenarios.get(scenarioKey(scenario))?.pts;
+    const p = source.get(scenarioKey(scenario))?.pts;
     const sig = pairedSignificance(p);
     const value = p && p.n > 0
       ? `${signedFixed(p.sumD / p.n, 3)}（${signedFixed(p.sumD, 1)}/${p.n}）`
@@ -219,6 +230,20 @@ export function analysisTable(
   );
 }
 
+/** probe 报告输入：结论区与受影响样本表。 */
+export interface ProbeReportInput {
+  module: string;
+  name: string | null;
+  skipLegs: boolean;
+  stats: ProbeStats;
+  significance: {
+    deal: SignificanceResult;
+    triple: SignificanceResult;
+    dealN: number;
+    tripleN: number;
+  };
+}
+
 export interface DealReportInput {
   nameA: string;
   nameB: string;
@@ -226,43 +251,89 @@ export interface DealReportInput {
   elapsedMs: number;
   levels: readonly number[];
   declarerSeats: readonly DeclarerIdx[];
-  /** 运行结束时停在的目标有效发牌数。 */
+  /** 运行结束时停在的目标发牌数。 */
   targetDeals: number;
   outcome: SignificanceResult;
   verdict: string;
   stats: DealStats;
   /** 是否输出 ANSI 颜色（非 TTY 时关掉）。 */
   color: boolean;
+  /** 启用 probe 时：报告以受影响发牌为判据，两张场景表缩到该子集。 */
+  probe?: ProbeReportInput;
+}
+
+/** probe 结论区：判据是受影响发牌，三元组只作诊断。 */
+function printProbeSection(probe: ProbeReportInput, stats: DealStats): void {
+  const p = probe.stats;
+  const sig = probe.significance;
+  console.log(`\nprobe: ${probe.module}${probe.name ? ` (${probe.name})` : ''}`
+    + `    短路: ${probe.skipLegs ? '开' : '关'}`);
+  console.log('probe 结论（判据：受影响发牌）');
+  console.log(`  命中 ${p.hits}，实际改牌 ${p.changedDecisions} 个决策`);
+  const rate = stats.acceptedDeals > 0 ? p.affectedDeals / stats.acceptedDeals : 0;
+  console.log(`  受影响发牌: ${p.affectedDeals}/${stats.acceptedDeals}（${(rate * 100).toFixed(2)}%）`
+    + `  A/B/平 ${p.dealA}/${p.dealB}/${p.dealDraw}`);
+  if (p.affectedDeals === 0) {
+    console.log('  → 尚无实际改牌');
+  } else {
+    const pA = (p.dealA + 0.5 * p.dealDraw) / p.affectedDeals;
+    const conclusion = sig.deal.significant
+      ? (sig.deal.leader === 'A' ? 'A 显著更优' : 'B 显著更优（有害，不应采纳）')
+      : '不显著';
+    console.log(`  leader=${sig.deal.leader ?? '—'}  p̂_aff(A)=${pA.toFixed(4)}  `
+      + `99% 下界=${sig.deal.ciLower.toFixed(4)}  → ${conclusion}`);
+  }
+  const tripleDraw = sig.tripleN - p.tripleA - p.tripleB;
+  const meanTier = sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0;
+  const meanPts = sig.tripleN > 0 ? p.ptsSum / sig.tripleN : 0;
+  console.log(`  受影响三元组（诊断）: ${sig.tripleN}  `
+    + `A/B/平 ${p.tripleA}/${p.tripleB}/${tripleDraw}  `
+    + `p̂=${sig.tripleN > 0 ? sig.triple.pHat.toFixed(4) : UNKNOWN}  `
+    + `均值 tier ${signedFixed(meanTier, 3)} / pts ${signedFixed(meanPts, 2)}`);
+  console.log('  （显著性单位 = 发牌；三元组共享牌局，不作为判据）');
+  if (probe.skipLegs) {
+    console.log(`  短路: 跳过 ${stats.skippedLegs} 条腿`
+      + `（涉及 ${stats.skippedTriples}/${stats.overall.outcome.n} 个三元组），`
+      + '均按 [B,B] 记平局');
+  }
 }
 
 export function printDealReport(input: DealReportInput): void {
   const {
     nameA, nameB, seed, elapsedMs, levels, declarerSeats,
-    targetDeals, outcome, verdict, stats, color,
+    targetDeals, outcome, verdict, stats, color, probe,
   } = input;
   const a = stats.statsA;
   const seatsLabel = declarerSeats.length === 1
     ? `固定 P${declarerSeats[0]}`
     : `轮转 ${declarerSeats.map(s => `P${s}`).join(',')}`;
+  const scenarios = probe ? stats.probeScenarios : stats.scenarios;
 
   console.log('\n' + '='.repeat(72));
-  console.log('Deal 竞技场报告');
+  console.log(probe ? 'Deal 竞技场报告（probe）' : 'Deal 竞技场报告');
   console.log('='.repeat(72));
   console.log(`A: ${nameA}    B: ${nameB}    seed=${seed}`);
   console.log(`等级: ${levels.map(levelLabel).join(',')}（${levels.length} 档）    庄位: ${seatsLabel}`);
-  console.log(`有效发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
+  console.log(`发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
   console.log(`中止小局: ${stats.abortedHands}（庄 ${stats.settledByBanker} / 闲 ${stats.settledByAttacker}）`);
-  console.log(`结论: ${verdict}`);
+  if (probe) printProbeSection(probe, stats);
+
+  console.log(`\n${probe ? '总胜率结论' : '结论'}: ${verdict}`);
   if (outcome.n > 0) {
     console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  99% CI 下界=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
   }
 
-  console.log('\n全局指标（双方共享）:');
+  console.log(probe ? '\n全局指标（全样本，双方共享）:' : '\n全局指标（双方共享）:');
   console.log(`  每局平均墩数: ${ratioText({ n: stats.tricksPlayed, d: stats.handsPlayed })}`);
   console.log(`  中止致因: A ${a.abortCaused} / B ${stats.statsB.abortCaused} 小局`);
 
-  const tierRows = tierScenarioRows(stats, levels);
-  console.log('\n净升级（发牌多数决；平局折 0.5 计入显著性）:');
+  const tierRows = tierScenarioRows(stats, levels, scenarios);
+  console.log(probe
+    ? '\n净升级（受限样本：只含实际改牌的发牌；分母 = 本场景内至少一条相关腿改牌）:'
+    : '\n净升级（发牌多数决；平局折 0.5 计入显著性）:');
+  if (probe && stats.probe.affectedDeals === 0) {
+    console.log('  （尚无实际改牌，受影响样本为空）');
+  }
   for (const line of renderColumns(
     ['场景', 'A胜', 'B胜', '平局', '99%显著性'],
     tierRows.map(r => r.cells),
@@ -270,8 +341,10 @@ export function printDealReport(input: DealReportInput): void {
     color,
   )) console.log('  ' + line);
 
-  const ptsRows = ptsScenarioRows(stats, levels);
-  console.log('\n得分差（每副先求合格三元组均值，再跨副配对）:');
+  const ptsRows = ptsScenarioRows(stats, levels, scenarios);
+  console.log(probe
+    ? '\n得分差（受限样本：同上，分子仍为每副合格三元组均值）:'
+    : '\n得分差（每副先求合格三元组均值，再跨副配对）:');
   for (const line of renderColumns(
     ['场景', '值', '99%显著性'],
     ptsRows.map(r => r.cells),
@@ -279,7 +352,7 @@ export function printDealReport(input: DealReportInput): void {
     color,
   )) console.log('  ' + line);
 
-  console.log('\n小局分析:');
+  console.log(probe ? '\n小局分析（全样本）:' : '\n小局分析:');
   console.log('  （绿 = 该侧更优；相等都标绿；中性指标不染色）');
   for (const line of analysisTable(stats, levels, nameA, nameB, color)) console.log('  ' + line);
   console.log('='.repeat(72));

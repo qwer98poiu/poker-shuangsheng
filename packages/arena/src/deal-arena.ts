@@ -97,6 +97,10 @@ export interface Triple {
   eventBB: HandEvent;
   /** 该三元组里已结算的中止腿数。 */
   settledHands: number;
+  /** probe：AB 腿里 A 是否实际改了牌。未启用 probe 或未改牌时为 undefined。 */
+  changedAB?: boolean;
+  /** probe：BA 腿里 A 是否实际改了牌。 */
+  changedBA?: boolean;
   /** probe 影子判定；未启用 probe 或短路/校验时为 undefined。 */
   shadow?: { ab: LegShadowStats; ba: LegShadowStats };
 }
@@ -378,6 +382,8 @@ export function runDealSweep(o: DealSweepOptions): DealSweepResult {
         level, declarerIdx,
         ab: ab.ev.finalPts, ba: ba.ev.finalPts, bb: eventBB.finalPts,
         metrics, eventAB: ab.ev, eventBA: ba.ev, eventBB, settledHands,
+        changedAB: ab.changed || undefined,
+        changedBA: ba.changed || undefined,
         shadow: shadow ? { ab: { ...shadow.ab }, ba: { ...shadow.ba } } : undefined,
       });
 
@@ -444,6 +450,8 @@ export interface DealStats {
   levelSeats: Map<string, DealSplitStats>;
   /** 场景矩阵（见 scenariosForLevels）；发牌级净升级 + 按副分差。 */
   scenarios: Map<string, ScenarioStats>;
+  /** probe：与 scenarios 同键，但只收「本场景内相关 A 腿实际改牌」的发牌。 */
+  probeScenarios: Map<string, ScenarioStats>;
   /** 小局分析胜率类指标的逐副配对桶。 */
   winRates: WinRateStats;
   /** 发牌口径：多数决。驱动显著性。 */
@@ -503,8 +511,10 @@ export function createDealStats(
     for (const seat of declarerSeats) levelSeats.set(`${level}:${seat}`, emptySplit());
   }
   const scenarios = new Map<string, ScenarioStats>();
+  const probeScenarios = new Map<string, ScenarioStats>();
   for (const scenario of scenariosForLevels(levels)) {
     scenarios.set(scenarioKey(scenario), emptyScenarioStats());
+    probeScenarios.set(scenarioKey(scenario), emptyScenarioStats());
   }
   return {
     overall: emptySplit(),
@@ -512,6 +522,7 @@ export function createDealStats(
     seats: new Map(declarerSeats.map(seat => [seat, emptySplit()])),
     levelSeats,
     scenarios,
+    probeScenarios,
     winRates: emptyWinRates(levels),
     dealOutcome: emptyTier(),
     probe: emptyProbeStats(),
@@ -577,14 +588,29 @@ function getOrCreatePaired<K>(map: Map<K, PairedBucket>, key: K): PairedBucket {
 }
 
 /**
+ * 该三元组在场景角色下是否发生过「相关 A 腿改牌」：
+ * 庄家行看 AB（A 庄），闲家行看 BA（A 闲），总体行看任一腿。
+ */
+function tripleChangedForRole(t: Triple, role: ScenarioRole): boolean {
+  if (role === 'declarer') return t.changedAB === true;
+  if (role === 'defender') return t.changedBA === true;
+  return t.changedAB === true || t.changedBA === true;
+}
+
+/**
  * 场景统计：每副牌在每个场景内只记一次。
  * 净升级 = 合格三元组按符号多数决（多者胜、相等平）；分差 = 合格三元组均值。
  * 没有任何合格三元组的发牌不进该场景（分母只数参与本场景的发牌）。
+ *
+ * probe 版（probeScenarios）用同一套按副聚合，只把样本缩到「本场景内有相关腿改牌」
+ * 的发牌：分子仍是该副在场景内的多数决/均值，只缩分母。核心场景因此与
+ * probe.dealA/B/draw 逐数一致。
  */
 function addScenarioStats(acc: DealStats, triples: readonly Triple[]): void {
   const levels = [...acc.levels.keys()];
   for (const scenario of scenariosForLevels(levels)) {
-    const split = acc.scenarios.get(scenarioKey(scenario));
+    const key = scenarioKey(scenario);
+    const split = acc.scenarios.get(key);
     if (!split) continue;
     const eligible = triples.filter(t => tripleInScenario(t, scenario));
     if (eligible.length === 0) continue;
@@ -597,15 +623,19 @@ function addScenarioStats(acc: DealStats, triples: readonly Triple[]): void {
       else if (d < 0) b += 1;
     }
     const outcome: Outcome = a > b ? 'a' : b > a ? 'b' : 'draw';
+    const ptsMean = eligible.reduce((sum, t) => sum + ptsOfRole(t, scenario.role), 0) / eligible.length;
     addTier(split.tier, outcome);
-    addPaired(
-      split.pts,
-      eligible.reduce((sum, t) => sum + ptsOfRole(t, scenario.role), 0) / eligible.length,
-    );
+    addPaired(split.pts, ptsMean);
 
     if (scenario.level === null && scenario.suit === 'overall' && scenario.role === 'overall') {
       addTier(acc.dealOutcome, outcome);
     }
+
+    if (!eligible.some(t => tripleChangedForRole(t, scenario.role))) continue;
+    const probeSplit = acc.probeScenarios.get(key);
+    if (!probeSplit) continue;
+    addTier(probeSplit.tier, outcome);
+    addPaired(probeSplit.pts, ptsMean);
   }
 }
 
@@ -835,6 +865,7 @@ export function mergeDealStats(a: DealStats, b: DealStats): DealStats {
     seats: mergeSplitMap(a.seats, b.seats),
     levelSeats: mergeSplitMap(a.levelSeats, b.levelSeats),
     scenarios: mergeScenarioMap(a.scenarios, b.scenarios),
+    probeScenarios: mergeScenarioMap(a.probeScenarios, b.probeScenarios),
     winRates: mergeWinRates(a.winRates, b.winRates),
     dealOutcome: mergeTier(a.dealOutcome, b.dealOutcome),
     probe: mergeProbeStats(a.probe, b.probe),
@@ -963,6 +994,7 @@ export function dealStatsToJSON(
     seats,
     levelSeats: splitMapToJSON(s.levelSeats),
     scenarios: scenarioMapToJSON(s.scenarios),
+    probeScenarios: scenarioMapToJSON(s.probeScenarios),
     ...(options.includeInternal ? { winRates: winRatesToJSON(s.winRates) } : {}),
     dealOutcome: { ...s.dealOutcome },
     probe: { ...s.probe },
@@ -1000,9 +1032,18 @@ export function dealStatsFromJSON(j: Record<string, any>): DealStats {
   for (const [k, v] of Object.entries((j.scenarios ?? {}) as Record<string, Record<string, any>>)) {
     scenarios.set(k, scenarioFromJSON(v));
   }
+  const probeScenarios = new Map<string, ScenarioStats>();
+  for (const [k, v] of Object.entries((j.probeScenarios ?? {}) as Record<string, Record<string, any>>)) {
+    probeScenarios.set(k, scenarioFromJSON(v));
+  }
   if (scenarios.size === 0) {
     for (const scenario of scenariosForLevels([...sortedLevels.keys()])) {
       scenarios.set(scenarioKey(scenario), emptyScenarioStats());
+    }
+  }
+  if (probeScenarios.size === 0) {
+    for (const scenario of scenariosForLevels([...sortedLevels.keys()])) {
+      probeScenarios.set(scenarioKey(scenario), emptyScenarioStats());
     }
   }
   return {
@@ -1011,6 +1052,7 @@ export function dealStatsFromJSON(j: Record<string, any>): DealStats {
     seats: new Map([...seats.entries()].sort((x, y) => x[0] - y[0])),
     levelSeats,
     scenarios,
+    probeScenarios,
     winRates: j.winRates ? winRatesFromJSON(j.winRates) : emptyWinRates([...sortedLevels.keys()]),
     dealOutcome: { ...j.dealOutcome },
     probe: j.probe ? { ...emptyProbeStats(), ...j.probe } : emptyProbeStats(),

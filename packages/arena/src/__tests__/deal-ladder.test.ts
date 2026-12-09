@@ -91,7 +91,7 @@ describe('probe-aware 早停', () => {
     expect(state.acc.acceptedDeals).toBe(50);
   });
 
-  it('probeStatus 行进入显著性输出', async () => {
+  it('probe sticky 行成对展示改牌/全局（单行）', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
@@ -103,10 +103,68 @@ describe('probe-aware 早停', () => {
         elapsedMs: () => 0,
         lines,
         probeStopSignificant: () => false,
-        probeStatus: () => 'probe 受影响发牌 3/20',
+        probeStatus: () => ({
+          leader: 'A', pHat: 0.6, ciLower: 0.45, significant: false,
+          affectedDeals: 3, acceptedDeals: 20,
+        }),
       },
     );
-    expect(out.join('\n')).toContain('probe 受影响发牌 3/20');
+    const text = out.join('\n');
+    expect(text).toContain('发牌 50 副');
+    expect(text).not.toContain('有效发牌');
+    expect(text).toContain('改牌 3 副（15.00%）');
+    expect(text).toContain('leader=A/— p̂=0.6000/0.5000');
+    expect(text).toContain('99% CI 下界=0.4500/0.5000');
+    expect(text).toContain('未显著/未显著（改牌/全局）');
+  });
+
+  it('尚无改牌时改牌侧记 —', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    await runDealLadder(
+      { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeStopSignificant: () => false,
+        probeStatus: () => ({
+          leader: null, pHat: 0.5, ciLower: 0.5, significant: false,
+          affectedDeals: 0, acceptedDeals: 25,
+        }),
+      },
+    );
+    const text = out.join('\n');
+    expect(text).toContain('改牌 0 副（0.00%）');
+    expect(text).toContain('leader=—/— p̂=—/0.5000');
+    expect(text).toContain('—/未显著（改牌/全局）');
+  });
+
+  it('probeProjectTarget 覆盖总胜率目标；目标调整行用 probe 文案', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeStopSignificant: () => false,
+        probeStatus: () => ({
+          leader: 'A', pHat: 0.55, ciLower: 0.4, significant: false,
+          affectedDeals: 2, acceptedDeals: 20,
+        }),
+        probeProjectTarget: () => ({ target: 200, why: '测试推算' }),
+      },
+    );
+    const text = out.join('\n');
+    expect(text).toContain('probe 尚未显著（改牌 p̂=0.5500，99% CI 下界=0.4000）');
+    expect(text).toContain('目标调整: 20 → 200 副（测试推算）');
+    expect(state.acc.acceptedDeals).toBe(200);
   });
 });
 
@@ -197,5 +255,44 @@ describe('样本阶梯控制流', () => {
     const aborted = await run(3);
     expect(aborted).toContain('（已中止 3 小局）');
     expect(aborted).not.toContain('三元组');
+  });
+
+  it('进度行每 100 副刷新一次，不再每 25 副', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    await runDealLadder(
+      { workers: 1, minDeals: 300, stepDeals: 250, maxDeals: 300, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    const text = out.join('\n');
+    expect(text).toContain('发牌 100 副 | 进度');
+    expect(text).toContain('发牌 200 副 | 进度');
+    expect(text).not.toContain('发牌 25 副');
+    expect(text).not.toContain('发牌 50 副');
+    expect(text).not.toContain('发牌 75 副');
+  });
+
+  it('显著性检查按 stepDeals 进行，与 100 副进度行解耦', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    await runDealLadder(
+      { workers: 1, minDeals: 300, stepDeals: 250, maxDeals: 300, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    const significance = out.filter(l => l.includes('leader='));
+    expect(significance).toHaveLength(1);
+    expect(significance[0]).toContain('发牌 250 副');
   });
 });

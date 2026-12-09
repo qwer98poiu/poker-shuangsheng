@@ -220,7 +220,7 @@ Each metric is broken down by **scenario**: level (overall or one specific level
 
 Each deal counts the signs of its eligible triples: more A → A wins the deal, more B → B, equal → draw. Upgrade significance is judged **per deal** (draws folded as 0.5). Point differences are averaged within each deal first, then paired across deals. Each configured defender seat contributes 1 mirror pair per level (3 小局): the default fixed P0 gives 6 pairs (18 小局) per deal with the default six levels, while `--declarer-seats all` gives 24 pairs (72 小局). With all four seats, a 13–11 split is an A win, not a draw, and 12–12 is a draw (the 6-pair default counterparts are 4–2 and 3–3). Fixed P0 is the default because the four seats' pair differences are essentially uncorrelated, while the deal-level majority test reaches a given precision with roughly one fifth of the hands; keep `all` as a position-effect diagnostic.
 
-The report has three tables. **净升级** lists A/B/draw proportions with integer numerators/denominators and a 99% deal-level significance column (`A` green, `B` red, otherwise `不显著`); its first row is `总体（核心）`. **得分差** lists the paired mean with `(numerator/denominator)` (numerator one decimal, denominator = deals contributing to that scenario) and a 99% significance column. **小局分析** is the old 80-point A/B table renamed, without the draw-rate column: only win-rate rows (overall, defender, attacker, and per-level win rates) get 99% significance; other rows show `—`. The progress line shows accepted deals and, only when non-zero, aborted hands; no triple count. The exported JSON stores the scenario aggregates; the internal per-deal win-rate buckets used for 小局分析 significance are not exported (they exist only in worker replies).
+The report has three tables. **净升级** lists A/B/draw proportions with integer numerators/denominators and a 99% deal-level significance column (`A` green, `B` red, otherwise `不显著`); its first row is `总体（核心）`. **得分差** lists the paired mean with `(numerator/denominator)` (numerator one decimal, denominator = deals contributing to that scenario) and a 99% significance column. **小局分析** is the old 80-point A/B table renamed, without the draw-rate column: only win-rate rows (overall, defender, attacker, and per-level win rates) get 99% significance; other rows show `—`. The progress line refreshes every 100 deals and shows deals and, only when non-zero, aborted hands; no triple count. Significance lines print every `--step-deals` deals. With probe enabled, sticky lines show affected/global leader, p̂ and 99% CI lower bound as pairs, the target projects the affected subset back to total deals, and the two scenario tables use affected deals as their denominators (小局分析 and global metrics stay full-sample); the core row matches the probe deal counts exactly. The exported JSON stores the scenario aggregates and `probeScenarios`; the internal per-deal win-rate buckets used for 小局分析 significance are not exported (they exist only in worker replies).
 
 Aborted hands are **settled, not voided** (this applies to the general arena too): if the aborting player is on the attacker side, the hand settles at the points already won on completed tricks (no bottom); if on the defender side, the attackers are assumed to win the current and all remaining tricks — current-trick points + all four hands' points + bottom points × the best kou multiplier. The last trick cannot abort, so the current trick is never the last; the kou multiplier is taken from each attacker's remaining hand **separately** (the two hands are not merged, and their sizes may differ because the abort can happen mid-trick), with the higher multiplier winning. Equal multipliers add the same score, so no tie-break is needed. The report exposes `settledHands` by cause and per-strategy `abortCaused`.
 
@@ -228,16 +228,16 @@ Aborted hands are **settled, not voided** (this applies to the general arena too
 |---|---|---|
 | `--level LIST` | `2,5,10,Q,K,A` | Levels to play; `all` = 2..A |
 | `--declarer-seats S` | `0` | Defender seats: `0` (fixed P0), `0,2`, or `all` (four-seat rotation) |
-| `--min-deals N` | 2500 | Accepted deals required before the first significance check |
+| `--min-deals N` | 2500 | Deals required before the first significance check |
 | `--until-significant` | — | Drop the minimum sample: stop at the first significant check (mutually exclusive with `--min-deals`) |
-| `--step-deals N` | 250 | Significance-check interval and target rounding granularity |
-| `--max-deals N` | 10000 | Accepted-deal cap |
-| `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; the report adds affected-only deals/triples where A actually plays a different card. After `--min-deals`, the run also stops early when the affected deals become significant (99% Wilson lower bound > 0.5) |
+| `--step-deals N` | 1000 | Significance-check interval and target rounding granularity |
+| `--max-deals N` | 10000 | Deal cap |
+| `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; sticky lines show affected/global pairs; the two scenario tables use affected-deal denominators; the target projects the affected subset; after `--min-deals`, the run also stops early when the affected deals become significant (99% Wilson lower bound > 0.5) |
 | `--probe-check N` | 200 | Before the run, compare A/B at every decision for the first N deals; abort if the condition misses any actual card change (false negative). `0` skips the check — debugging only |
 | `--skip-follow-verify` | — | Formal large-sample runs only: skip `validateFollow` on follows; lead and throw validation stay. Do not pass it for the 2,500-deal coarse screen or the pilot. JSON metadata records `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1122` |
 
-As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection, and Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
+As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection; probe mode projects from the affected subset's p̂ and rate instead. Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
 
 #### Hand recording dataset
 
@@ -509,7 +509,7 @@ npm run arena:deal -w packages/arena -- --min-deals 2500 --seed 42
 
 每副牌把该场景内合格三元组的符号计数：A 多则这副算 A 胜，B 多算 B 胜，相等算平；净升级的显著性以**发牌**为单位（平局折 0.5）。分差先按副求合格三元组均值，再跨副做配对。每个配置庄位每等级贡献 1 对镜像（3 小局）：默认固定 P0、6 档时一副牌 6 对（18 小局）；`--declarer-seats all` 时一副牌 24 对（72 小局）。四庄位轮转下 **13–11 是 A 胜，不是平；12–12 才是平**（默认 6 对的对应值是 4–2 胜、3–3 平）。默认固定 P0 是因为四个庄位的镜像差基本不相关，而发牌级多数决在等手数下约只需 1/5 的手数就能达到同样精度；`all` 保留作位置差诊断。
 
-报告分三张表：**净升级**列 A胜/B胜/平局比例（括号内整数分子/分母）与 99% 发牌级显著性（A 绿、B 红、否则「不显著」），首行是「总体（核心）」；**得分差**列配对均值与 `（分子/分母）`（分子 1 位小数，分母 = 参与该场景的发牌数）及 99% 显著性；**小局分析**由原 80 分 A/B 表更名而来，去掉平局率列，只有胜率类行（胜率、台上/台下/等级胜率）带 99% 显著性，其余行显示「—」。进度行只显示有效发牌数；有中止时追加「（已中止 x 小局）」，不再显示三元组。导出的 JSON 含场景聚合；小局分析显著性用的逐副胜率桶不写入最终文件（只存在于子进程回传中）。
+报告分三张表：**净升级**列 A胜/B胜/平局比例（括号内整数分子/分母）与 99% 发牌级显著性（A 绿、B 红、否则「不显著」），首行是「总体（核心）」；**得分差**列配对均值与 `（分子/分母）`（分子 1 位小数，分母 = 参与该场景的发牌数）及 99% 显著性；**小局分析**由原 80 分 A/B 表更名而来，去掉平局率列，只有胜率类行（胜率、台上/台下/等级胜率）带 99% 显著性，其余行显示「—」。进度行每 100 副刷新一次，只显示发牌数；有中止时追加「（已中止 x 小局）」，不再显示三元组；显著性行每 `--step-deals` 副输出一次（默认 1000）。启用 probe 时，sticky 行成对展示「改牌/全局」的 leader、p̂ 与 99% CI 下界，目标按改牌子集显著所需样本换算回总发牌数；报告的两张场景表改用实际改牌的发牌作分母（小局分析与全局指标仍为全样本），核心行与 probe 的发牌计数逐数一致。导出的 JSON 含场景聚合与 `probeScenarios`；小局分析显著性用的逐副胜率桶不写入最终文件（只存在于子进程回传中）。
 
 中止小局**结算而非作废**（整体竞技场同样适用）：中止玩家在闲家方 → 按已完成墩的当前分结算（不加底牌）；在庄家方 → 假设闲家赢下当前墩和所有剩余墩，结算分 = 当前墩已出牌分 + 四家剩余手牌分 + 底牌分 × 最佳抠底倍率。**最后一墩不会中止**，所以当前墩一定不是最后一墩；抠底倍率只从两名闲家**各自**的未出手牌里取（不合并，且中止发生在墩进行中、两人手牌数可能不等），取较高倍率；倍率相同则加分相同，无需再按牌型/花色打破平局。报告披露 `settledHands`（庄因/闲因）与每方 `abortCaused`。
 
@@ -517,16 +517,16 @@ npm run arena:deal -w packages/arena -- --min-deals 2500 --seed 42
 |---|---|---|
 | `--level LIST` | `2,5,10,Q,K,A` | 等级列表；`all` = 2..A |
 | `--declarer-seats S` | `0` | 庄家座位：`0`（固定 P0）、`0,2`，或 `all`（四庄位轮转） |
-| `--min-deals N` | 2500 | 首次显著性检查所需的有效发牌数 |
+| `--min-deals N` | 2500 | 首次显著性检查所需的发牌数 |
 | `--until-significant` | — | 不设最小样本：任一次检查显著即停（与 `--min-deals` 互斥） |
-| `--step-deals N` | 250 | 显著性检查的间隔，也是推算目标向上取整的粒度 |
-| `--max-deals N` | 10000 | 有效发牌数上限 |
-| `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；报告增加「实际改牌」的受影响发牌/三元组统计；达到 `--min-deals` 后，受影响发牌显著（99% Wilson 下界 > 0.5）也会早停 |
+| `--step-deals N` | 1000 | 显著性检查的间隔，也是推算目标向上取整的粒度 |
+| `--max-deals N` | 10000 | 发牌数上限 |
+| `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；sticky 行成对展示改牌/全局；两张场景表改用实际改牌的发牌作分母；目标按改牌子集显著所需样本推算；达到 `--min-deals` 后，受影响发牌显著（99% Wilson 下界 > 0.5）也会早停 |
 | `--probe-check N` | 200 | 正式跑前在前 N 副的每个决策对比 A/B；条件漏判（假阴性）非 0 直接中止。`0` = 跳过，仅调试用 |
 | `--skip-follow-verify` | — | 仅正式大样本可用：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。粗筛（2500 副）与 pilot 不得传。JSON 元数据记录 `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1122` |
 
-与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`）；Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。
+与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`）；probe 模式下改用改牌子集的 p̂ 与受影响率换算回总发牌数。Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。
 
 #### 牌局录制数据集（record）
 

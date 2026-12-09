@@ -23,11 +23,12 @@ import { levelLabel } from './level-label.js';
 import {
   BATCH_DEALS, dealOutcome, runDealLadder, verdictOf,
 } from './deal-ladder.js';
-import type { DealLadderState } from './deal-ladder.js';
+import type { DealLadderState, ProbeStatus } from './deal-ladder.js';
 import { DEFAULT_LEVELS, parseLevels } from './levels.js';
 import { canShadowLegs, loadProbeModule, probeSignificance } from './probe.js';
 import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
+import { requiredMatchesForSignificance } from './significance.js';
 
 const OUT_DIR = path.join(ARENA_ROOT, 'results');
 
@@ -81,10 +82,11 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0，
                        并真打校验影子等价；默认 200，短路开启时不能为 0
   --no-skip-legs       probe 短路关闭：影子判定等价的腿也照常真打（默认开启短路）
-  --min-deals N        起跑有效发牌数下限，默认 2500
+  --min-deals N        起跑发牌数下限，默认 2500
   --until-significant  不设最小样本：任一次检查显著即停（与 --min-deals 互斥）
-  --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 250
-  --max-deals N        有效发牌数上限（单位：副），默认 10000
+  --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 1000
+                       （进度行固定每 100 副刷新一次）
+  --max-deals N        发牌数上限（单位：副），默认 10000
   --workers N          子进程数，默认 min(8, 物理核数)；1 = 进程内
   --skip-follow-verify 正式大样本跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
                        粗筛与 pilot 不应传，仅供正式跑提速
@@ -115,7 +117,7 @@ function parseArgs(argv: string[]): Args {
     levels: [...DEFAULT_LEVELS],
     declarerSeats: [...DEFAULT_DECLARER_SEATS],
     minDeals: 2500,
-    stepDeals: 250,
+    stepDeals: 1000,
     maxDeals: 10000,
     noJson: false,
     untilSignificant: false,
@@ -282,15 +284,50 @@ async function main(): Promise<void> {
   };
   let verdict = verdictOf(state.acc, args.strategyA, args.strategyB);
 
-  /** 每次显著性检查时附带的 probe 进度行（进度/显著性输出用）。 */
-  const probeLine = (): string | null => {
+  /** sticky 行的改牌子集显著性快照。 */
+  const probeStatus = (): ProbeStatus | null => {
     if (!probe) return null;
     const p = state.acc.probe;
     const sig = probeSignificance(p);
-    return `probe 受影响发牌 ${p.affectedDeals}/${state.acc.acceptedDeals}`
-      + ` leader=${sig.deal.leader ?? '—'} p̂=${sig.deal.pHat.toFixed(4)}`
-      + ` 99% 下界=${sig.deal.ciLower.toFixed(4)}`
-      + ` ${sig.deal.significant ? '显著' : '未显著'}`;
+    return {
+      leader: sig.deal.leader,
+      pHat: sig.deal.pHat,
+      ciLower: sig.deal.ciLower,
+      significant: sig.deal.significant,
+      affectedDeals: p.affectedDeals,
+      acceptedDeals: state.acc.acceptedDeals,
+    };
+  };
+
+  /**
+   * probe 模式的目标推算：把改牌子集显著所需发牌数，按当前受影响率换算回总发牌数。
+   * 显著性单位仍是改牌发牌；结果钳制在 [minDeals, maxDeals]。
+   */
+  const probeProjectTarget = (): { target: number; why: string } | null => {
+    if (!probe) return null;
+    const p = state.acc.probe;
+    const n = state.acc.acceptedDeals;
+    if (p.affectedDeals === 0) {
+      return { target: args.maxDeals, why: '尚无实际改牌，按上限计' };
+    }
+    const rate = p.affectedDeals / n;
+    const maxAff = Math.max(p.affectedDeals, Math.ceil(args.maxDeals * rate));
+    const neededAff = requiredMatchesForSignificance(
+      p.dealA, p.dealB, p.dealDraw, p.affectedDeals, 1, maxAff,
+    );
+    if (!Number.isFinite(neededAff)) {
+      return { target: args.maxDeals, why: '改牌子集 p̂ 未过半，显著性不可达，按上限计' };
+    }
+    const total = Math.ceil(neededAff / rate / args.stepDeals) * args.stepDeals;
+    const minTarget = Math.max(args.stepDeals, args.minDeals);
+    const target = Math.min(args.maxDeals, Math.max(minTarget, total));
+    if (total > args.maxDeals) {
+      return { target, why: `按改牌 p̂ 与受影响率推算需 ${total} 副，超过上限，按上限计` };
+    }
+    return {
+      target,
+      why: `按改牌 p̂、受影响率 ${(rate * 100).toFixed(2)}% 推算（向上取整到 ${args.stepDeals} 的倍数）`,
+    };
   };
 
   const probeReport = (): Record<string, unknown> | undefined => {
@@ -350,27 +387,14 @@ async function main(): Promise<void> {
       outcome: state.outcome, stats: state.acc,
       verdict: partial ? `已中止（SIGINT，部分结果）；${verdictOf(state.acc, args.strategyA, args.strategyB)}` : verdict,
       color: STDOUT_TTY,
+      probe: probe ? {
+        module: args.probeModule ?? '',
+        name: probe.name ?? null,
+        skipLegs,
+        stats: state.acc.probe,
+        significance: probeSignificance(state.acc.probe),
+      } : undefined,
     });
-    if (probe) {
-      const p = state.acc.probe;
-      const sig = probeSignificance(p);
-      console.log(`\nProbe: ${args.probeModule}${probe.name ? ` (${probe.name})` : ''}`);
-      console.log(`  命中 ${p.hits}，实际改牌 ${p.changedDecisions}；`
-        + `受影响发牌 ${p.affectedDeals}/${state.acc.acceptedDeals}，三元组 ${p.affectedTriples}`);
-      console.log(`  发牌 A/B/平 ${p.dealA}/${p.dealB}/${p.dealDraw}  `
-        + `p̂=${sig.deal.pHat.toFixed(4)}  99% 下界 ${sig.deal.ciLower.toFixed(4)}  `
-        + `${sig.deal.significant ? '显著' : '未显著'}`);
-      console.log(`  三元组 A/B/平 ${p.tripleA}/${p.tripleB}/${sig.tripleN - p.tripleA - p.tripleB}  `
-        + `p̂=${sig.triple.pHat.toFixed(4)}  99% 下界 ${sig.triple.ciLower.toFixed(4)}  `
-        + `${sig.triple.significant ? '显著' : '未显著'}`);
-      console.log(`  均值 tierNorthStar ${(sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0).toFixed(3)}  `
-        + `ptsNorthStar ${(sig.tripleN > 0 ? p.ptsSum / sig.tripleN : 0).toFixed(2)}`);
-    }
-    if (skipLegs) {
-      console.log(`\nprobe 短路：跳过 ${state.acc.skippedLegs} 条腿`
-        + `（涉及 ${state.acc.skippedTriples}/${state.acc.overall.outcome.n} 个三元组），`
-        + '均按 [B,B] 记平局；handsPlayed 只计实际执行的腿。');
-    }
   };
 
   // SIGINT 优雅退出：先打印部分报告 + JSON，再退出，不丢数据。
@@ -401,7 +425,8 @@ async function main(): Promise<void> {
       probeStopSignificant: probe
         ? () => probeSignificance(state.acc.probe).deal.significant
         : undefined,
-      probeStatus: probeLine,
+      probeStatus: probe ? probeStatus : undefined,
+      probeProjectTarget: probe ? probeProjectTarget : undefined,
     });
   } finally {
     pool?.close();
