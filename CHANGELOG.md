@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-10 21:48
+
+### 提取 ai-1128 基线并归档 ai-1115
+
+**问题**：`ai-latest` 在 2026-11-28 之后又有多项策略改动，2026-11-28 的「第二家干净避分」状态没有冻结基线，无法单独对照；`ai-1115` 已是最旧的存量基线。
+
+**修复**：用 `git archive` 提取 2026-11-28 10:47 的 `ai-latest` 为 `ai-1128`（25 个文件，逐字节保持快照），在 `@poker/ai` 注册 `ai1128` 命名空间，加入竞技场策略与合法性测试（pair 40/41）。其 Elo 为 2026-11-28 实测的 1396：`elo-matches.json` 中三条 ai-latest 边改归 ai-1128；ai-latest 此后还有改动，维持待重测。归档 `ai-1115`：删除快照、导出、适配器、合法性用例与全部 Elo 边，README 中英移入已归档列表；整体竞技场与 deal 竞技场的 `--strategy-b` 默认改为 `ai-1128`。
+
+**新增 1 项测试、删除 1 项测试**（historical-strategies.test.ts：新增 1 项、删除 1 项），引擎 291 项 + ai 1280 项 + arena 272 项 + CLI 87 项 + client 256 项 = 2186 项通过。
+
+- **影响文件**：`packages/ai/src/ai-1128/`、`packages/ai/src/ai-1115/`（删除）、`packages/ai/src/index.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/record.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`、`packages/arena/scripts/elo-matches.json`、`README.md`
+
 ## 2026-12-10 00:12
 
 ### Deal 竞技场 probe：目标按改牌子集推算，场景表改用改牌发牌作分母

@@ -82,9 +82,9 @@ In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2
   - `ai-0929` — 2026-09-29, the NT pair-deduction fix (the Elo scale anchor)
   - `ai-1031` — 2026-10-31, the 0b partner-pair check and follow-side tractor split rewrite
   - `ai-1108` — 2026-11-08, the fourth hand avoids points when it cannot beat the lead
-  - `ai-1115` — 2026-11-15, the second hand follows a trump single by structure: only play the largest when it can beat, otherwise preserve structure
   - `ai-1122` — 2026-11-22, the third/fourth-seat add planner rewritten as the P1–P11 ladder
-  - **Archived** (Elo rows below kept for reference) — `ai-0707`, `ai-0712`, `ai-0726` (2026-08-07); `ai-0801`, `ai-0719` (2026-09-16); `ai-0808` (2026-09-27); `ai-0809` (2026-10-01); `ai-0802` (2026-10-06); `ai-0927`, `ai-1002` (2026-10-18); `ai-1005` (2026-10-31); `ai-0816` (2026-11-07); `ai-1018` (2026-11-12); `ai-0907` (2026-11-16); `ai-1024`, `ai-1106` (2026-11-26)
+  - `ai-1128` — 2026-11-28, the second seat avoids points on an unbeatable pair / multi-pair lead (any hand size) and on a top off-suit single it follows while still holding the suit (any hand size, suited and NT)
+  - **Archived** (Elo rows below kept for reference) — `ai-0707`, `ai-0712`, `ai-0726` (2026-08-07); `ai-0801`, `ai-0719` (2026-09-16); `ai-0808` (2026-09-27); `ai-0809` (2026-10-01); `ai-0802` (2026-10-06); `ai-0927`, `ai-1002` (2026-10-18); `ai-1005` (2026-10-31); `ai-0816` (2026-11-07); `ai-1018` (2026-11-12); `ai-0907` (2026-11-16); `ai-1024`, `ai-1106` (2026-11-26); `ai-1115` (2026-12-10)
 - **Strategy Elo ratings** — two scales, one per bottom-card convention (computed by `packages/arena/scripts/elo-calc.ts`; the anchor's score is set by `ANCHOR_ELO` in that script):
   - **Current scale** — measured after the 2026-09-16 fix; the declarer now decides the bottom from all 33 cards. Anchor: `ai-0929` = 1263.8 (shown rounded to integers). Each line is a frozen baseline and the `ai-latest` changes that led to it:
     - `ai-0929` — anchor, 1263.8.
@@ -96,11 +96,13 @@ In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2
     - `ai-1108` — 2026-11-07 fourth-seat add-points fixes; 2026-11-08 16:58 the fourth hand avoids points when it cannot beat the lead (1332).
     - `ai-1115` — 2026-11-12 avoid-side and add-side pair preservation, through 2026-11-15 follow-side fixes ending with the second-hand trump-single structure rule (1363).
     - `ai-1122` — 2026-11-16 fourth-seat add-points fix; 2026-11-20 generic 9 keeps a low trump pair when an unpaired low non-point single is available; 2026-11-21 the declarer's partner with ≥15 cards skips generic 9 rather than breaking a trump pair; 2026-11-22 the third/fourth-seat add planner is rewritten to the P1–P11 ladder (1374).
-    - `ai-latest` — 2026-11-29 the second and third seats use a proven-unbeatable current best: the third seat adds points (including past the 70/75 ban), while the second seat avoids points regardless of hand size; the second seat also avoids when neither it nor the fourth-seat teammate can trump an off-suit throw. The 2026-11-28 second-seat clean-avoid rules remain. 2026-12-06 losing single-trump follows still dump non-point A-and-above trumps before point cards, but order them by ascending effective rank (trump A < off-suit level < trump level < small joker < big joker); level cards at 5/10/K stay point cards and remain behind non-point cards. 2026-12-06 in the endgame, once every other player is proven void in trumps (the previous trick's own trump lead was under-followed, or the NT tracker rules them out) and the hand is all trump, the whole hand is dumped in one lead, ending the hand in one trick. 2026-12-06 priority 0c also dumps a whole hand that is one off-suit suit when the previous trick proved all three other players void in it or, in NT only, when long-suit memory (played cards plus the declarer's bottom) shows that no unseen card can beat the hand; the 0a pair thresholds do not apply. 2026-12-07 an all-off-suit hand of at most 5 cards is also thrown whole as a new lead priority 0d: every single component must be at least the suit's second-highest rank (K normally, Q at level A/K), and a pure-pair hand needs every pair at seven or above; the non-A/K queen tier also requires the suit to have had at least 9 cards in the initial hand (aggregate count of the player's own played cards only). The throw need not be guaranteed; a failed throw pays the usual penalty.
+    - `ai-1128` — 2026-11-28 the second seat avoids points on a pair / multi-pair lead it cannot beat (any hand size, when a clean 0-point alternative exists) and, while following a top off-suit single with the suit still in hand, prefers the smallest non-point single that breaks no pair or tractor (any hand size, suited and NT) (1396).
+    - `ai-latest` — 2026-11-29 the second and third seats use a proven-unbeatable current best: the third seat adds points (including past the 70/75 ban), while the second seat avoids points regardless of hand size; the second seat also avoids when neither it nor the fourth-seat teammate can trump an off-suit throw. The 2026-11-28 second-seat clean-avoid state is preserved as `ai-1128`. 2026-12-06 losing single-trump follows still dump non-point A-and-above trumps before point cards, but order them by ascending effective rank (trump A < off-suit level < trump level < small joker < big joker); level cards at 5/10/K stay point cards and remain behind non-point cards. 2026-12-06 in the endgame, once every other player is proven void in trumps (the previous trick's own trump lead was under-followed, or the NT tracker rules them out) and the hand is all trump, the whole hand is dumped in one lead, ending the hand in one trick. 2026-12-06 priority 0c also dumps a whole hand that is one off-suit suit when the previous trick proved all three other players void in it or, in NT only, when long-suit memory (played cards plus the declarer's bottom) shows that no unseen card can beat the hand; the 0a pair thresholds do not apply. 2026-12-07 an all-off-suit hand of at most 5 cards is also thrown whole as a new lead priority 0d: every single component must be at least the suit's second-highest rank (K normally, Q at level A/K), and a pure-pair hand needs every pair at seven or above; the non-A/K queen tier also requires the suit to have had at least 9 cards in the initial hand (aggregate count of the player's own played cards only). The throw need not be guaranteed; a failed throw pays the usual penalty.
 
     | Strategy | Elo |
     |---|---|
     | `ai-latest` | Pending re-measurement |
+    | `ai-1128` | 1396 |
     | `ai-1122` | 1374 |
     | `ai-1115` | 1363 |
     | `ai-1108` | 1332 |
@@ -173,7 +175,7 @@ npx tsx packages/client/scripts/ui-smoke.ts --seed 42 --max-rounds 3            
 ### Strategy Arena
 
 ```bash
-npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
+npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 # or from the repo root: npm run arena -- --pairs 5000 ...
 ```
 
@@ -185,8 +187,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
 | `--step-matches N` | 1000 | Interval (in matches) for significance checks and checkpoints |
 | `--seed SEED` | random | 64-bit seed (decimal or `0x` hex) — same seed + flags reproduce identical decks and results |
 | `--workers W` | logical cores | Parallel child processes (1 = in-process) |
-| `--strategy-a NAME` | `ai-latest` | Strategy A (`ai-latest` / `ai-1122` / `ai-1115` / `ai-1108` / `ai-1031` / `ai-0929`) |
-| `--strategy-b NAME` | `ai-1122` | Strategy B |
+| `--strategy-a NAME` | `ai-latest` | Strategy A (`ai-latest` / `ai-1128` / `ai-1122` / `ai-1108` / `ai-1031` / `ai-0929`) |
+| `--strategy-b NAME` | `ai-1128` | Strategy B |
 | `--benchmark N` | — | Run N matches for speed measurement, then exit |
 | `--detail-pair N` | — | Print the mirrored upgrade log of 对决 N, then exit |
 | `--skip-follow-verify` | — | Formal runs only (rejected with `--benchmark` / `--detail-pair`): skip `validateFollow` on follows; lead and throw validation stay. Speeds up large runs at the cost of losing the follow-legality check; JSON/checkpoint record `followVerify: false` |
@@ -235,7 +237,7 @@ Aborted hands are **settled, not voided** (this applies to the general arena too
 | `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; sticky lines show affected/global pairs; the two scenario tables use affected-deal denominators; the target projects the affected subset; after `--min-deals`, the run also stops early when the affected deals become significant (99% Wilson lower bound > 0.5) |
 | `--probe-check N` | 200 | Before the run, compare A/B at every decision for the first N deals; abort if the condition misses any actual card change (false negative). `0` skips the check — debugging only |
 | `--skip-follow-verify` | — | Formal large-sample runs only: skip `validateFollow` on follows; lead and throw validation stay. Do not pass it for the 2,500-deal coarse screen or the pilot. JSON metadata records `followVerify: false` |
-| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1122` |
+| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1128` |
 
 As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection; probe mode projects from the affected subset's p̂ and rate instead. Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
 
@@ -371,9 +373,9 @@ MIT — see [LICENSE](LICENSE).
   - `ai-0929`——2026-09-29，NT 记牌器对子扣减修复（Elo 刻度锚点）
   - `ai-1031`——2026-10-31，0b 队友对子检查与跟牌拆拖拉机改版
   - `ai-1108`——2026-11-08，第四家盖不过时避免加分
-  - `ai-1115`——2026-11-15，第二家吊主单张：能盖过才出最大，盖不过按结构选牌
   - `ai-1122`——2026-11-22，第三/四家加分选牌器重写为 P1–P11 梯子
-  - **已归档移除**（下方 Elo 分数仅保留展示）——`ai-0707`、`ai-0712`、`ai-0726`（2026-08-07）；`ai-0801`、`ai-0719`（2026-09-16）；`ai-0808`（2026-09-27）；`ai-0809`（2026-10-01）；`ai-0802`（2026-10-06）；`ai-0927`、`ai-1002`（2026-10-18）；`ai-1005`（2026-10-31）；`ai-0816`（2026-11-07）；`ai-1018`（2026-11-12）；`ai-0907`（2026-11-16）；`ai-1024`、`ai-1106`（2026-11-26）
+  - `ai-1128`——2026-11-28，第二家盖不过对子/含对多张领出时不加分（不限手牌张数），跟副牌顶张单张且仍有同花色时优先不拆结构的非分单张（不限张数，有主/无主同适用）
+  - **已归档移除**（下方 Elo 分数仅保留展示）——`ai-0707`、`ai-0712`、`ai-0726`（2026-08-07）；`ai-0801`、`ai-0719`（2026-09-16）；`ai-0808`（2026-09-27）；`ai-0809`（2026-10-01）；`ai-0802`（2026-10-06）；`ai-0927`、`ai-1002`（2026-10-18）；`ai-1005`（2026-10-31）；`ai-0816`（2026-11-07）；`ai-1018`（2026-11-12）；`ai-0907`（2026-11-16）；`ai-1024`、`ai-1106`（2026-11-26）；`ai-1115`（2026-12-10）
 - **策略 Elo 评分**——两套刻度，对应扣底决策的两种口径（由 `packages/arena/scripts/elo-calc.ts` 计算；锚点分数由该脚本的 `ANCHOR_ELO` 给定）：
   - **现行刻度**——2026-09-16 修复后实测；庄家改为拿进底牌后按 33 张决策。锚点：`ai-0929` = 1263.8（表中取整）。下列每一行是一个冻结基线及其对应的 `ai-latest` 改动：
     - `ai-0929`——锚点，1263.8。
@@ -385,11 +387,13 @@ MIT — see [LICENSE](LICENSE).
     - `ai-1108`——2026-11-07 第四家加分修复；2026-11-08 16:58 第四家盖不过时避免加分（1332）。
     - `ai-1115`——2026-11-12 垫牌与加分时不拆对；2026-11-14/15 继续修跟牌，最后一项是第二家吊主单张按结构选牌（1363）。
     - `ai-1122`——2026-11-16 第四家加分修复；2026-11-20 通用9 不拆主对；2026-11-21 对家手牌 ≥15 张且无非分替代时跳过通用9（不拆对吊主）；2026-11-22 重写第三/四家加分选牌器为 P1–P11 梯子（1374）。
-    - `ai-latest`——2026-11-29 第二/第三家利用“当前最大已证明不可盖”：第三家按加分选牌（含放行 70/75 禁分），第二家不论手牌张数避分；无主局第二家与第四家队友都不能用主牌毙副牌甩牌时同样避分。2026-11-28 的第二家干净避分规则保留。2026-12-06 吊主单张盖不过时 A 以上非分主牌先于分牌垫出，档内按有效点数从小到大（主 A < 副级牌 < 主级牌 < 小王 < 大王）；等级 5/10/K 的级牌是分牌，仍排在非分牌之后。2026-12-06 残局手牌全主且已证明三家无主（上一墩自己领主牌跟不满，或无主局 NT 记牌器判定）时整手一次甩出，一墩结束本局。2026-12-06 领出优先级 0c 增补：整手同一门副牌时，上一墩已证明三家该门已绝，或无主局长花色记忆（已出牌 + 庄家底牌）推出未见牌盖不过整手，也一墩打完；不套 0a 的对子门槛。2026-12-07 新增领出优先级 0d：整手同门副牌、≤5 张时直接整手甩出——单张成分均 ≥该门次顶张（常规 K，等级 A/K 时 Q），纯对每个对子 ≥7；非 A/K 的 Q 档还要求该门初始 ≥9 张（只取自己已出该门的聚合张数）。不要求甩牌必胜；失败按规则罚分。
+    - `ai-1128`——2026-11-28 第二家盖不过对子/含对多张领出时不加分（不限手牌张数、有干净非分替代时）；跟副牌顶张单张且仍有同花色时，不分张数优先不拆对/拖拉机的最小非分单张（有主/无主同适用）（1396）。
+    - `ai-latest`——2026-11-29 第二/第三家利用“当前最大已证明不可盖”：第三家按加分选牌（含放行 70/75 禁分），第二家不论手牌张数避分；无主局第二家与第四家队友都不能用主牌毙副牌甩牌时同样避分。2026-11-28 的第二家干净避分状态已冻结为 `ai-1128`。2026-12-06 吊主单张盖不过时 A 以上非分主牌先于分牌垫出，档内按有效点数从小到大（主 A < 副级牌 < 主级牌 < 小王 < 大王）；等级 5/10/K 的级牌是分牌，仍排在非分牌之后。2026-12-06 残局手牌全主且已证明三家无主（上一墩自己领主牌跟不满，或无主局 NT 记牌器判定）时整手一次甩出，一墩结束本局。2026-12-06 领出优先级 0c 增补：整手同一门副牌时，上一墩已证明三家该门已绝，或无主局长花色记忆（已出牌 + 庄家底牌）推出未见牌盖不过整手，也一墩打完；不套 0a 的对子门槛。2026-12-07 新增领出优先级 0d：整手同门副牌、≤5 张时直接整手甩出——单张成分均 ≥该门次顶张（常规 K，等级 A/K 时 Q），纯对每个对子 ≥7；非 A/K 的 Q 档还要求该门初始 ≥9 张（只取自己已出该门的聚合张数）。不要求甩牌必胜；失败按规则罚分。
 
     | 策略 | Elo |
     |---|---|
     | `ai-latest` | 待重测 |
+    | `ai-1128` | 1396 |
     | `ai-1122` | 1374 |
     | `ai-1115` | 1363 |
     | `ai-1108` | 1332 |
@@ -462,7 +466,7 @@ npx tsx packages/client/scripts/ui-smoke.ts --seed 42 --max-rounds 3            
 ### 策略竞技场
 
 ```bash
-npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
+npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 # 仓库根目录也可直接：npm run arena -- --pairs 5000 ...
 ```
 
@@ -474,8 +478,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1122
 | `--step-matches N` | 1000 | 显著性检查与检查点的间隔场数 |
 | `--seed SEED` | 随机 | 64 位随机种子（十进制或 `0x` 十六进制）——同 seed 同参数的每手 deck 与结果完全复现 |
 | `--workers W` | 逻辑核数 | 并行子进程数（1 = 进程内） |
-| `--strategy-a NAME` | `ai-latest` | 策略 A（`ai-latest` / `ai-1122` / `ai-1115` / `ai-1108` / `ai-1031` / `ai-0929`） |
-| `--strategy-b NAME` | `ai-1122` | 策略 B |
+| `--strategy-a NAME` | `ai-latest` | 策略 A（`ai-latest` / `ai-1128` / `ai-1122` / `ai-1108` / `ai-1031` / `ai-0929`） |
+| `--strategy-b NAME` | `ai-1128` | 策略 B |
 | `--benchmark N` | — | 跑 N 场测速后退出 |
 | `--detail-pair N` | — | 输出第 N 个对决的镜像升级记录后退出 |
 | `--skip-follow-verify` | — | 仅正式跑可用（与 `--benchmark` / `--detail-pair` 同用会报错）：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。用于大样本提速，代价是失去跟牌合法性检查；JSON/checkpoint 记录 `followVerify: false` |
@@ -524,7 +528,7 @@ npm run arena:deal -w packages/arena -- --min-deals 2500 --seed 42
 | `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；sticky 行成对展示改牌/全局；两张场景表改用实际改牌的发牌作分母；目标按改牌子集显著所需样本推算；达到 `--min-deals` 后，受影响发牌显著（99% Wilson 下界 > 0.5）也会早停 |
 | `--probe-check N` | 200 | 正式跑前在前 N 副的每个决策对比 A/B；条件漏判（假阴性）非 0 直接中止。`0` = 跳过，仅调试用 |
 | `--skip-follow-verify` | — | 仅正式大样本可用：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。粗筛（2500 副）与 pilot 不得传。JSON 元数据记录 `followVerify: false` |
-| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1122` |
+| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1128` |
 
 与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`）；probe 模式下改用改牌子集的 p̂ 与受影响率换算回总发牌数。Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。
 

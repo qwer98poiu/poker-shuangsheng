@@ -9,12 +9,19 @@
  * （整对垫牌不属于拆对）；对单元放不下所需张数时不拆，最后兜底才拆。
  */
 import type { Card, ComboClass, TrumpDeclaration } from '../types.js';
-import { Rank, Suit, isPointRank } from '../types.js';
+import { Rank, isPointRank } from '../types.js';
 import { isTrump, getEffectiveRank } from '../model.js';
 import { detectTractors } from '../pattern/index.js';
+import { validateFollow } from '../following/index.js';
 import { findThrowableOffSuitCombos } from './throw-detector.js';
 import { groupBySuit, levelSingleTiebreak } from './utils.js';
 import type { AIContext } from './types.js';
+import { unitize, aceEff, type Unit } from './units.js';
+import { addCategory, pointOrder } from './add-score.js';
+import { planAddCards } from './add-planner.js';
+
+export { unitize, aceEff } from './units.js';
+export type { Unit } from './units.js';
 
 // ---- Position predicates ----
 
@@ -48,6 +55,22 @@ export function secondShouldAvoid(hand: Card[]): boolean {
   return hand.length > 15;
 }
 
+/** 目标领出：对子，或 3 张以上含对/拖拉机的甩牌。 */
+export function isCleanAvoidLead(combo: ComboClass): boolean {
+  return combo.type === 'pair'
+    || (combo.cards.length > 2 && (combo.pairCount > 0 || combo.hasTractor));
+}
+
+/**
+ * 第二家 >15 张盖不过目标领出时优先干净非分替代（见 STRATEGY.md 2.1 总原则 4）。
+ * <=15 张的整手替代由 `index.ts` 的 `preferCleanLowHand` 在跟牌出口统一处理。
+ */
+export function shouldPreferCleanOnLead(
+  hand: Card[], position: string, combo: ComboClass,
+): boolean {
+  return position === 'second' && secondShouldAvoid(hand) && isCleanAvoidLead(combo);
+}
+
 /** 毙甩牌的 80 分防御（庄家方）：已出含分且闲家得分 + 已出分 >= 80 时全力毙。 */
 export function defense80(ctx: AIContext, leadCards: Card[]): boolean {
   if (ctx.isAttacker) return false;
@@ -64,52 +87,6 @@ export function leadHasPoints(leadCombo: ComboClass, ctx: AIContext): boolean {
 // ---- Cross-category discard sorting ----
 
 export type DiscardMode = 'avoid' | 'open' | 'add' | 'full' | 'forbid';
-
-export interface Unit {
-  kind: 'single' | 'pair';
-  cards: Card[];
-  card: Card;
-  /** 对单元是否处于拖拉机中（拆拖拉机才能用——副牌分对拆拖拉机的归类依据）。 */
-  inTractor?: boolean;
-}
-
-/** 相同 suit+rank 分组为单元：偶数成对（整对垫出不拆），奇数余单。 */
-export function unitize(cards: Card[], ctx?: TrumpDeclaration): Unit[] {
-  const groups = new Map<string, Card[]>();
-  for (const c of cards) {
-    const key = `${c.suit}-${c.rank}`;
-    let g = groups.get(key);
-    if (!g) { g = []; groups.set(key, g); }
-    g.push(c);
-  }
-  let tractorIds: Set<string> | null = null;
-  if (ctx) {
-    tractorIds = new Set(detectTractors(cards, ctx).flat().map(c => c.id));
-  }
-  const units: Unit[] = [];
-  for (const g of groups.values()) {
-    const pairs = Math.floor(g.length / 2);
-    for (let i = 0; i < pairs; i++) {
-      units.push({
-        kind: 'pair',
-        cards: [g[i * 2], g[i * 2 + 1]],
-        card: g[i * 2],
-        inTractor: tractorIds ? tractorIds.has(g[i * 2].id) : undefined,
-      });
-    }
-    if (g.length % 2 === 1) {
-      const last = g[g.length - 1];
-      units.push({ kind: 'single', cards: [last], card: last });
-    }
-  }
-  return units;
-}
-
-/** 主牌 A 的有效大小（"主牌A或更大"的阈值）。 */
-export function aceEff(ctx: TrumpDeclaration): number {
-  return getEffectiveRank(
-    { suit: ctx.trumpSuit ?? Suit.Spades, rank: Rank.Ace, isJoker: false, id: '' } as Card, ctx);
-}
 
 /** 有效大小最小/最大的牌；传 pool 时同点数级牌优先不成对的单张。 */
 export function minEff(cards: Card[], config: TrumpDeclaration, pool?: Card[]): Card {
@@ -163,24 +140,12 @@ export function catOf(u: Unit, mode: DiscardMode, ctx: TrumpDeclaration): number
     return 5;
   }
   if (mode === 'add') {
-    // 第三家原则6：副10 < 副K < 副5 < 副牌分对(非拖拉机，类内10>K>5) < 其他非分副
-    //   < 副牌分对(拆拖拉机) < 主10(非常主) < 主K(非常主) < 主5(非常主)
+    // 第三家原则6：副10 < 副K < 副5 < 副牌分对(非拖拉机，类内10>K>5)
+    //   < 其他非分副(非拖拉机) < 拆拖拉机(分对/非分对，类内10>K>5>非分)
+    //   < 主10(非常主) < 主K(非常主) < 主5(非常主)
     //   < 主牌分对(非常主) < A以下主牌非分单 < A以下主牌非分对 < 常主分单
     //   < 其他主牌(小→大，不分对单)；所有副牌花色一视同仁
-    if (!tr && single && c.rank === Rank.Ten) return 1;
-    if (!tr && single && c.rank === Rank.King) return 2;
-    if (!tr && single && c.rank === Rank.Five) return 3;
-    if (!tr && pair && pts && !u.inTractor) return 4;
-    if (!tr && !pts) return 5;
-    if (!tr && pair && pts && u.inTractor) return 6;
-    if (tr && single && c.rank === Rank.Ten && !lvl) return 7;
-    if (tr && single && c.rank === Rank.King && !lvl) return 8;
-    if (tr && single && c.rank === Rank.Five && !lvl) return 9;
-    if (tr && pair && pts && !lvl) return 10;
-    if (tr && single && !pts && eff < ace) return 11;
-    if (tr && pair && !pts && eff < ace) return 12;
-    if (tr && single && pts && lvl) return 13;
-    return 14;
+    return addCategory(u, ctx);
   }
   if (mode === 'full') {
     // 第三家原则7：副10 < 副K < 主10(非常主) < 主K(非常主) < 常主10/K
@@ -210,11 +175,6 @@ export function catOf(u: Unit, mode: DiscardMode, ctx: TrumpDeclaration): number
 
 /** 档位模式：fourth = 第四家（毙/盖毙单张、吊主单张队友大）；mid = 第二/三家毙单张。 */
 export type TrumpTierMode = 'fourth' | 'mid';
-
-/** 分牌档内序：10(0) > K(1) > 5(2)；非分牌 3（只在分牌档内比较）。 */
-function pointOrder(c: Card): number {
-  return c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : c.rank === Rank.Five ? 2 : 3;
-}
 
 /**
  * 按档位从候选主牌池取一张：档位优先，同档内取最小；池空返回 null。
@@ -285,13 +245,15 @@ function unitCompare(a: Unit, b: Unit, mode: DiscardMode, ctx: TrumpDeclaration)
   const ca = catOf(a, mode, ctx);
   const cb = catOf(b, mode, ctx);
   if (ca !== cb) return ca - cb;
-  // 副牌分对类内 10>K>5（分高在前，同分 rank 大在前）
+  // 副牌分对/拆拖拉机类内：10 > K > 5 > 非分
   if (mode === 'add' && (ca === 4 || ca === 6)) {
-    // 跟牌分对垫出顺序 10 > K > 5（策略偏好，不是分值）：10 先垫、K 保留、5 最后。
+    // 分牌档 10 > K > 5 是策略偏好（不是分值）：10 先垫、K 保留、5 最后；
+    // 非分档排在其后，档内按点数升序（拆最弱的非分对）。
     const order = (c: Card): number =>
-      c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : 2;
+      c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : c.rank === Rank.Five ? 2 : 3;
     const d = order(a.card) - order(b.card);
     if (d !== 0) return d;
+    if (order(a.card) === 3) return a.card.rank - b.card.rank;
     return b.card.rank - a.card.rank;
   }
   return getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
@@ -307,13 +269,193 @@ export function sortDiscards(
 }
 
 /**
+ * 「干净」0 分选的组合搜索：整单位消费、0 分、不含主 A+、不拆拖拉机。
+ *
+ * 贪心梯子（`pickDiscards`）先吃单张、对单元放不下就跳过，可能在还剩 1 张时
+ * 落到分牌单张，而「少两张单张 + 一个整对」是 0 分的——这里用子集和补齐。
+ * 只在 `preferClean` 且贪心结果含分时兜底，单位数量有限（手牌 ≤ 几十张）。
+ */
+function pickCleanDiscards(cards: Card[], need: number, ctx: TrumpDeclaration): Card[] | null {
+  const ace = aceEff(ctx);
+  const units = unitize(cards, ctx)
+    .filter(u => !u.inTractor)
+    .filter(u => u.cards.every(c => !isPointRank(c.rank)))
+    .filter(u => u.cards.every(c =>
+      !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace)))
+    .sort((a, b) => (catOf(a, 'avoid', ctx) - catOf(b, 'avoid', ctx))
+      || (getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx))
+      || (a.kind === b.kind ? 0 : a.kind === 'single' ? -1 : 1));
+  const chosen: Unit[] = [];
+  const failed = new Set<string>();
+  const pick = (i: number, remaining: number): boolean => {
+    if (remaining === 0) return true;
+    if (i >= units.length || remaining < 0) return false;
+    const key = `${i}:${remaining}`;
+    if (failed.has(key)) return false;
+    const u = units[i];
+    if (u.cards.length <= remaining) {
+      chosen.push(u);
+      if (pick(i + 1, remaining - u.cards.length)) return true;
+      chosen.pop();
+    }
+    if (pick(i + 1, remaining)) return true;
+    failed.add(key);
+    return false;
+  };
+  return pick(0, need) ? chosen.flatMap(u => u.cards) : null;
+}
+
+/**
+ * 同花色整手跟牌的干净替代：按领出要求的对子槽数取最小的非分独立对，
+ * 其余补最小非分单张。0 分、不拆对/拖拉机、不含主 A+；凑不齐返回 null。
+ */
+export function pickCleanSameSuitFollow(
+  cards: Card[], leadLen: number, pairCount: number, ctx: TrumpDeclaration,
+): Card[] | null {
+  if (pairCount <= 0) return null;
+  const needSingles = leadLen - pairCount * 2;
+  if (needSingles < 0) return null;
+  const ace = aceEff(ctx);
+  const tractorIds = new Set(detectTractors(cards, ctx).flat().map(c => c.id));
+  const cleanCard = (c: Card): boolean =>
+    !isPointRank(c.rank) && !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace);
+  const units = unitize(cards, ctx);
+  const pairs = units.filter(u => u.kind === 'pair' && !u.inTractor
+    && u.cards.every(cleanCard));
+  const singles = units.filter(u => u.kind === 'single' && cleanCard(u.card)
+    && !tractorIds.has(u.card.id));
+  if (pairs.length < pairCount || singles.length < needSingles) return null;
+  const byEff = (a: Unit, b: Unit): number =>
+    getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
+  pairs.sort(byEff);
+  singles.sort(byEff);
+  const chosenPairs = pairs.slice(0, pairCount);
+  const used = new Set(chosenPairs.flatMap(u => u.cards.map(c => c.id)));
+  const chosenSingles = singles.filter(u => !used.has(u.card.id)).slice(0, needSingles);
+  if (chosenSingles.length < needSingles) return null;
+  return [
+    ...chosenPairs.flatMap(u => u.cards),
+    ...chosenSingles.map(u => u.card),
+  ];
+}
+
+/** 跟牌分组键：与引擎 `validateFollow` 的 followGroup 保持一致。 */
+function followGroupKey(card: Card, ctx: TrumpDeclaration): string {
+  return isTrump(card, ctx) ? '_TRUMP_' : String(card.suit);
+}
+
+/**
+ * 把一手牌拆成可整段消费的干净块：极大拖拉机（整条）与独立对/单张。
+ * 含分或主 A+ 的块整块丢弃；所有拖拉机成员都从独立对/单张池里排除，
+ * 保证选牌不会拆拖拉机。
+ */
+function cleanFollowChunks(cards: Card[], ctx: TrumpDeclaration): Card[][] {
+  const ace = aceEff(ctx);
+  const clean = (c: Card): boolean =>
+    !isPointRank(c.rank) && !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace);
+  const tractors = detectTractors(cards, ctx)
+    .slice()
+    .sort((a, b) => (b.length - a.length)
+      || (getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx)));
+  const tractorIds = new Set(tractors.flat().map(c => c.id));
+  const used = new Set<string>();
+  const chunks: Card[][] = [];
+  for (const t of tractors) {
+    if (t.some(c => used.has(c.id))) continue;
+    if (!t.every(clean)) continue;
+    chunks.push(t);
+    t.forEach(c => used.add(c.id));
+  }
+  for (const u of unitize(cards, ctx)) {
+    if (u.cards.some(c => tractorIds.has(c.id))) continue;
+    if (!u.cards.every(clean)) continue;
+    chunks.push(u.cards);
+  }
+  chunks.sort((a, b) => {
+    const ua = { kind: a.length === 2 ? 'pair' as const : 'single' as const, cards: a, card: a[0] };
+    const ub = { kind: b.length === 2 ? 'pair' as const : 'single' as const, cards: b, card: b[0] };
+    const ca = catOf(ua, 'avoid', ctx);
+    const cb = catOf(ub, 'avoid', ctx);
+    if (ca !== cb) return ca - cb;
+    const ea = getEffectiveRank(a[0], ctx);
+    const eb = getEffectiveRank(b[0], ctx);
+    if (ea !== eb) return ea - eb;
+    return b.length - a.length;
+  });
+  return chunks;
+}
+
+/**
+ * 第二家盖不过目标领出时的整手干净替代：0 分、不拆对/拖拉机、不含主 A+。
+ *
+ * 强制部分（同花色张数 ≤ 领出张数时必须全出）若本身不干净则无解；
+ * 其余按块做有界子集和，并用引擎 `validateFollow` 兜底合法性。
+ * 返回 null 表示不存在干净替代，调用方保持原选择。
+ */
+export function pickCleanFollow(
+  hand: Card[], leadCards: Card[], leadCombo: ComboClass, ctx: TrumpDeclaration,
+): Card[] | null {
+  if (leadCards.length === 0) return null;
+  const leadLen = leadCards.length;
+  const group = followGroupKey(leadCards[0], ctx);
+  const handInGroup = hand.filter(c => followGroupKey(c, ctx) === group);
+  const ace = aceEff(ctx);
+  const clean = (c: Card): boolean =>
+    !isPointRank(c.rank) && !(isTrump(c, ctx) && getEffectiveRank(c, ctx) >= ace);
+
+  let fixed: Card[];
+  let pool: Card[];
+  let need: number;
+  if (handInGroup.length <= leadLen) {
+    // 缺门 / 同花色不够：组牌必须全出，其余任意填。
+    fixed = handInGroup;
+    pool = hand.filter(c => followGroupKey(c, ctx) !== group);
+    need = leadLen - fixed.length;
+    if (!fixed.every(clean)) return null;
+  } else {
+    // 同花色够：只能改组牌，且要满足领出牌型（由 validateFollow 兜底）。
+    fixed = [];
+    pool = handInGroup;
+    need = leadLen;
+  }
+
+  const chunks = cleanFollowChunks(pool, ctx);
+  const suffix = new Array<number>(chunks.length + 1).fill(0);
+  for (let i = chunks.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + chunks[i].length;
+  const chosen: Card[] = [...fixed];
+  const NODE_CAP = 100_000;
+  let nodes = 0;
+  let aborted = false;
+
+  const search = (i: number, remaining: number): boolean => {
+    if (remaining === 0) {
+      return validateFollow(chosen, hand, leadCards, leadCombo, null, ctx).valid;
+    }
+    if (i >= chunks.length || remaining < 0 || suffix[i] < remaining) return false;
+    if (++nodes > NODE_CAP) { aborted = true; return false; }
+    const chunk = chunks[i];
+    if (chunk.length <= remaining) {
+      chosen.push(...chunk);
+      if (search(i + 1, remaining - chunk.length)) return true;
+      chosen.length -= chunk.length;
+      if (aborted) return false;
+    }
+    return search(i + 1, remaining);
+  };
+
+  return search(0, need) ? chosen : null;
+}
+
+/**
  * 按类别选 need 张：对单元整体消费（不拆对），放不下则跳过，
  * 最后仍不足时兜底拆对补足。allowBreakPair 时对单元可按单张拆出
  * （闲家跨 40 台阶冲分的场景）。
+ * preferClean：第二家盖不过目标领出时，贪心结果含分则改选干净 0 分组合
+ * （0 分、不拆对/拖拉机、不含主 A+）；无干净组合保持贪心结果。
  */
 export function pickDiscards(
   hand: Card[], need: number, ctx: TrumpDeclaration, mode: DiscardMode,
-  opts?: { allowBreakPair?: boolean },
+  opts?: { allowBreakPair?: boolean; preferClean?: boolean },
 ): Card[] {
   const units = unitize(hand, ctx);
   units.sort((a, b) => unitCompare(a, b, mode, ctx));
@@ -325,13 +467,13 @@ export function pickDiscards(
       if (allowBreak && u.kind === 'pair' && picked.length < need) {
         picked.push(u.cards[0]);
         used.add(u.cards[0].id);
-        if (picked.length === need) return picked;
+        if (picked.length === need) break;
       }
       continue;
     }
     picked.push(...u.cards);
     u.cards.forEach(c => used.add(c.id));
-    if (picked.length === need) return picked;
+    if (picked.length === need) break;
   }
   if (picked.length < need) {
     const rest = hand.filter(c => !used.has(c.id));
@@ -340,6 +482,10 @@ export function pickDiscards(
       { kind: 'single', cards: [b], card: b },
       mode, ctx));
     picked.push(...rest.slice(0, need - picked.length));
+  }
+  if (opts?.preferClean && (mode === 'avoid' || mode === 'forbid') && pointsOf(picked) > 0) {
+    const clean = pickCleanDiscards(hand, need, ctx);
+    if (clean) return clean;
   }
   return picked;
 }
@@ -419,18 +565,25 @@ export function shouldBreakPairForPoints(ctx: AIContext, leadCombo: ComboClass):
   return false;
 }
 
-/** 断门组合：含分副牌花色张数 <= need（可整门垫出，这一墩后该花色出绝）→
- *  该门全部垫出 + 其余按加分垫。多门可选时取张数最少者；无可出绝含分门 → null。 */
+/** 断门组合：含分副牌花色张数 **恰好等于** need（可整门垫出，这一墩后该花色出绝）
+ *  → 该门全部垫出 + 其余按加分垫。多门可选时取张数最少者；无可出绝含分门 → null。
+ *  这是旧 `<=` 规则的消融版本；默认开关见 `wholeSuitDumpEnabled`。 */
 function pickVoidSuitCards(hand: Card[], need: number, ctx: TrumpDeclaration): Card[] | null {
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   const suits = groupBySuit(nonTrump)
-    .filter(g => g.length <= need && g.some(c => isPointRank(c.rank)))
+    .filter(g => g.length === need && g.some(c => isPointRank(c.rank)))
     .sort((a, b) => a.length - b.length);
   if (suits.length === 0) return null;
   const g = suits[0];
   const rest = hand.filter(c => !g.includes(c));
-  const fill = pickDiscards(rest, need - g.length, ctx, 'add');
+  const fill = planAddCards(rest, need - g.length, ctx, { hand });
   return [...g, ...fill];
+}
+
+/** 整门含分消融开关：默认关（新 P1/P2 梯子优先），竞技场对比开/关后定默认值。 */
+let wholeSuitDumpEnabled = false;
+export function setAddWholeSuitDumpEnabled(enabled: boolean): void {
+  wholeSuitDumpEnabled = enabled;
 }
 
 /**
@@ -447,7 +600,7 @@ export function pickFlushFollowCards(
   const hasOffSuitPoints = nonTrump.some(c => isPointRank(c.rank));
   if (wantAdd && hasOffSuitPoints) {
     const pool = nonTrump.length >= need ? nonTrump : hand;
-    return { cards: selectFillers(pool, need, ctx, 'add'), added: true };
+    return { cards: selectFillers(pool, need, ctx, 'add', { hand }), added: true };
   }
   return { cards: selectFillers(hand, need, ctx, 'avoid'), added: false };
 }
@@ -459,8 +612,8 @@ export function pickFlushFollowCards(
 export function pickBestAddCards(
   hand: Card[], leadLen: number, leadCombo: ComboClass, ctx: AIContext,
 ): Card[] {
-  const base = pickVoidSuitCards(hand, leadLen, ctx)
-    ?? pickDiscards(hand, leadLen, ctx, 'add');
+  const base = (wholeSuitDumpEnabled ? pickVoidSuitCards(hand, leadLen, ctx) : null)
+    ?? planAddCards(hand, leadLen, ctx, { hand });
   if (!ctx.isAttacker) return base;
   const fullCards = pickDiscards(hand, leadLen, ctx, 'full', { allowBreakPair: true });
   const vis = visibleTrickPoints(ctx, leadCombo.cards);
@@ -480,7 +633,15 @@ export function pickBestAddCards(
  */
 export function selectFillers(
   hand: Card[], need: number, ctx: TrumpDeclaration, mode: DiscardMode,
-  opts?: { allowBreakPair?: boolean },
+  opts?: {
+    allowBreakPair?: boolean;
+    /** 避免贪心落分：见 `pickDiscards` 的 `preferClean`。 */
+    preferClean?: boolean;
+    /** Full current hand (when `hand` is a subset such as non-lead-suit cards). */
+    hand?: readonly Card[];
+    /** 吊主垫副牌：P3/P4 用 NT 风格。 */
+    padMode?: boolean;
+  },
 ): Card[] {
   if (mode === 'avoid' || mode === 'forbid') {
     return pickDiscards(hand, need, ctx, mode, opts);
@@ -489,20 +650,17 @@ export function selectFillers(
     // 闲家全力加分（近/跨 40 台阶）：分散选分牌，不优先断门
     return pickDiscards(hand, need, ctx, mode, opts);
   }
+  if (mode === 'add') {
+    // 第三/四家加分：新规划器（P1–P11）；opts.hand 用于花色在手张数。
+    return planAddCards(hand, need, ctx, {
+      hand: opts?.hand ?? hand,
+      padMode: opts?.padMode,
+    });
+  }
+  // open：第二家专属，保持原状。
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   const suits = groupBySuit(nonTrump);
-  if (mode === 'add') {
-    // 第三/四家加分：含分花色优先整门垫出（断门，这一墩后该花色出绝）；
-    // 同含分按张数升序（垫最少牌断门）
-    suits.sort((a, b) => {
-      const aPts = a.some(c => isPointRank(c.rank)) ? 0 : 1;
-      const bPts = b.some(c => isPointRank(c.rank)) ? 0 : 1;
-      if (aPts !== bPts) return aPts - bPts;
-      return a.length - b.length;
-    });
-  } else {
-    suits.sort((a, b) => a.length - b.length);
-  }
+  suits.sort((a, b) => a.length - b.length);
   const chosen: Card[] = [];
   for (const g of suits) {
     if (chosen.length >= need) break;
