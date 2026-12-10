@@ -20,6 +20,7 @@ import { createStats, mergeStats, fromJSON, toJSON, handWinRate } from './stats.
 import type { StrategyStats } from './stats.js';
 import { checkSignificance, requiredMatchesForSignificance, Z } from './significance.js';
 import type { SignificanceResult } from './significance.js';
+import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
 import { formatDuration, estimateRemaining, buildCheckpointDoc, ProgressLines } from './progress.js';
 import { upgradeLinesForMatch, formatUpgrade } from './upgrade-log.js';
 import type { UpgradeLine } from './upgrade-log.js';
@@ -80,7 +81,10 @@ function printUsage(): void {
       （默认 1000）输出显著性结果（leader/p̂/99% CI）——该行保留在屏幕上直到
       下一处显著性结果刷新，并写入 results/checkpoint.json；
       达到最小样本（默认 10000 场）且显著即停止，--until-significant 则不限
-      最小样本、任一显著即停；Ctrl+C 保存部分结果后优雅退出。`);
+      最小样本、任一显著即停；Ctrl+C 保存部分结果后优雅退出。
+目标: 最小样本后第一次检查先重估，之后每 5 个检查点重估一次；推算所需相对
+      当前目标变化超过 33% 才更新（目标始终是 stepMatches 的整数倍），目标
+      跑满时立即重估。`);
 }
 
 function parseArgs(argv: string[]): Args {
@@ -306,12 +310,16 @@ async function main(): Promise<void> {
   // - 每 stepMatches 场（默认 1000）输出显著性结果（leader/p̂/99% CI）并写入检查点
   // - 停止判定：达到最小样本（2×pairs，默认 10000 场）且显著时才停止
   // - 进度基准 targetMatches：2×pairs 前固定为最小样本；之后未显著时按当前
-  //   胜率推算显著所需总场数（动态调整，变化时说明原因）
+  //   胜率推算显著所需总场数。最小样本后的第一次检查先重估一次，之后每
+  //   TARGET_RETARGET_CHECKS 个检查点重估；候选相对当前目标变化超过 ±33% 才采纳，
+  //   目标跑满时立即重估。
   const PROGRESS_MATCHES = 100;
   const CHECKPOINT_MATCHES = args.stepMatches;
   // --until-significant 无最小样本，进度基准先按第一次检查（stepMatches）计，
   // 第一次检查后由下面的推算接管
   let targetMatches = args.untilSignificant ? args.stepMatches : 2 * args.pairs;
+  let retargeted = false;
+  let checksSinceRetarget = 0;
   let accA = createStats();
   let accB = createStats();
   let pairsDone = 0;
@@ -450,23 +458,34 @@ async function main(): Promise<void> {
       ? (reachedMin ? '★ 显著' : '★ 显著（未达最小样本，继续）')
       : '未显著，继续';
 
-    // 动态进度基准：达到最小样本且未显著时，按当前胜率推算显著所需总场数
+    // 动态进度基准：达到最小样本且未显著时，按当前胜率推算显著所需总场数；
+    // 第一次检查先重估，之后每 TARGET_RETARGET_CHECKS 个检查点一次，
+    // 目标跑满时立即重估；候选变化超过 ±33% 才采纳。
     let targetNote = '';
     if (reachedMin && !outcome.significant) {
-      const required = requiredMatchesForSignificance(
-        accA.matches.won, accB.matches.won, accA.matches.drawn, matches,
-        CHECKPOINT_MATCHES, args.maxMatches,
-      );
-      const newTarget = Math.min(required, args.maxMatches);
-      if (newTarget !== targetMatches) {
-        const p = outcome.pHat;
-        const why = !Number.isFinite(required)
-          ? `当前 p̂=${p.toFixed(4)} 未过半，显著性不可达，按上限计`
-          : required > args.maxMatches
-            ? `按当前 p̂=${p.toFixed(4)} 推算需 ${required} 场，超过上限，按上限计`
-            : `按当前 p̂=${p.toFixed(4)} 推算显著所需（向上取整到 ${CHECKPOINT_MATCHES} 的倍数）`;
-        targetNote = `目标调整: ${targetMatches} → ${newTarget} 场（${why}）`;
-        targetMatches = newTarget;
+      checksSinceRetarget += 1;
+      const force = matches >= targetMatches;
+      const due = !retargeted || checksSinceRetarget >= TARGET_RETARGET_CHECKS || force;
+      if (due) {
+        const required = requiredMatchesForSignificance(
+          accA.matches.won, accB.matches.won, accA.matches.drawn, matches,
+          CHECKPOINT_MATCHES, args.maxMatches,
+        );
+        const rev = reviseTarget(
+          targetMatches, required, { step: CHECKPOINT_MATCHES, max: args.maxMatches }, force,
+        );
+        if (rev.changed) {
+          const p = outcome.pHat;
+          const why = !Number.isFinite(required)
+            ? `当前 p̂=${p.toFixed(4)} 未过半，显著性不可达，按上限计`
+            : required > args.maxMatches
+              ? `按当前 p̂=${p.toFixed(4)} 推算需 ${required} 场，超过上限，按上限计`
+              : `按当前 p̂=${p.toFixed(4)} 推算显著所需（向上取整到 ${CHECKPOINT_MATCHES} 的倍数）`;
+          targetNote = `目标调整: ${targetMatches} → ${rev.target} 场（${why}）`;
+          targetMatches = rev.target;
+        }
+        retargeted = true;
+        checksSinceRetarget = 0;
       }
     }
 

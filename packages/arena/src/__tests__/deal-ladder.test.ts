@@ -164,7 +164,8 @@ describe('probe-aware 早停', () => {
     const text = out.join('\n');
     expect(text).toContain('probe 尚未显著（改牌 p̂=0.5500，99% CI 下界=0.4000）');
     expect(text).toContain('目标调整: 20 → 200 副（测试推算）');
-    expect(state.acc.acceptedDeals).toBe(200);
+    // 目标只是显示基准：一直未显著时跑到上限，不再在目标处提前结束。
+    expect(state.acc.acceptedDeals).toBe(1000);
   });
 });
 
@@ -294,5 +295,97 @@ describe('样本阶梯控制流', () => {
     const significance = out.filter(l => l.includes('leader='));
     expect(significance).toHaveLength(1);
     expect(significance[0]).toContain('发牌 250 副');
+  });
+});
+
+describe('目标重估', () => {
+  it('最小样本边界显著 → 恰在下限停止，不等下一个 step 检查点', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    await runDealLadder(
+      { workers: 1, minDeals: 25, stepDeals: 10, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        // 每批都返回恰好 count 副、九成 A 胜（statsWith 的 acceptedDeals = 三参之和）。
+        runBatch: async (_start, count) =>
+          statsWith(count - Math.ceil(count * 0.1), Math.ceil(count * 0.1), 0),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(25);
+    expect(dealOutcome(state.acc).significant).toBe(true);
+  });
+
+  it('每 5 个显著性检查点重估一次（最小样本边界先重估）', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const calls: number[] = [];
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeProjectTarget: () => {
+          calls.push(state.acc.acceptedDeals);
+          return { target: 100, why: '测试推算' };
+        },
+      },
+    );
+    expect(calls).toEqual([20, 70]);
+  });
+
+  it('目标被跑满立即重估，且跳过 ±33% 死区', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const calls: number[] = [];
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 200, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeProjectTarget: () => {
+          calls.push(state.acc.acceptedDeals);
+          return { target: calls.length === 1 ? 50 : 60, why: '测试推算' };
+        },
+      },
+    );
+    expect(calls[0]).toBe(20);
+    expect(calls[1]).toBe(50); // 恰在跑满 50 时重估
+    const text = out.join('\n');
+    expect(text).toContain('目标调整: 20 → 50 副');
+    expect(text).toContain('目标调整: 50 → 60 副'); // 1.2× 仍在死区内，但跑满目标
+  });
+
+  it('候选变化不超过 33% 不更新目标', async () => {
+    const { lines, out } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    // 目标取上限附近，避免跑到目标触发 force 干扰固定节奏：
+    // 1000（首次）→ 900（0.9×，带内不动）→ 600（0.6×，下调）→ 1000（上调）。
+    const seq = [1000, 900, 600, 1000];
+    let i = 0;
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeProjectTarget: () => ({ target: seq[i++], why: '测试推算' }),
+      },
+    );
+    const text = out.join('\n');
+    expect(text).toContain('目标调整: 20 → 1000 副');
+    expect(text).not.toContain('1000 → 900 副'); // 0.9× 在死区内
+    expect(text).toContain('目标调整: 1000 → 600 副'); // 0.6× 超过 33%
+    expect(text).toContain('目标调整: 600 → 1000 副');
   });
 });

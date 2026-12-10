@@ -5,8 +5,12 @@
  * 这里只放与进程/IO 无关的循环逻辑，批量跑牌、时钟、输出经 `deps` 注入。
  *
  * 统计单位 = 发牌。进度行每 `PROGRESS_DEALS` 副刷新一次；每 `--step-deals` 副
- * 检查一次发牌口径的显著性并输出保留行；显著且达到最小样本即停；未显著则按
- * 当前 p̂ 推算所需发牌数并上调目标。
+ * 检查一次发牌口径的显著性并输出保留行；显著且达到最小样本即停。
+ *
+ * 目标（进度基准）是纯显示状态：最小样本边界先重估一次，之后每
+ * `TARGET_RETARGET_CHECKS` 个显著性检查点重估一次；候选相对当前目标变化超过
+ * ±33% 才采纳，目标被跑满时立即重估。最小样本边界同时是一次检查/停止点——
+ * 显著但未满最小样本时，到达下限的那一刻就停，不等下一个 step 检查点。
  */
 import { mergeDealStats } from './deal-arena.js';
 import type { DealStats } from './deal-arena.js';
@@ -14,6 +18,7 @@ import { checkSignificance, requiredMatchesForSignificance } from './significanc
 import type { SignificanceResult } from './significance.js';
 import { formatDuration, estimateRemaining } from './progress.js';
 import type { ProgressLines } from './progress.js';
+import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
 
 /** 工作分块粒度（发牌数）：一批最多跑这么多副，也是最小样本的下限。 */
 export const BATCH_DEALS = 25;
@@ -132,8 +137,11 @@ function statusToken(significant: boolean, reachedMin: boolean): string {
 }
 
 /**
- * 样本阶梯主循环：跑到目标 → 显著即停 / 达标未显著则按当前胜率推算并上调目标。
- * 每次显著性检查（每 stepDeals 副）都判停，不等跑满当前目标。
+ * 样本阶梯主循环：跑到最近的检查点 → 显著即停；未显著则在固定节奏上重估目标。
+ *
+ * 检查点 = stepDeals 的整数倍 ∪ 最小样本边界（只作为一次额外检查点）∪ 上限。
+ * 最小样本边界保证「显著但未满最小样本」在到达下限的那一刻就停，不必等到
+ * 下一个 step 检查点。目标只是进度/ETA 的显示基准，不参与停止判定。
  */
 export async function runDealLadder(
   args: DealLadderArgs,
@@ -141,16 +149,70 @@ export async function runDealLadder(
   deps: DealLadderDeps,
 ): Promise<void> {
   const { lines } = deps;
+  const policy = { step: args.stepDeals, max: args.maxDeals };
   let nextDeal = 0;
   let nextChunk = BATCH_DEALS;
   let nextProgress = PROGRESS_DEALS;
   let nextSignificance = args.stepDeals;
   // --until-significant 无最小样本，进度基准先按第一次检查（stepDeals）计
   state.target = args.untilSignificant ? args.stepDeals : args.minDeals;
+  // 最小样本边界先重估一次，之后每 TARGET_RETARGET_CHECKS 个显著性检查点一次
+  let retargeted = false;
+  let checksSinceRetarget = 0;
+
+  /** 进度行：原地覆盖上一行（显著性行自带进度信息，不重复输出）。 */
+  const printProgress = (): void => {
+    const elapsedMs = deps.elapsedMs();
+    const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
+    const abortNote = state.acc.abortedHands > 0
+      ? `（已中止 ${state.acc.abortedHands} 小局）`
+      : '';
+    lines.progress(
+      `发牌 ${state.acc.acceptedDeals} 副${abortNote}`
+      + ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
+      + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`,
+    );
+  };
+
+  /**
+   * 目标重估：最小样本边界先重估，之后每 TARGET_RETARGET_CHECKS 个检查点一次；
+   * 候选相对当前目标变化超过 ±33% 才采纳（死区），当前样本已跑满目标时跳过死区。
+   */
+  const maybeRetarget = (): void => {
+    const force = state.acc.acceptedDeals >= state.target;
+    const due = !retargeted || checksSinceRetarget >= TARGET_RETARGET_CHECKS || force;
+    if (!due) return;
+    const probeProj = deps.probeProjectTarget?.() ?? null;
+    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals);
+    const rev = reviseTarget(state.target, proj.target, policy, force);
+    if (rev.changed) {
+      if (probeProj) {
+        const p = deps.probeStatus?.() ?? null;
+        const detail = p && p.affectedDeals > 0
+          ? `改牌 p̂=${p.pHat.toFixed(4)}，99% CI 下界=${p.ciLower.toFixed(4)}`
+          : '尚无实际改牌';
+        lines.sticky(
+          `probe 尚未显著（${detail}），目标调整: ${state.target} → ${rev.target} 副（${proj.why}）`,
+        );
+      } else {
+        lines.sticky(
+          `总胜率尚未显著（p̂=${state.outcome.pHat.toFixed(4)}，99% CI 下界=${state.outcome.ciLower.toFixed(4)}）`
+          + `，目标调整: ${state.target} → ${rev.target} 副（${proj.why}）`,
+        );
+      }
+      state.target = rev.target;
+    }
+    retargeted = true;
+    checksSinceRetarget = 0;
+  };
 
   for (;;) {
-    while (state.acc.acceptedDeals < state.target && !state.interrupted) {
-      const aim = Math.min(nextChunk, state.target);
+    if (state.interrupted) break;
+    // 最近的检查点：下一个显著性检查点、最小样本边界（若未到）、上限
+    const minBoundary = state.acc.acceptedDeals < args.minDeals ? args.minDeals : Infinity;
+    const stopAt = Math.min(nextSignificance, minBoundary, args.maxDeals);
+    while (state.acc.acceptedDeals < stopAt && !state.interrupted) {
+      const aim = Math.min(nextChunk, stopAt);
       const attempts = Math.max(1, aim - state.acc.acceptedDeals);
       const W = args.workers;
       const chunk = Math.ceil(attempts / W);
@@ -171,7 +233,19 @@ export async function runDealLadder(
       const progressDue = state.acc.acceptedDeals >= nextProgress;
       const significanceDue = state.acc.acceptedDeals >= nextSignificance;
       if (!progressDue && !significanceDue) continue;
+      if (progressDue) {
+        nextProgress = (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS;
+      }
+      // 显著性行自带进度信息，与进度行同刻时只输出前者。
+      if (!significanceDue) printProgress();
+    }
+    if (state.interrupted) break;
 
+    state.outcome = dealOutcome(state.acc);
+    const reachedMin = state.acc.acceptedDeals >= args.minDeals;
+    const atSignificance = state.acc.acceptedDeals >= nextSignificance;
+    if (atSignificance) {
+      nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
       const elapsedMs = deps.elapsedMs();
       const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
       const abortNote = state.acc.abortedHands > 0
@@ -180,18 +254,6 @@ export async function runDealLadder(
       const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
       const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
         + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
-
-      if (progressDue) {
-        nextProgress = (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS;
-      }
-      if (!significanceDue) {
-        lines.progress(base + tail);
-        continue;
-      }
-      // 显著性行自带进度信息，与进度行同刻时只输出前者。
-      nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
-      state.outcome = dealOutcome(state.acc);
-      const reachedMin = state.acc.acceptedDeals >= args.minDeals;
       const probe = deps.probeStatus?.() ?? null;
       if (probe) {
         const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
@@ -215,41 +277,16 @@ export async function runDealLadder(
           + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}`,
         );
       }
-      if (shouldStopAfterCheck(state.outcome, state.acc, args.minDeals)) break;
-      if (shouldStopForProbe(state.acc, args.minDeals, deps.probeStopSignificant)) {
-        lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
-        return;
-      }
     }
-
-    if (state.interrupted) break;
-    state.outcome = dealOutcome(state.acc);
     if (shouldStopAfterCheck(state.outcome, state.acc, args.minDeals)) break;
     if (shouldStopForProbe(state.acc, args.minDeals, deps.probeStopSignificant)) {
       lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
-      break;
+      return;
     }
-    if (state.target >= args.maxDeals) break;
-    const probeProj = deps.probeProjectTarget?.() ?? null;
-    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals);
-    if (proj.target <= state.target) break; // 推算不再增长，别空转
-    if (probeProj) {
-      const p = deps.probeStatus?.() ?? null;
-      const detail = p && p.affectedDeals > 0
-        ? `改牌 p̂=${p.pHat.toFixed(4)}，99% CI 下界=${p.ciLower.toFixed(4)}`
-        : '尚无实际改牌';
-      lines.sticky(
-        `probe 尚未显著（${detail}），目标调整: ${state.target} → ${proj.target} 副（${proj.why}）`,
-      );
-    } else {
-      lines.sticky(
-        `总胜率尚未显著（p̂=${state.outcome.pHat.toFixed(4)}，99% CI 下界=${state.outcome.ciLower.toFixed(4)}）`
-        + `，目标调整: ${state.target} → ${proj.target} 副（${proj.why}）`,
-      );
+    if (state.acc.acceptedDeals >= args.maxDeals) break;
+    if (reachedMin && !state.outcome.significant) {
+      if (atSignificance) checksSinceRetarget += 1;
+      maybeRetarget();
     }
-    state.target = proj.target;
-    nextChunk = Math.max(nextChunk, (Math.floor(state.acc.acceptedDeals / BATCH_DEALS) + 1) * BATCH_DEALS);
-    nextProgress = Math.max(nextProgress, (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS);
-    nextSignificance = Math.max(nextSignificance, (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals);
   }
 }

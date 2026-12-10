@@ -98,6 +98,9 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
 默认固定 P0（每副 6 对 / 18 小局）；--declarer-seats all 为四庄位轮转（24 对 / 72 小局）。
 核心净升级 = tier([B,A]) − tier([A,B])；每副按符号多数决 A/B/平，显著性以发牌为单位。
 报告另按 等级 × 主牌 × 角色 拆分净升级与得分差；完整口径见 README。
+目标: 最小样本边界先重估，之后每 5 个显著性检查点重估一次；推算所需相对当前
+      目标变化超过 33% 才更新（目标始终是 step-deals 的整数倍），目标跑满时
+      立即重估。目标只影响进度/ETA 显示，不参与停止判定。
 中止小局按肇事方结算（不再作废）：庄家中止 → 闲家赢下当前墩和所有剩余墩；
 闲家中止 → 按已完成墩的当前分结算。Ctrl+C 保存部分结果后退出。`);
 }
@@ -260,7 +263,8 @@ async function main(): Promise<void> {
   console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}`);
   console.log(args.untilSignificant
     ? `样本阶梯: 不设最小样本，任一次检查显著即停；上限 ${args.maxDeals} 副\n`
-    : `样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副\n`);
+    : `样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副；`
+      + '目标每 5 个检查点重估（变化 >33% 才更新）\n');
 
   const pool = args.workers > 1
     ? await ChildPool.create(
