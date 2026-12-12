@@ -57,16 +57,18 @@ npm run arena:deal -- --min-deals 2500 --max-deals 2500 --seed <S1> \
         `p̂_aff <= 0.5` → 报告并停（子集内无方向性证据）。
         否则估算 `n_aff`、`total_est` 写进报告，继续第 2 步。
      2. 正式 probe：`--min-deals 10000 --max-deals 20000`、新 seed S3、同条件、`--probe-check 600`。
-        达到 10000 副后，受影响发牌显著（99% Wilson 下界 > 0.5）即早停；到 20000 未显著 →
+        达到 10000 副后，受影响发牌的序贯判定显著即早停（单侧每方向 99%；zc 按 K 校准，
+        正式 probe 10k..20k 的 K=11 → zc≈2.74）；到 20000 未显著 →
         报告并等手动授权，不扩大样本。这是正式运行。
 4. `n_sub >= 50` 且 `q_90LB <= 0.5` → 停，报告「2500 副内改判子集无方向性证据，低于 2500 分辨率」，
    不 probe（宽而弱）。若 diff 明确指向稀有分支、2500 副没碰到，改走第 2 条的小 pilot。
 
-估算公式（诊断用）：
+估算公式（诊断用；z 取启动头/JSON `meta.significance.zc`，是名义估算，实际以序贯判定为准）：
 
-- `n_F ≈ ceil((2.576*0.5/(pA-0.5))^2)`：全场景显著所需发牌。
+- `n_F ≈ ceil((z*0.5/(pA-0.5))^2)`：全场景显著所需发牌（默认全场景 2.5k..20k 的 z≈2.95）。
 - `p̂_aff = (dealA + 0.5*dealDraw) / affectedDeals`（A 的分数；`dealSignificance.pHat` 是 leader 的）。
-- `n_aff ≈ ceil((2.576*0.5/(p̂_aff-0.5))^2)`；`total_est ≈ ceil(n_aff / affectedRate)`。
+- `n_aff ≈ ceil((z*0.5/(p̂_aff-0.5))^2)`；`total_est ≈ ceil(n_aff / affectedRate)`。
+  正式 probe（10k..20k）用 z≈2.74。
 
 统计边界：
 
@@ -91,7 +93,8 @@ Seeds 与记录：
   `stats.skippedLegs/skippedTriples` 记合成量。合成腿与真打逐字段相同，统计口径不变。
   **代价**：跳过判定依赖条件无假阴性——条件漏掉的改牌会把非平局静默记成平局（不只是样本偏小）。
   因此短路开启时 `--probe-check 0` 会被拒绝。
-- 早停：达到 `--min-deals` 后，若受影响发牌的 99% Wilson 下界 > 0.5，样本阶梯提前停止。
+- 早停：达到 `--min-deals` 后，若受影响发牌通过序贯判定（`dealSignificance.significant`，zc 按 K 校准；
+  单侧每方向 99%），样本阶梯提前停止。控制台打印的单侧 99% 下界是名义展示值。
   这是 leader 口径——B 领先也会停（有害改动无需继续），报告与采纳前必须检查 `leader === 'A'`
   或直接算 A 的分数。
 - `--probe-check N`：正式跑前在前 N 副对**每个决策**同时查询 A/B，统计：
@@ -104,8 +107,10 @@ Seeds 与记录：
   「影子判等价的腿 ⇒ 真打事件与 `[B,B]` 逐字段一致」。输出 `短路校验：影子等价 X 条腿，真打不一致 0`，
   不一致 > 0 时打印样例并以非零码退出。
 - probe 统计跨 worker 合并，最终写入结果 JSON 的 `probe` 字段，并在控制台打印：
-  命中 / 实际改牌 / 受影响发牌与三元组 / A-B-平 / 发牌 p̂ 与 99% Wilson 下界 / 三元组胜率 / 均值 tier、pts。
-  三元组的 99% Wilson 也会打印，但仅作诊断——三元组之间不独立，不是显著性单位。
+  命中 / 实际改牌 / 受影响发牌与三元组 / A-B-平 / 发牌 p̂ 与单侧 99% 下界（名义）+
+  序贯判据（zc/K/decisionLower）/ 三元组胜率 / 均值 tier、pts。
+  三元组的区间也会打印，但仅作诊断（名义双侧 99%，JSON `basis:"nominal"`）——
+  三元组之间不独立，不是显著性单位。
 
 条件模块是**一次性**的（每次改动的分支不同），放 `/tmp`，不提交。
 
@@ -117,8 +122,9 @@ Seeds 与记录：
    短路开启时这条是**正确性**要求：漏掉的改牌会让影子把那条腿合成平局，而不只是缩小样本。
 3. **只统计实际改牌**：A/B/平在受影响发牌/三元组上算；**显著性只对受影响发牌**（发牌是独立单位；三元组共享牌局，不独立）。全量 arena 的数字是另一个口径，别混用。
 4. **固定预算**：正式 probe `--min-deals 10000 --max-deals 20000`，到上限即停；未显著但有趋势时
-   报告趋势与样本，**不扩大样本**。严格固定预算时用 `--min-deals = --max-deals`（逐次检查的 99% 是名义值）。
-   判据：99% Wilson 下界 > 0.5。
+   报告趋势与样本，**不扩大样本**。严格固定预算时用 `--min-deals = --max-deals`（此时 K=1，
+   zc=2.3263，单次检查）。判据：JSON 的 `probe.dealSignificance.significant`（序贯 zc；
+   单侧每方向 99%）；控制台的单侧 99% 下界只是名义展示值。
 5. **A==B 冒烟**：先跑 `--strategy-a ai-latest --strategy-b ai-latest`，probe 的「实际改牌」必须为 0。
 6. **提速开关**：`--skip-follow-verify` 只允许出现在正式候选的大样本 run（全场景确认 / 正式 probe）；
    粗筛（2500 副）与 pilot（1000/2500 副）**不得传**。它只跳过 `validateFollow`，领出与甩牌判据保留，
@@ -226,18 +232,22 @@ npm run arena:deal -- --min-deals 10000 --max-deals 20000 --seed <S3> \
 ```
 Probe: /tmp/poker-probe-xxx.ts (name)
   命中 …, 实际改牌 …；受影响发牌 …/…，三元组 …
-  发牌 A/B/平 …  p̂=…  99% 下界 …  显著/未显著
+  发牌 A/B/平 …  p̂=…  单侧 99% 下界（名义）…  序贯判据 zc=…/K=…/decisionLower=…  显著/未显著
   三元组 A/B/平 …  胜率 …（控制台仍会打印 CI，仅诊断，不作结论）
   均值 tierNorthStar …  ptsNorthStar …
 ```
 
 JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影子校验
 `shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`。
+`meta.significance` 含 method/alphaOneSided/sides/nominalZ/looks/zc/checkpoints/history/approximate；
+`dealSignificance` 与 `outcome` 的判定字段是 `decisionZ`/`decisionLower`（`significant` 用 zc，
+pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
 `stats.skippedLegs/skippedTriples` 是短路合成量；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
 不能再用「handPlayed = 3 × 三元组」反推三元组数。
 `tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组计数、A/B/平、胜率与均值。
 `dealSignificance.pHat` 与 `ciLower` 是 **leader** 口径；要报告「A 是否更好」，用
-`p̂_aff = (dealA + 0.5*dealDraw) / affectedDeals` 与 `leader` 一起判断。
+`p̂_aff = (dealA + 0.5*dealDraw) / affectedDeals` 与 `leader` 一起判断；
+显著性看 `dealSignificance.significant`，需要数值时看 `decisionLower`（用 zc）。
 
 ### 8. 写 Changelog
 
@@ -246,10 +256,10 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
 ```markdown
 **验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为…；`--probe-check N` 假阴性 0、影子校验一致；实际发牌 N 副：
 
-- 受影响发牌 X（Z%）：A/B/平 = …, p̂=…，**99% Wilson 下界 … > 0.5，显著**。
+- 受影响发牌 X（Z%）：A/B/平 = …, p̂=…，**序贯判定显著（zc=…，K=…）**，单侧 99% 下界（名义）…。
 - 受影响三元组 W 个：A/B/平 = …，胜率 …。
 - 受影响三元组均值：净升级 …、得分差 …。
-- 全场景同口径：A/B/平 = …，p̂=…，99% Wilson 下界 …。
+- 全场景同口径：A/B/平 = …，p̂=…，单侧 99% 下界（名义）…；序贯判定（zc=…，K=…）。
 ```
 
 **发牌竞技场全场景**（非 probe）：
@@ -257,14 +267,14 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
 ```markdown
 **验证（发牌竞技场，全场景）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 N 副：
 
-- 发牌 A/B/平 = …（改判 X 副，d%），p̂=…，**99% Wilson 下界 … > 0.5，显著**。
+- 发牌 A/B/平 = …（改判 X 副，d%），p̂=…，**序贯判定显著（zc=…，K=…）**，单侧 99% 下界（名义）…。
 - 得分差 …（有则写）。
 ```
 
 **对局竞技场**（一般不跑，见注意事项）：
 
 ```markdown
-**验证（对局竞技场）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，固定 N 场（N/2 对决，M 小手）。胜率 A/B/平 = …，p̂=…，99% Wilson 下界 …。
+**验证（对局竞技场）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，固定 N 场（N/2 对决，M 小手）。胜率 A/B/平 = …，p̂=…，序贯判定（zc=…，K=…；双侧 99%），名义区间 …。
 ```
 
 - **条件行只写**：A/B 是什么策略、seed、等级、probe 条件、实际发牌；自检压成一句。不写
@@ -273,13 +283,15 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
   不写下界或「显著/未显著」；全场景同口径只写数字，不写「未显著」。
 - **多种子合并**：条件行列 seed；每个种子一条只写「发牌 N 副，受影响发牌 X 副」；
   合并数据按受影响发牌、受影响三元组、受影响三元组均值各占一条，胜率与均值只写合并后的。
+  若写显著性，必须附「给定第一次阴性的条件 FPR」与「全流程 FPR」，标 `exact:false`（见下节）。
 - **只写正式 run**；新条目不写粗筛、a/b 初判、probe pilot 的数字（除非用于验证策略不改变或性能指标）。
 - **改写不新增信息**：缺失的字段保持缺失，不补算、不补测。
 - 均值用中文名：**净升级**（`tierNorthStar` 的均值）、**得分差**（`ptsNorthStar` 的均值）；
   分母是受影响三元组数，格式固定为 `受影响三元组均值：净升级 …、得分差 …`。控制台与 JSON
   仍用英文字段名。
 - **不写提交哈希**（S11），用日期指代历史。
-- 未显著但有趋势：写清 p̂、下界与已测样本，不扩大样本，不重测 Elo（若刻度行已是「待重测」）。
+- 未显著但有趋势：写清 p̂、名义下界、序贯 zc/decisionLower 与已测样本，不扩大样本，
+  不重测 Elo（若刻度行已是「待重测」）。
 
 ### 9. 收口清理
 
@@ -287,6 +299,39 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
   任务开始前已存在的文件不动。
 - 撤销 `packages/arena/src/strategies.ts` 的临时注册。
 - `git status` 只剩原有未跟踪文件；重跑 `npm run typecheck` 与 `npm run test:all`。
+
+## 两次运行临时合并（不进主线）
+
+用户把两次运行的 JSON 临时交给 agent 时使用；不新增 CLI、不写主线代码/测试。脚本是一次性
+`/tmp/merge-arena-runs.ts`（tsx），用完移入废纸篓。默认所提供运行与显著性无关、无筛选
+（用户保证）；若前提不成立（看盘后决定停、只挑好看的跑），只作描述性。
+
+**适用**：同一配置（strategies/levels/seats/probe module/followVerify/skipLegs/min/step 相同）、
+不同 seed；第一次阴性（或用户保证的无结论/中断运行），第二次未显著。任一已显著 → 直接报告
+该结果，不做「阴性基线」合并。
+
+**判定（K-only）**：
+
+1. 读两次 JSON 的 `meta.significance`（zc/alpha/nominalZ/checkpoints/history）与 `stats`。
+   c1 = 第一次的 `zc`，c2 = 第二次的 `zc`；不按 A∪D 或合并时间轴重新校准。
+2. 合并检查点 = 第二次 `checkpoints` 各加实际 n1；合并计数 = 第一次最终计数 + 第二次该点累计计数。
+   主口径用 `history[].n/scoreA`，probe 用 `history[].probe.n/scoreA`。
+3. 用 `sequentialSignificance(..., c2, nominalZ)` 在合并时间轴重放，首次越界即合并结论
+   （不是只看最终点）。
+4. 条件 FPR：`q = (P(前段或后段越界) − α1)/(1−α1)`，前段用 c1、后段用 c2；用同一分段递推
+   在脚本里算。给定第一次阴性的参考值：deal≈0.44%、综合≈0.34%（n1=各自上限；n1 越小越接近 1%，
+   仍 ≤1%）。实际合并还条件在第二次阴性上，值更低。
+5. 全流程 FPR ≈ α1+(1−α1)(α2+(1−α2)q)≈2.3%（含两次运行自身的检查）。报告写
+   「以第一次阴性为条件的合并 FPR ≤1%；全流程 FPR=X%」，标 `exact:false`，不能写「99% 显著」。
+   要整体控制 1%，只能开跑前把 `--max-*` 设大，不能事后无损补。
+6. 中断：不因 `partial` 拒绝；按实际 n1 与实际检查点重放，并注明「数据与显著性无关」的前提。
+
+**综合竞技场变体**（对局竞技场一般不跑，仅用户明确要求时用）：`mergeStats` 合并 `strategies.A/B`；
+`scoreA = A.matches.won + 0.5*draws`，`n = matches.played`；检查点用 `generalArenaCheckpoints`；
+c2 读第二次的 zc；展示双侧 99%（名义）。
+
+**脚本输出**：combined n、p̂、名义区间、首次越界点、合并结论、条件 FPR、全流程 FPR、
+`exact:false`。不提交、不做成 CLI。
 
 ## 注意事项（踩过的坑）
 
@@ -300,7 +345,8 @@ JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影�
 - **2500 副的单位是（牌组 × 等级）**：6 级约 417 个牌组，跨级之间相关；`n_F / q` 只作规划参考。
 - **两种「受影响」不可混用**：probe 的受影响子集是决策级、在结果之前定义；a/b 的 q 是结果级、
   在结果之后，可能高估分支效应。
-- **早停是逐次检查**：99% 是名义值；需要严格固定预算时用 `--min-deals = --max-deals`。
+- **早停用序贯 zc**：单侧 99% 名义下界只作展示；改 min/step/max 会改 zc，开跑前定好；
+  严格固定预算用 `--min-deals = --max-deals`（K=1）。
 - **基线必须在 main 上**：历史重排后旧提交会失效；用父提交做对比，否则 Changelog 数字不可复现。
 - **多改动提交**：例如同时含「能盖过才出最大」和「按结构选牌」时，条件要覆盖两者；
   只写「盖不过分支」会漏掉前者（假阴性）。
