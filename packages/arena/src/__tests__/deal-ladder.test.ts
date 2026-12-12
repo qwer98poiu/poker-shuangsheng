@@ -7,6 +7,8 @@ import {
   shouldStopAfterCheck, shouldStopForProbe,
 } from '../deal-ladder.js';
 import type { DealLadderState } from '../deal-ladder.js';
+import { createAdaptiveFlow } from '../until-significant.js';
+import type { AdaptiveFlowConfig } from '../until-significant.js';
 
 /** 构造一副只带发牌口径计数的统计。 */
 function statsWith(wonA: number, wonB: number, drawn: number): DealStats {
@@ -387,6 +389,148 @@ describe('目标重估', () => {
     expect(text).not.toContain('1000 → 900 副'); // 0.9× 在死区内
     expect(text).toContain('目标调整: 1000 → 600 副'); // 0.6× 超过 33%
     expect(text).toContain('目标调整: 600 → 1000 副');
+  });
+});
+
+describe('自适应 until-significant', () => {
+  function adaptiveConfig(over: Partial<AdaptiveFlowConfig> = {}): AdaptiveFlowConfig {
+    const cfg: AdaptiveFlowConfig = {
+      pilotN: 10,
+      minUnits: 100,
+      cap: 1000,
+      pMin: 0.502,
+      zc: 3,
+      step: 10,
+      nextCheckpoint: (x): number | null => (x > cfg.cap
+        ? null
+        : (x <= cfg.minUnits ? cfg.minUnits : Math.min(Math.ceil(x / cfg.step) * cfg.step, cfg.cap))),
+      ...over,
+    };
+    return cfg;
+  }
+
+  function adaptiveState(acc: DealStats): DealLadderState {
+    return { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+  }
+
+  /** 按累计比例分配胜场：第 [start, start+count) 副的 A 胜数，使前缀≈p。 */
+  function approxStats(start: number, count: number, p: number): DealStats {
+    const wins = Math.floor((start + count) * p) - Math.floor(start * p);
+    return statsWith(wins, count - wins, 0);
+  }
+
+  it('pilot 未显著且 required > M：跳过 pre-min；M 处 p̂<p_min → futility-rate', async () => {
+    const { lines } = sink();
+    const config = adaptiveConfig();
+    const flow = createAdaptiveFlow(config);
+    const acc = createDealStats([2]);
+    const state = adaptiveState(acc);
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
+        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
+      },
+      state,
+      { runBatch: async (_start, count) => statsWith(0, 0, count), elapsedMs: () => 0, lines },
+    );
+    expect(state.acc.acceptedDeals).toBe(100);
+    expect(flow.stopReason).toBe('futility-rate');
+    // pilot(10) 与 M(100)；pre-min 的 20..90 被跳过。
+    expect(flow.tested).toBe(2);
+    expect(state.history.map(h => h.n)).toEqual([10, 100]);
+  });
+
+  it('pilot required ≤ M → 启用 pre-min，显著即停（未到 M）', async () => {
+    const { lines } = sink();
+    const config = adaptiveConfig();
+    const flow = createAdaptiveFlow(config);
+    const acc = createDealStats([2]);
+    const state = adaptiveState(acc);
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
+        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
+      },
+      state,
+      {
+        // pilot n=10 的 80% 在 zc=3 下不显著，但 required≈20 ≤ M=100 → 启用 pre-min。
+        runBatch: async (_start, count) =>
+          statsWith(count - Math.ceil(count * 0.2), Math.ceil(count * 0.2), 0),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(flow.pilot?.enabled).toBe(true);
+    expect(flow.stopReason).toBe('significant');
+    expect(state.acc.acceptedDeals).toBeLessThan(100);
+    expect(state.acc.acceptedDeals).toBeGreaterThan(10);
+  });
+
+  it('M 处 p̂ 接近 p_min：T′ 被 C 截断，跑到上限 → cap', async () => {
+    const { lines } = sink();
+    const config = adaptiveConfig();
+    const flow = createAdaptiveFlow(config);
+    const acc = createDealStats([2]);
+    const state = adaptiveState(acc);
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
+        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
+      },
+      state,
+      {
+        runBatch: async (start, count) => approxStats(start, count, 0.51),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(flow.adaptiveTarget).toBe(1000);
+    expect(flow.stopReason).toBe('cap');
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.history.length).toBe(2 + 90); // pilot、M、110..1000
+  });
+
+  it('T′ < C：到自适应上限仍未显著 → adaptive-max', async () => {
+    const { lines } = sink();
+    const config = adaptiveConfig({ cap: 10000 });
+    const flow = createAdaptiveFlow(config);
+    const acc = createDealStats([2]);
+    const state = adaptiveState(acc);
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 10000,
+        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
+      },
+      state,
+      {
+        // M 处 53%（required≈2500 → T′=5000）；之后回落到 52%，到 T′ 仍不显著。
+        runBatch: async (start, count) => approxStats(start, count, start < 100 ? 0.53 : 0.52),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(flow.adaptiveTarget).toBe(5000);
+    expect(flow.stopReason).toBe('adaptive-max');
+    expect(state.acc.acceptedDeals).toBe(5000);
+  });
+
+  it('M 不是 step 倍数（25 / step 10）：M 仍是可停检查点', async () => {
+    const { lines } = sink();
+    const config = adaptiveConfig({ minUnits: 25, cap: 1000 });
+    const flow = createAdaptiveFlow(config);
+    const acc = createDealStats([2]);
+    const state = adaptiveState(acc);
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 25, stepDeals: 10, maxDeals: 1000,
+        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
+      },
+      state,
+      { runBatch: async (_start, count) => statsWith(0, 0, count), elapsedMs: () => 0, lines },
+    );
+    expect(state.acc.acceptedDeals).toBe(25);
+    expect(flow.stopReason).toBe('futility-rate');
+    expect(state.history.map(h => h.n)).toEqual([10, 25]);
   });
 });
 

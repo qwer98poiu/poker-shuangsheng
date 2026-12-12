@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-12 14:40
+
+### 竞技场 until-significant 改为自适应：pilot/M 复估与 p_min 反解上限
+
+**问题**：旧 `--until-significant` 去掉最小样本、不设独立上限，既可能在样本很少时就停下，也可能在效应不可分辨时空跑到 `--max-*`；没有 p̂ 下限，无法把「效应太小」与「样本不够」分开，运行预算也不可知。
+
+**修复**：重写自适应流程。pilot（第一个可能检查点）判一次序贯显著，未显著时按实际 p̂ 推算 requiredPilot：≤ M 才启用 pilot→M 之间的检查，否则跳过；到 M 未显著且领先方 p̂ < p_min 立即停（futility-rate「无法分辨」），否则目标 T′ = 不小于 min(2×required, C) 的最小可能检查点，跑到 T′/C 仍未显著则停（adaptive-max / cap）。C 由 `--min-effect`（默认 0.002，p_min = 0.502）反解：先用名义 z 估算 required，再按可能检查点集校准 zc → required → C 做固定点迭代；对局 C 取 lcm(step, 100) 的倍数，发牌取 step 倍数并单独保留 M 为可能检查点。zc 只按可能检查点全集校准一次，运行期跳过检查不改变边界。
+
+CLI 语义：`--until-significant` 不再与 `--pairs` / `--min-deals` 互斥（它们成为 M）；不再接受 `--max-matches` / `--max-deals`（上限由 δ 反解），probe 第一版与自适应互斥。新增 `--min-effect`。JSON `meta.significance` 增加 mode/minEffect/pMin/cap/capIterations/capConverged/capApproximate/possibleCheckpoints/pilot/futility/adaptiveTarget，outcome 增加 stopReason/cap/pMin/adaptiveTarget/looksTested/testedAt；启动、pilot、M 与结束行打印 C/K/zc 与停止原因。普通模式（不带 `--until-significant`）行为不变。
+
+dev 脚本扩展 `calibrate-sequential.ts --cap-effect`：默认 δ=0.002 时综合 C=826000 场 / K=826 / zc=3.6337，发牌 C=724000 副 / K=725 / zc=3.4022，均 4 次迭代收敛；在固定边界上做 N=100k 蒙特卡洛，经验越界率 0.809% / 0.838%（目标 1%）——网格离散化使边界偏保守，FWER 仍 ≤1%。
+
+**新增 35 项测试**（adaptive-cap.test.ts：新增 12 项；until-significant.test.ts：新增 14 项；deal-ladder.test.ts：新增 5 项；sequential-cli-e2e.test.ts：新增 4 项），引擎 291 项 + ai 1280 项 + arena 351 项 + CLI 87 项 + client 256 项 = 2265 项通过。
+
+- **影响文件**：`packages/arena/src/adaptive-cap.ts`、`packages/arena/src/until-significant.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/progress.ts`、`packages/arena/scripts/calibrate-sequential.ts`、`packages/arena/src/__tests__/adaptive-cap.test.ts`、`packages/arena/src/__tests__/until-significant.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/sequential-cli-e2e.test.ts`、`README.md`、`CLAUDE.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-12-12 12:52
 
 ### 竞技场序贯显著性：按 K 校准常数边界，展示与判定分离

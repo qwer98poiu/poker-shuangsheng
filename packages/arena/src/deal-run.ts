@@ -30,6 +30,14 @@ import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
 import { requiredMatchesForSignificance, Z_ONE_SIDED } from './significance.js';
 import { dealCheckpoints, stoppingPlan } from './sequential.js';
+import type { SequentialPlan } from './sequential.js';
+import { adaptiveCap } from './adaptive-cap.js';
+import type { AdaptiveCapResult } from './adaptive-cap.js';
+import {
+  adaptiveVerdict, checkpointSummary, createAdaptiveFlow,
+} from './until-significant.js';
+import type { AdaptiveFlowConfig, AdaptiveFlowState } from './until-significant.js';
+import type { AdaptiveLadder } from './deal-ladder.js';
 
 const OUT_DIR = path.join(ARENA_ROOT, 'results');
 
@@ -54,7 +62,10 @@ interface Args {
   maxDeals: number;
   out?: string;
   noJson: boolean;
+  /** 自适应 until-significant：pilot → M 复估 → 到 T'/C 停。 */
   untilSignificant: boolean;
+  /** 自适应模式的最小可检出效应 δ（p_min = 0.5 + δ）。 */
+  minEffect: number;
   /** 临时 probe 模块路径；undefined = 不启用 probe。 */
   probeModule?: string;
   /** 正式跑前的逐决策自检副数；0 = 跳过（仅调试用）。 */
@@ -83,11 +94,14 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0，
                        并真打校验影子等价；默认 200，短路开启时不能为 0
   --no-skip-legs       probe 短路关闭：影子判定等价的腿也照常真打（默认开启短路）
-  --min-deals N        起跑发牌数下限，默认 2500
-  --until-significant  不设最小样本：任一次检查显著即停（与 --min-deals 互斥）
+  --min-deals N        最小样本（自适应模式下即 M），默认 2500
+  --until-significant  自适应：pilot 后按 p_min 复估；p̂<p_min 即停，
+                       否则上限 = min(2×required, C)；C 由 --min-effect 反解
+                       （不能与 --max-deals / --probe-module 同用）
+  --min-effect D       自适应模式的最小可检出效应 δ，默认 0.002（p_min=0.502）
   --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 1000
                        （进度行固定每 100 副刷新一次）
-  --max-deals N        发牌数上限（单位：副），默认 10000
+  --max-deals N        发牌数上限（单位：副），默认 10000；自适应模式禁用
   --workers N          子进程数，默认 min(8, 物理核数)；1 = 进程内
   --skip-follow-verify 正式大样本跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
                        粗筛与 pilot 不应传，仅供正式跑提速
@@ -101,9 +115,12 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
 报告另按 等级 × 主牌 × 角色 拆分净升级与得分差；完整口径见 README。
 显著性: 停止与 verdict 用按 K 校准的序贯常数边界 zc（单侧整体 1%；K 由
        min/step/max 决定，开跑前定好）；单侧 99% 下界为名义展示值。
-目标: 最小样本边界先重估，之后每 5 个显著性检查点重估一次；推算所需相对当前
-      目标变化超过 33% 才更新（目标始终是 step-deals 的整数倍），目标跑满时
-      立即重估。目标只影响进度/ETA 显示，不参与停止判定。
+自适应: --until-significant 先跑 pilot，按 p̂ 决定是否启用 pilot→M 的检查；
+       M 处 p̂ < p_min 即停（无法分辨），否则跑到 T' = min(2×required, C)
+       （C 由 --min-effect 反解）；跳过检查不改变 zc；关闭下面的目标重估。
+目标（普通模式）: 最小样本边界先重估，之后每 5 个显著性检查点重估一次；
+       推算所需相对当前目标变化超过 33% 才更新（目标始终是 step-deals 的
+       整数倍），目标跑满时立即重估。目标只影响进度/ETA 显示，不参与停止判定。
 中止小局按肇事方结算（不再作废）：庄家中止 → 闲家赢下当前墩和所有剩余墩；
 闲家中止 → 按已完成墩的当前分结算。Ctrl+C 保存部分结果后退出。`);
 }
@@ -127,11 +144,12 @@ function parseArgs(argv: string[]): Args {
     maxDeals: 10000,
     noJson: false,
     untilSignificant: false,
+    minEffect: 0.002,
     probeCheck: 200,
     skipFollowVerify: false,
     noSkipLegs: false,
   };
-  let minDealsGiven = false;
+  let maxDealsGiven = false;
   let probeCheckGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -142,10 +160,15 @@ function parseArgs(argv: string[]): Args {
       case '--strategy-b': args.strategyB = val(argv, i, a); i++; break;
       case '--level': args.levels = parseLevels(val(argv, i, a)); i++; break;
       case '--declarer-seats': args.declarerSeats = parseDeclarerSeats(val(argv, i, a)); i++; break;
-      case '--min-deals': args.minDeals = parseInt(val(argv, i, a), 10); minDealsGiven = true; i++; break;
+      case '--min-deals': args.minDeals = parseInt(val(argv, i, a), 10); i++; break;
       case '--until-significant': args.untilSignificant = true; break;
+      case '--min-effect': args.minEffect = parseFloat(val(argv, i, a)); i++; break;
       case '--step-deals': args.stepDeals = parseInt(val(argv, i, a), 10); i++; break;
-      case '--max-deals': args.maxDeals = parseInt(val(argv, i, a), 10); i++; break;
+      case '--max-deals':
+        args.maxDeals = parseInt(val(argv, i, a), 10);
+        maxDealsGiven = true;
+        i++;
+        break;
       case '--out': args.out = val(argv, i, a); i++; break;
       case '--no-json': args.noJson = true; break;
       case '--probe-module': args.probeModule = val(argv, i, a); i++; break;
@@ -157,14 +180,24 @@ function parseArgs(argv: string[]): Args {
     }
   }
   if (args.workers < 1) throw new Error('--workers 必须 ≥ 1');
-  if (args.untilSignificant) {
-    if (minDealsGiven) throw new Error('--until-significant 不设最小样本，不能再给 --min-deals');
-    args.minDeals = 0;
-  } else if (args.minDeals < BATCH_DEALS) {
+  if (!(args.minEffect > 0 && args.minEffect < 0.5)) {
+    throw new Error('--min-effect δ 必须在 (0, 0.5)');
+  }
+  if (args.minDeals < BATCH_DEALS) {
     throw new Error(`--min-deals 必须 ≥ ${BATCH_DEALS}`);
   }
   if (args.stepDeals < 1) throw new Error('--step-deals 必须 ≥ 1');
-  if (args.maxDeals < args.minDeals) throw new Error('--max-deals 必须 ≥ --min-deals');
+  if (args.untilSignificant) {
+    if (maxDealsGiven) {
+      throw new Error('自适应模式的 C 由 --min-effect 反解，不能再给 --max-deals；'
+        + '需要固定上限请去掉 --until-significant');
+    }
+    if (args.probeModule) {
+      throw new Error('probe 第一版不支持自适应：去掉 --until-significant 或 --probe-module');
+    }
+  } else if (args.maxDeals < args.minDeals) {
+    throw new Error('--max-deals 必须 ≥ --min-deals');
+  }
   if (probeCheckGiven && !args.probeModule) {
     throw new Error('--probe-check 需要同时给 --probe-module');
   }
@@ -188,12 +221,55 @@ async function main(): Promise<void> {
     return;
   }
 
-  const plan = stoppingPlan(
-    dealCheckpoints(args.minDeals, args.stepDeals, args.maxDeals),
-    0.01,
-    Z_ONE_SIDED,
-    1,
-  );
+  const pMin = 0.5 + args.minEffect;
+  let capResult: AdaptiveCapResult | null = null;
+  let adaptiveConfig: AdaptiveFlowConfig | null = null;
+  let adaptiveFlow: AdaptiveFlowState | null = null;
+  let plan: SequentialPlan;
+  let effectiveMaxDeals: number;
+  if (args.untilSignificant) {
+    capResult = adaptiveCap({
+      arena: 'deal',
+      minUnits: args.minDeals,
+      step: args.stepDeals,
+      alphaOneSided: 0.01,
+      pMin,
+      nominalZ: Z_ONE_SIDED,
+    });
+    effectiveMaxDeals = capResult.cap;
+    plan = {
+      method: 'sequential-constant-boundary',
+      alphaOneSided: 0.01,
+      sides: 1,
+      nominalZ: Z_ONE_SIDED,
+      zc: capResult.zc,
+      looks: capResult.looks,
+      checkpoints: capResult.checkpoints,
+      approximate: capResult.approximate,
+    };
+    adaptiveConfig = {
+      pilotN: capResult.pilotN,
+      minUnits: args.minDeals,
+      cap: capResult.cap,
+      pMin,
+      zc: capResult.zc,
+      step: args.stepDeals,
+      nextCheckpoint: (x): number | null => {
+        if (x > capResult!.cap) return null;
+        if (x <= args.minDeals) return args.minDeals;
+        return Math.min(Math.ceil(x / args.stepDeals) * args.stepDeals, capResult!.cap);
+      },
+    };
+    adaptiveFlow = createAdaptiveFlow(adaptiveConfig);
+  } else {
+    effectiveMaxDeals = args.maxDeals;
+    plan = stoppingPlan(
+      dealCheckpoints(args.minDeals, args.stepDeals, args.maxDeals),
+      0.01,
+      Z_ONE_SIDED,
+      1,
+    );
+  }
 
   const stratA = strategyByName(args.strategyA);
   const stratB = strategyByName(args.strategyB);
@@ -271,13 +347,22 @@ async function main(): Promise<void> {
     console.log(`probe 短路: ${skipLegs ? '开（影子判定未改牌的腿合成 [B,B]）' : '关'}`);
   }
   console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}`);
-  console.log(args.untilSignificant
-    ? `样本阶梯: 不设最小样本，任一次检查显著即停；上限 ${args.maxDeals} 副\n`
-    : `样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副；`
+  if (adaptiveFlow && capResult && adaptiveConfig) {
+    console.log(
+      `自适应 until-significant: δ=${args.minEffect} (p_min=${pMin.toFixed(3)}); `
+      + `反解上限 C=${effectiveMaxDeals} 副 (K=${plan.looks}, zc=${plan.zc.toFixed(3)}); `
+      + `最小样本 M=${args.minDeals} 副, pilot n=${adaptiveConfig.pilotN} 副; 跳过的检查不改变 zc\n`,
+    );
+    if (capResult.approximate) {
+      console.log('⚠️ K > 2048：zc 与 C 走抽样近似路径（JSON 标 capApproximate）\n');
+    }
+  } else {
+    console.log(`样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副；`
       + '目标每 5 个检查点重估（变化 >33% 才更新）\n');
-  console.log(`显著性: 序贯常数边界 zc=${plan.zc.toFixed(3)}（K=${plan.looks} 次可停检查；`
-    + `单侧整体 ${(plan.sides * plan.alphaOneSided * 100).toFixed(1)}%）；`
-    + '单侧 99% 下界为名义展示值\n');
+    console.log(`显著性: 序贯常数边界 zc=${plan.zc.toFixed(3)}（K=${plan.looks} 次可停检查；`
+      + `单侧整体 ${(plan.sides * plan.alphaOneSided * 100).toFixed(1)}%）；`
+      + '单侧 99% 下界为名义展示值\n');
+  }
 
   const pool = args.workers > 1
     ? await ChildPool.create(
@@ -384,7 +469,7 @@ async function main(): Promise<void> {
         levels: args.levels, declarerSeats: args.declarerSeats,
         workers: args.workers,
         minDeals: args.minDeals, stepDeals: args.stepDeals,
-        maxDeals: args.maxDeals, targetDeals: state.target,
+        maxDeals: effectiveMaxDeals, targetDeals: state.target,
         untilSignificant: args.untilSignificant, elapsedMs: Date.now() - t0,
         createdAt: new Date().toISOString(), partial,
         probeModule: args.probeModule ?? null,
@@ -398,9 +483,21 @@ async function main(): Promise<void> {
           nominalZ: plan.nominalZ,
           looks: plan.looks,
           zc: plan.zc,
-          checkpoints: plan.checkpoints,
-          history: state.history,
           approximate: plan.approximate,
+          ...(adaptiveFlow && capResult ? {
+            mode: 'adaptive-until-significant',
+            minEffect: args.minEffect,
+            pMin,
+            cap: effectiveMaxDeals,
+            capIterations: capResult.iterations,
+            capConverged: capResult.converged,
+            capApproximate: capResult.approximate,
+            possibleCheckpoints: checkpointSummary(plan.checkpoints, args.stepDeals),
+            pilot: adaptiveFlow.pilot,
+            futility: { rate: pMin, triggered: adaptiveFlow.futilityTriggered },
+            adaptiveTarget: adaptiveFlow.adaptiveTarget,
+          } : { checkpoints: plan.checkpoints }),
+          history: state.history,
         },
       },
       outcome: {
@@ -408,6 +505,14 @@ async function main(): Promise<void> {
         pHat: state.outcome.pHat, ciLower: state.outcome.ciLower, n: state.outcome.n,
         decisionZ: plan.zc, decisionLower: state.outcome.decisionLower,
         looks: plan.looks, nominalZ: plan.nominalZ, sides: plan.sides,
+        ...(adaptiveFlow ? {
+          stopReason: partial ? 'sigint' : adaptiveFlow.stopReason,
+          cap: effectiveMaxDeals,
+          pMin,
+          adaptiveTarget: adaptiveFlow.adaptiveTarget,
+          looksTested: adaptiveFlow.tested,
+          testedAt: adaptiveFlow.testedAt,
+        } : {}),
       },
       probe: probeReport(),
       stats: dealStatsToJSON(state.acc),
@@ -454,8 +559,11 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', onInterrupt);
 
+  const adaptive: AdaptiveLadder | undefined = adaptiveFlow && adaptiveConfig
+    ? { config: adaptiveConfig, flow: adaptiveFlow }
+    : undefined;
   try {
-    await runDealLadder({ ...args, zc: plan.zc, nominalZ: Z_ONE_SIDED }, state, {
+    await runDealLadder({ ...args, zc: plan.zc, nominalZ: Z_ONE_SIDED, adaptive }, state, {
       runBatch: (dealStart, dealCount) => pool
         ? pool.submit({ dealStart, dealCount })
             .then(m => dealStatsFromJSON(m.stats as Record<string, any>))
@@ -475,8 +583,18 @@ async function main(): Promise<void> {
     pool?.close();
   }
 
-  verdict = verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
   state.outcome = dealOutcome(state.acc, plan.zc, Z_ONE_SIDED);
+  if (adaptiveFlow && adaptiveConfig) {
+    verdict = adaptiveVerdict(adaptiveFlow, adaptiveConfig, args.strategyA, args.strategyB);
+    const reason = adaptiveFlow.stopReason === 'significant' ? '显著'
+      : adaptiveFlow.stopReason === 'futility-rate' ? '无法分辨（p̂ < p_min）'
+        : adaptiveFlow.stopReason === 'adaptive-max' ? '到达自适应上限 T′'
+          : adaptiveFlow.stopReason === 'cap' ? '到达由 p_min 反解的上限 C'
+            : '达到上限仍未显著';
+    console.log(`\n停止原因: ${reason}; 实际判定 ${adaptiveFlow.tested} 次; 上限 C=${effectiveMaxDeals}`);
+  } else {
+    verdict = verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
+  }
   printReport(false);
   writeJson(false);
 }

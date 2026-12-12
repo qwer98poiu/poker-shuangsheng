@@ -21,6 +21,8 @@ import type { SequentialSignificance } from './sequential.js';
 import { formatDuration, estimateRemaining } from './progress.js';
 import type { ProgressLines } from './progress.js';
 import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
+import { recordAdaptive, shouldTestAdaptive } from './until-significant.js';
+import type { AdaptiveFlowConfig, AdaptiveFlowState } from './until-significant.js';
 
 /** 工作分块粒度（发牌数）：一批最多跑这么多副，也是最小样本的下限。 */
 export const BATCH_DEALS = 25;
@@ -28,12 +30,21 @@ export const BATCH_DEALS = 25;
 /** 进度行刷新节奏（发牌数），与整体竞技场的每 100 场一致。 */
 export const PROGRESS_DEALS = 100;
 
+/** 自适应 until-significant 的运行时（配置 + 可变状态）。 */
+export interface AdaptiveLadder {
+  config: AdaptiveFlowConfig;
+  flow: AdaptiveFlowState;
+}
+
 export interface DealLadderArgs {
   workers: number;
   minDeals: number;
   stepDeals: number;
   maxDeals: number;
+  /** 自适应 until-significant（= 旧 --until-significant；普通模式为 false）。 */
   untilSignificant: boolean;
+  /** 自适应模式：pilot/M/T′ 状态机；提供时 maxDeals 不再作为上限。 */
+  adaptive?: AdaptiveLadder;
   /** 序贯判定边界；默认 Z（保持旧行为）。 */
   zc?: number;
   /** 展示用名义 z；默认 Z。 */
@@ -193,12 +204,14 @@ export async function runDealLadder(
   const zc = args.zc ?? Z;
   const nominalZ = args.nominalZ ?? Z;
   const policy = { step: args.stepDeals, max: args.maxDeals };
+  const adaptive = args.adaptive ?? null;
+  // 自适应模式的相位边界与上限来自状态机（M、C）；普通模式沿用 --min/--max。
+  const minUnits = adaptive ? adaptive.config.minUnits : args.minDeals;
   let nextDeal = 0;
   let nextChunk = BATCH_DEALS;
   let nextProgress = PROGRESS_DEALS;
   let nextSignificance = args.stepDeals;
-  // --until-significant 无最小样本，进度基准先按第一次检查（stepDeals）计
-  state.target = args.untilSignificant ? args.stepDeals : args.minDeals;
+  state.target = minUnits;
   // 最小样本边界先重估一次，之后每 TARGET_RETARGET_CHECKS 个显著性检查点一次
   let retargeted = false;
   let checksSinceRetarget = 0;
@@ -251,9 +264,13 @@ export async function runDealLadder(
 
   for (;;) {
     if (state.interrupted) break;
-    // 最近的检查点：下一个显著性检查点、最小样本边界（若未到）、上限
-    const minBoundary = state.acc.acceptedDeals < args.minDeals ? args.minDeals : Infinity;
-    const stopAt = Math.min(nextSignificance, minBoundary, args.maxDeals);
+    // 最近的检查点：下一个显著性检查点、最小样本边界（若未到）、上限。
+    // 自适应模式到 M 后上限改为 T′（到 M 前按 C），普通模式仍为 --max-deals。
+    const minBoundary = state.acc.acceptedDeals < minUnits ? minUnits : Infinity;
+    const limit = adaptive
+      ? (adaptive.flow.adaptiveTarget ?? adaptive.config.cap)
+      : args.maxDeals;
+    const stopAt = Math.min(nextSignificance, minBoundary, limit);
     while (state.acc.acceptedDeals < stopAt && !state.interrupted) {
       const aim = Math.min(nextChunk, stopAt);
       const attempts = Math.max(1, aim - state.acc.acceptedDeals);
@@ -285,10 +302,32 @@ export async function runDealLadder(
     if (state.interrupted) break;
 
     state.outcome = dealOutcome(state.acc, zc, nominalZ);
-    const reachedMin = state.acc.acceptedDeals >= args.minDeals;
+    const reachedMin = state.acc.acceptedDeals >= minUnits;
     const atSignificance = state.acc.acceptedDeals >= nextSignificance;
     const probe = deps.probeStatus?.() ?? null;
-    if (reachedMin) {
+    // 自适应：pilot 判 required > M 时跳过 pilot→M 之间的检查（不判、不停、不记录）。
+    const tested = adaptive
+      ? shouldTestAdaptive(adaptive.flow, adaptive.config, state.acc.acceptedDeals)
+      : true;
+    if (atSignificance) {
+      nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
+    }
+    if (!tested) continue;
+
+    if (adaptive) {
+      recordAdaptive(adaptive.flow, adaptive.config, state.acc.acceptedDeals, {
+        winsA: state.acc.dealOutcome.a,
+        winsB: state.acc.dealOutcome.b,
+        draws: state.acc.dealOutcome.draw,
+        significant: state.outcome.significant,
+        leader: state.outcome.leader,
+        pHat: state.outcome.pHat,
+      });
+      state.target = adaptive.flow.target;
+    }
+
+    // 普通模式只在达到最小样本后记录 history；自适应记录每个实际判定的检查点。
+    if (adaptive || reachedMin) {
       const b = state.acc.dealOutcome;
       state.history.push({
         n: state.acc.acceptedDeals,
@@ -299,8 +338,7 @@ export async function runDealLadder(
           : null,
       });
     }
-    if (atSignificance) {
-      nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
+    if (adaptive || atSignificance) {
       const elapsedMs = deps.elapsedMs();
       const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
       const abortNote = state.acc.abortedHands > 0
@@ -309,6 +347,7 @@ export async function runDealLadder(
       const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
       const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
         + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
+      const adaptiveNote = adaptive?.flow.note ? ` | ${adaptive.flow.note}` : '';
       if (probe) {
         const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
         const affected = probe.affectedDeals > 0;
@@ -323,17 +362,24 @@ export async function runDealLadder(
           + ` | ${probeStatus}/${statusToken(state.outcome.significant, reachedMin)}（改牌/全局）`,
         );
       } else {
-        const status = state.outcome.significant
-          ? (reachedMin ? '★ 显著' : '★ 显著（未达最小样本，继续）')
-          : '未显著，继续';
+        const status = adaptive
+          ? (state.outcome.significant ? '★ 显著' : '未显著')
+          : state.outcome.significant
+            ? (reachedMin ? '★ 显著' : '★ 显著（未达最小样本，继续）')
+            : '未显著，继续';
         lines.sticky(
           `${base}${tail} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
-          + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}`,
+          + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}${adaptiveNote}`,
         );
       }
     }
-    if (shouldStopAfterCheck(state.outcome, state.acc, args.minDeals)) break;
-    if (shouldStopForProbe(state.acc, args.minDeals, deps.probeStopSignificant)) {
+
+    if (adaptive) {
+      if (adaptive.flow.stopReason !== null) break;
+      continue;
+    }
+    if (shouldStopAfterCheck(state.outcome, state.acc, minUnits)) break;
+    if (shouldStopForProbe(state.acc, minUnits, deps.probeStopSignificant)) {
       lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
       return;
     }

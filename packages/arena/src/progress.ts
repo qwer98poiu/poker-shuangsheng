@@ -82,6 +82,8 @@ export interface CheckpointMeta {
   startedAt: string;
   /** 序贯判定元数据（zc/K/α/名义 z），写入检查点供事后查看。 */
   significance?: Record<string, unknown>;
+  /** 自适应 until-significant 的运行状态（仅自适应模式）。 */
+  adaptive?: Record<string, unknown>;
 }
 
 /**

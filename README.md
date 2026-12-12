@@ -182,9 +182,10 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 
 | Flag | Default | Description |
 |---|---|---|
-| `--pairs N` | 5000 | Initial 对决 count (= 2N matches; the minimum sample) |
-| `--until-significant` | — | Drop the minimum sample: stop at the first check whose sequential decision is significant (zc is calibrated at startup from the K this flag implies; mutually exclusive with `--pairs`) |
-| `--max-matches N` | 100000 | Match cap (must be ≥ 2×pairs) |
+| `--pairs N` | 5000 | Minimum sample (= 2N matches; adaptive mode uses the first possible checkpoint ≥ 2N as M) |
+| `--until-significant` | — | Adaptive mode: run a pilot at the first possible checkpoint; at M stop if the leader's p̂ < p_min (futility), otherwise run to T′ = min(2×required, C) and stop there if still not significant. C is reverse-solved from `--min-effect`; the sequential zc is calibrated over the full possible-checkpoint plan, so skipped checks do not change it. Rejected together with `--max-matches` |
+| `--min-effect D` | 0.002 | Minimum detectable effect δ (p_min = 0.5+δ); sets the futility threshold and the reverse-solved cap C |
+| `--max-matches N` | 100000 | Match cap (must be ≥ 2×pairs; not allowed with `--until-significant`) |
 | `--step-matches N` | 1000 | Interval (in matches) for significance checks and checkpoints |
 | `--seed SEED` | random | 64-bit seed (decimal or `0x` hex) — same seed + flags reproduce identical decks and results |
 | `--workers W` | logical cores | Parallel child processes (1 = in-process) |
@@ -195,6 +196,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 | `--skip-follow-verify` | — | Formal runs only (rejected with `--benchmark` / `--detail-pair`): skip `validateFollow` on follows; lead and throw validation stay. Speeds up large runs at the cost of losing the follow-legality check; JSON/checkpoint record `followVerify: false` |
 | `--out PATH` | `results/arena-<ts>.json` | JSON report path |
 | `--no-json` | — | Skip JSON export |
+
+With `--until-significant` the ladder is adaptive: the pilot at the first possible checkpoint decides whether the pilot→M checks run (its projected required ≤ M) or are skipped; at M an unresolved leader with p̂ < p_min stops immediately (`无法分辨`, not a proof of p = 0.5), otherwise the target becomes T′, the smallest possible checkpoint ≥ min(2×required, C). C is the sample at which the sequential boundary calibrated over the full possible-checkpoint plan would just declare significance at true p = p_min; it is a fixed point because zc depends on the number of checkpoints K(C), and startup prints C, K and zc. With the default δ = 0.002 the cap is in the hundreds of thousands of matches, so the startup line also serves as a runtime warning. Stopping at T′ or C means the effect is below the configured resolution; it does not certify equivalence.
 
 #### Deal arena
 
@@ -231,16 +234,17 @@ Aborted hands are **settled, not voided** (this applies to the general arena too
 |---|---|---|
 | `--level LIST` | `2,5,10,Q,K,A` | Levels to play; `all` = 2..A |
 | `--declarer-seats S` | `0` | Defender seats: `0` (fixed P0), `0,2`, or `all` (four-seat rotation) |
-| `--min-deals N` | 2500 | Deals required before the first significance check |
-| `--until-significant` | — | Drop the minimum sample: stop at the first significant sequential check (zc is calibrated at startup from the K this flag implies; mutually exclusive with `--min-deals`) |
+| `--min-deals N` | 2500 | Minimum sample M before the first significance check (also a possible checkpoint) |
+| `--until-significant` | — | Adaptive mode: pilot → re-estimate at M → stop at T′/C. At M an unresolved leader with p̂ < p_min stops (futility), otherwise the target is T′ = min(2×required, C); C is reverse-solved from `--min-effect`. Rejected together with `--max-deals` and `--probe-module` |
+| `--min-effect D` | 0.002 | Minimum detectable effect δ (p_min = 0.5+δ); sets the futility threshold and C |
 | `--step-deals N` | 1000 | Significance-check interval and target rounding granularity |
-| `--max-deals N` | 10000 | Deal cap |
+| `--max-deals N` | 10000 | Deal cap (not allowed with `--until-significant`) |
 | `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; sticky lines show affected/global pairs; the two scenario tables use affected-deal denominators; the target projects the affected subset; after `--min-deals`, the run also stops early when the affected deals pass the sequential decision (one-sided 99% per direction; K-calibrated zc; the printed one-sided 99% lower bound is nominal) |
 | `--probe-check N` | 200 | Before the run, compare A/B at every decision for the first N deals; abort if the condition misses any actual card change (false negative). `0` skips the check — debugging only |
 | `--skip-follow-verify` | — | Formal large-sample runs only: skip `validateFollow` on follows; lead and throw validation stay. Do not pass it for the 2,500-deal coarse screen or the pilot. JSON metadata records `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1128` |
 
-As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection (with `zc`, so the projected sample is conservative); probe mode projects from the affected subset's p̂ and rate instead. If the budget is uncertain, raise `--max-deals` up front; post-hoc merging of two runs is an ad-hoc conditional analysis (K-only boundary, labelled nominal with the actual FPR), not a CLI feature. Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
+As in the general arena, missing significance raises the target using the same `requiredMatchesForSignificance` projection (with `zc`, so the projected sample is conservative); probe mode projects from the affected subset's p̂ and rate instead. `--until-significant` instead uses the adaptive ladder (pilot → M → T′/C) described for the general arena: target re-estimation is disabled and probe is rejected; C is reverse-solved from the same `--min-effect` but with this arena's one-sided α (0.01), so it differs from the general arena's C mainly because of α, not K. K-only merging of two runs does not apply to adaptive runs. If the budget is uncertain, raise `--max-deals` up front; post-hoc merging of two non-adaptive runs is an ad-hoc conditional analysis (K-only boundary, labelled nominal with the actual FPR), not a CLI feature. Ctrl+C writes the partial report plus a `"partial": true` JSON before exiting. The old `arena:solo` / `arena:nt` commands have been removed.
 
 #### Hand recording dataset
 
@@ -474,9 +478,10 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--pairs N` | 5000 | 初始对决数（=2N 场对局，最小样本） |
-| `--until-significant` | — | 不设最小样本：任一次检查的序贯判定显著即停（zc 在开跑时按该选项隐含的 K 校准；与 `--pairs` 互斥） |
-| `--max-matches N` | 100000 | 对局上限（须 ≥ 2×pairs） |
+| `--pairs N` | 5000 | 最小样本（=2N 场对局；自适应模式取第一个 ≥ 2N 的可能检查点为 M） |
+| `--until-significant` | — | 自适应：第一个可能检查点跑 pilot；到 M 仍未显著且领先方 p̂ < p_min 即停（无法分辨），否则跑到 T′ = min(2×required, C) 再判。C 由 `--min-effect` 反解；序贯 zc 按可能检查点全集校准，跳过的检查不改变 zc。与 `--max-matches` 同用报错 |
+| `--min-effect D` | 0.002 | 最小可检出效应 δ（p_min = 0.5+δ）；决定 futility 阈值与反解上限 C |
+| `--max-matches N` | 100000 | 对局上限（须 ≥ 2×pairs；自适应模式禁用） |
 | `--step-matches N` | 1000 | 显著性检查与检查点的间隔场数 |
 | `--seed SEED` | 随机 | 64 位随机种子（十进制或 `0x` 十六进制）——同 seed 同参数的每手 deck 与结果完全复现 |
 | `--workers W` | 逻辑核数 | 并行子进程数（1 = 进程内） |
@@ -487,6 +492,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1128
 | `--skip-follow-verify` | — | 仅正式跑可用（与 `--benchmark` / `--detail-pair` 同用会报错）：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。用于大样本提速，代价是失去跟牌合法性检查；JSON/checkpoint 记录 `followVerify: false` |
 | `--out PATH` | `results/arena-<时间>.json` | JSON 报告导出路径 |
 | `--no-json` | — | 不导出 JSON |
+
+`--until-significant` 下的样本阶梯是自适应的：第一个可能检查点的 pilot 按实际胜率推算 required，决定 pilot→M 之间的检查是启用（required ≤ M）还是跳过；到 M 仍未显著时，领先方 p̂ < p_min 立即停（「无法分辨」，不是 p = 0.5 的等价证明），否则目标改为 T′——不小于 min(2×required, C) 的最小可能检查点。C 是「真实 p = p_min 时，按可能检查点全集校准的序贯边界刚好显著」的样本数；zc 依赖检查点数量 K(C)，因此 C 是固定点迭代解出的，启动时打印 C/K/zc。默认 δ = 0.002 时 C 在几十万场量级，启动行同时也是运行时长警告。在 T′ 或 C 停下只说明效应低于当前 δ 的分辨率，不构成等价性结论。
 
 #### Deal（发牌）竞技场
 
@@ -523,16 +530,17 @@ npm run arena:deal -w packages/arena -- --min-deals 2500 --seed 42
 |---|---|---|
 | `--level LIST` | `2,5,10,Q,K,A` | 等级列表；`all` = 2..A |
 | `--declarer-seats S` | `0` | 庄家座位：`0`（固定 P0）、`0,2`，或 `all`（四庄位轮转） |
-| `--min-deals N` | 2500 | 首次显著性检查所需的发牌数 |
-| `--until-significant` | — | 不设最小样本：任一次检查的序贯判定显著即停（zc 在开跑时按该选项隐含的 K 校准；与 `--min-deals` 互斥） |
+| `--min-deals N` | 2500 | 首次显著性检查所需的最小样本 M（本身也是可能检查点） |
+| `--until-significant` | — | 自适应：pilot → M 复估 → 到 T′/C 停。M 处领先方 p̂ < p_min 即停（无法分辨），否则目标 T′ = min(2×required, C)；C 由 `--min-effect` 反解。与 `--max-deals` / `--probe-module` 同用报错 |
+| `--min-effect D` | 0.002 | 最小可检出效应 δ（p_min = 0.5+δ）；决定 futility 阈值与 C |
 | `--step-deals N` | 1000 | 显著性检查的间隔，也是推算目标向上取整的粒度 |
-| `--max-deals N` | 10000 | 发牌数上限 |
+| `--max-deals N` | 10000 | 发牌数上限（自适应模式禁用） |
 | `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；sticky 行成对展示改牌/全局；两张场景表改用实际改牌的发牌作分母；目标按改牌子集显著所需样本推算；达到 `--min-deals` 后，受影响发牌通过序贯判定（单侧每方向 99%，zc 按 K 校准；打印的单侧 99% 下界为名义值）也会早停 |
 | `--probe-check N` | 200 | 正式跑前在前 N 副的每个决策对比 A/B；条件漏判（假阴性）非 0 直接中止。`0` = 跳过，仅调试用 |
 | `--skip-follow-verify` | — | 仅正式大样本可用：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。粗筛（2500 副）与 pilot 不得传。JSON 元数据记录 `followVerify: false` |
 | `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1128` |
 
-与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`，传 `zc`，因此推算偏保守）；probe 模式下改用改牌子集的 p̂ 与受影响率换算回总发牌数。预算不确定就把 `--max-deals` 开大；两次运行的事后合并是临时条件分析（K-only 边界，标 nominal 并写实际 FPR），不提供 CLI。Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。
+与整体竞技场同口径：未显著时按当前 p̂ 推算显著所需发牌数并上调目标（同一个 `requiredMatchesForSignificance`，传 `zc`，因此推算偏保守）；probe 模式下改用改牌子集的 p̂ 与受影响率换算回总发牌数。`--until-significant` 则改走整体竞技场那套自适应阶梯（pilot → M → T′/C）：关闭目标重估、不支持 probe；C 用同一个 `--min-effect` 反解，但取本竞技场的单侧 α（0.01），所以与整体竞技场的 C 不同主要来自 α 而不是 K。自适应 run 不适用 K-only 合并。预算不确定就把 `--max-deals` 开大；两次非自适应运行的事后合并是临时条件分析（K-only 边界，标 nominal 并写实际 FPR），不提供 CLI。Ctrl+C 写出部分报告与 `"partial": true` 的 JSON 后退出。旧的 `arena:solo` / `arena:nt` 已移除。
 
 #### 牌局录制数据集（record）
 

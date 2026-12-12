@@ -326,6 +326,11 @@ pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
    要整体控制 1%，只能开跑前把 `--max-*` 设大，不能事后无损补。
 6. 中断：不因 `partial` 拒绝；按实际 n1 与实际检查点重放，并注明「数据与显著性无关」的前提。
 
+**自适应 run 不参与合并**：`--until-significant` 的 zc 按可能检查点全集校准，运行期会跳过
+pilot→M 之间的检查点、且可能未到 C 就停（futility/T′），`history` 不是完整的计划检查序列；
+不能套用上面的 K-only 规则合并。第一版 probe 与自适应互斥（`--probe-module` +
+`--until-significant` 直接报错），自适应口径单独立项。
+
 **综合竞技场变体**（对局竞技场一般不跑，仅用户明确要求时用）：`mergeStats` 合并 `strategies.A/B`；
 `scoreA = A.matches.won + 0.5*draws`，`n = matches.played`；检查点用 `generalArenaCheckpoints`；
 c2 读第二次的 zc；展示双侧 99%（名义）。

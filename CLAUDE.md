@@ -164,7 +164,7 @@ Co-Authored-By: DeepSeek V4.1 Flash (Claude Code) <noreply@deepseek.com>
 | 对局 | `npm run arena -- --pairs <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 对局 |
 | 发牌 | `npm run arena:deal -- --min-deals <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 一副牌 |
 
-判据：竞技场输出的序贯 `significant`/verdict（按 K 校准；综合=双侧 99%，deal=单侧 99%）；报告中的 p̂/区间是名义展示值。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
+判据：竞技场输出的序贯 `significant`/verdict（按 K 校准；综合=双侧 99%，deal=单侧 99%）；报告中的 p̂/区间是名义展示值。带 `--until-significant` 的自适应模式上限 C 由 `--min-effect` 反解（p_min=0.5+δ），M 处 p̂<p_min 即停「无法分辨」，否则到 T′/C 停；判据读 `stopReason`/verdict，样本预算由 δ 决定而不是 `--max-*`。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
 
 ## 参考
 
