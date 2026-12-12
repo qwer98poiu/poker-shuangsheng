@@ -13,6 +13,9 @@ export { wilsonInterval };
 
 export const Z = 2.576;
 
+/** 单侧 99% 的名义展示 z（deal 竞技场的下限展示用）。 */
+export const Z_ONE_SIDED = 2.3263;
+
 export interface SignificanceResult {
   significant: boolean;
   leader: 'A' | 'B' | null;
@@ -57,6 +60,7 @@ export function requiredMatchesForSignificance(
   currentN: number,
   stepMatches: number,
   maxMatches: number,
+  z: number = Z,
 ): number {
   const scoreA = winsA + 0.5 * draws;
   const scoreB = winsB + 0.5 * draws;
@@ -68,7 +72,7 @@ export function requiredMatchesForSignificance(
     // 按原始 wins/draws 分别缩放（checkSignificance 内部会再加 0.5×draws，
     // 若传入合并后的分数会导致 p̂ 被放大）
     const scale = n / currentN;
-    const r = checkSignificance(winsA * scale, winsB * scale, draws * scale, n);
+    const r = checkSignificance(winsA * scale, winsB * scale, draws * scale, n, z);
     if (r.significant) return n;
   }
   return n;

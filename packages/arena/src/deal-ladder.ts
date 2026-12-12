@@ -14,8 +14,10 @@
  */
 import { mergeDealStats } from './deal-arena.js';
 import type { DealStats } from './deal-arena.js';
-import { checkSignificance, requiredMatchesForSignificance } from './significance.js';
+import { requiredMatchesForSignificance, Z } from './significance.js';
 import type { SignificanceResult } from './significance.js';
+import { sequentialSignificance } from './sequential.js';
+import type { SequentialSignificance } from './sequential.js';
 import { formatDuration, estimateRemaining } from './progress.js';
 import type { ProgressLines } from './progress.js';
 import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
@@ -32,15 +34,10 @@ export interface DealLadderArgs {
   stepDeals: number;
   maxDeals: number;
   untilSignificant: boolean;
-}
-
-/** 阶梯的可变状态：CLI 的中断处理与结果输出在循环外读它。 */
-export interface DealLadderState {
-  acc: DealStats;
-  outcome: SignificanceResult;
-  /** 当前目标发牌数（达标未显著时被推算上调）。 */
-  target: number;
-  interrupted: boolean;
+  /** 序贯判定边界；默认 Z（保持旧行为）。 */
+  zc?: number;
+  /** 展示用名义 z；默认 Z。 */
+  nominalZ?: number;
 }
 
 /** probe 受影响子集的显著性快照（sticky 行成对展示用）。 */
@@ -51,6 +48,36 @@ export interface ProbeStatus {
   significant: boolean;
   affectedDeals: number;
   acceptedDeals: number;
+  /** A 的得分（dealA + 0.5×dealDraw），合并重放用。 */
+  scoreA: number;
+}
+
+/** probe 受影响子集在某个可停检查点的累计快照。 */
+export interface ProbeCheckpointRecord {
+  n: number;
+  scoreA: number;
+  status: ProbeStatus;
+}
+
+/** 一次可停检查点的累计快照（写入 JSON meta.significance.history）。 */
+export interface DealCheckpointRecord {
+  /** 累计发牌数（主口径 n）。 */
+  n: number;
+  /** A 的得分：dealA + 0.5×dealDraw。 */
+  scoreA: number;
+  outcome: SequentialSignificance;
+  probe: ProbeCheckpointRecord | null;
+}
+
+/** 阶梯的可变状态：CLI 的中断处理与结果输出在循环外读它。 */
+export interface DealLadderState {
+  acc: DealStats;
+  outcome: SequentialSignificance;
+  /** 当前目标发牌数（达标未显著时被推算上调）。 */
+  target: number;
+  interrupted: boolean;
+  /** 每个可停检查点的累计快照。 */
+  history: DealCheckpointRecord[];
 }
 
 export interface DealLadderDeps {
@@ -71,14 +98,27 @@ export interface DealLadderDeps {
   probeProjectTarget?(): { target: number; why: string } | null;
 }
 
-/** 发牌口径显著性：A 对多则 A 胜，B 对多则 B 胜，相等算平（平局折 0.5）。 */
-export function dealOutcome(acc: DealStats): SignificanceResult {
+/**
+ * 发牌口径显著性：A 对多则 A 胜，B 对多则 B 胜，相等算平（平局折 0.5）。
+ * 展示用 nominalZ（默认 Z），判定用 zc（默认 Z）。
+ */
+export function dealOutcome(
+  acc: DealStats,
+  zc: number = Z,
+  nominalZ: number = Z,
+): SequentialSignificance {
   const b = acc.dealOutcome;
-  return checkSignificance(b.a, b.b, b.draw, b.n);
+  return sequentialSignificance(b.a, b.b, b.draw, b.n, zc, nominalZ);
 }
 
-export function verdictOf(acc: DealStats, nameA: string, nameB: string): string {
-  const cmp = dealOutcome(acc);
+export function verdictOf(
+  acc: DealStats,
+  nameA: string,
+  nameB: string,
+  zc: number = Z,
+  nominalZ: number = Z,
+): string {
+  const cmp = dealOutcome(acc, zc, nominalZ);
   if (!cmp.leader) return '双方胜率持平';
   const who = cmp.leader === 'A' ? nameA : nameB;
   if (!cmp.significant) return `${cmp.leader}（${who}）领先但未达显著`;
@@ -93,11 +133,12 @@ export function projectTarget(
   acc: DealStats,
   stepDeals: number,
   maxDeals: number,
+  zc: number = Z,
 ): { target: number; why: string } {
   const n = acc.dealOutcome.n;
   if (n === 0) return { target: maxDeals, why: '尚无发牌，按上限计' };
   const required = requiredMatchesForSignificance(
-    acc.dealOutcome.a, acc.dealOutcome.b, acc.dealOutcome.draw, n, stepDeals, maxDeals,
+    acc.dealOutcome.a, acc.dealOutcome.b, acc.dealOutcome.draw, n, stepDeals, maxDeals, zc,
   );
   const p = dealOutcome(acc).pHat;
   if (!Number.isFinite(required)) {
@@ -149,6 +190,8 @@ export async function runDealLadder(
   deps: DealLadderDeps,
 ): Promise<void> {
   const { lines } = deps;
+  const zc = args.zc ?? Z;
+  const nominalZ = args.nominalZ ?? Z;
   const policy = { step: args.stepDeals, max: args.maxDeals };
   let nextDeal = 0;
   let nextChunk = BATCH_DEALS;
@@ -183,7 +226,7 @@ export async function runDealLadder(
     const due = !retargeted || checksSinceRetarget >= TARGET_RETARGET_CHECKS || force;
     if (!due) return;
     const probeProj = deps.probeProjectTarget?.() ?? null;
-    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals);
+    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals, zc);
     const rev = reviseTarget(state.target, proj.target, policy, force);
     if (rev.changed) {
       if (probeProj) {
@@ -241,9 +284,21 @@ export async function runDealLadder(
     }
     if (state.interrupted) break;
 
-    state.outcome = dealOutcome(state.acc);
+    state.outcome = dealOutcome(state.acc, zc, nominalZ);
     const reachedMin = state.acc.acceptedDeals >= args.minDeals;
     const atSignificance = state.acc.acceptedDeals >= nextSignificance;
+    const probe = deps.probeStatus?.() ?? null;
+    if (reachedMin) {
+      const b = state.acc.dealOutcome;
+      state.history.push({
+        n: state.acc.acceptedDeals,
+        scoreA: b.a + 0.5 * b.draw,
+        outcome: state.outcome,
+        probe: probe
+          ? { n: probe.affectedDeals, scoreA: probe.scoreA, status: probe }
+          : null,
+      });
+    }
     if (atSignificance) {
       nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
       const elapsedMs = deps.elapsedMs();
@@ -254,7 +309,6 @@ export async function runDealLadder(
       const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
       const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
         + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
-      const probe = deps.probeStatus?.() ?? null;
       if (probe) {
         const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
         const affected = probe.affectedDeals > 0;

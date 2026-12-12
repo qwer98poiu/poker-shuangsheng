@@ -28,7 +28,8 @@ import { DEFAULT_LEVELS, parseLevels } from './levels.js';
 import { canShadowLegs, loadProbeModule, probeSignificance } from './probe.js';
 import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
-import { requiredMatchesForSignificance } from './significance.js';
+import { requiredMatchesForSignificance, Z_ONE_SIDED } from './significance.js';
+import { dealCheckpoints, stoppingPlan } from './sequential.js';
 
 const OUT_DIR = path.join(ARENA_ROOT, 'results');
 
@@ -98,6 +99,8 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
 默认固定 P0（每副 6 对 / 18 小局）；--declarer-seats all 为四庄位轮转（24 对 / 72 小局）。
 核心净升级 = tier([B,A]) − tier([A,B])；每副按符号多数决 A/B/平，显著性以发牌为单位。
 报告另按 等级 × 主牌 × 角色 拆分净升级与得分差；完整口径见 README。
+显著性: 停止与 verdict 用按 K 校准的序贯常数边界 zc（单侧整体 1%；K 由
+       min/step/max 决定，开跑前定好）；单侧 99% 下界为名义展示值。
 目标: 最小样本边界先重估，之后每 5 个显著性检查点重估一次；推算所需相对当前
       目标变化超过 33% 才更新（目标始终是 step-deals 的整数倍），目标跑满时
       立即重估。目标只影响进度/ETA 显示，不参与停止判定。
@@ -185,6 +188,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  const plan = stoppingPlan(
+    dealCheckpoints(args.minDeals, args.stepDeals, args.maxDeals),
+    0.01,
+    Z_ONE_SIDED,
+    1,
+  );
+
   const stratA = strategyByName(args.strategyA);
   const stratB = strategyByName(args.strategyB);
 
@@ -265,6 +275,9 @@ async function main(): Promise<void> {
     ? `样本阶梯: 不设最小样本，任一次检查显著即停；上限 ${args.maxDeals} 副\n`
     : `样本阶梯: ${args.minDeals} 副起，之后按当前胜率推算显著所需，上限 ${args.maxDeals} 副；`
       + '目标每 5 个检查点重估（变化 >33% 才更新）\n');
+  console.log(`显著性: 序贯常数边界 zc=${plan.zc.toFixed(3)}（K=${plan.looks} 次可停检查；`
+    + `单侧整体 ${(plan.sides * plan.alphaOneSided * 100).toFixed(1)}%）；`
+    + '单侧 99% 下界为名义展示值\n');
 
   const pool = args.workers > 1
     ? await ChildPool.create(
@@ -282,17 +295,18 @@ async function main(): Promise<void> {
   const acc = createDealStats(args.levels, args.declarerSeats);
   const state: DealLadderState = {
     acc,
-    outcome: dealOutcome(acc),
+    outcome: dealOutcome(acc, plan.zc, Z_ONE_SIDED),
     target: 0,
     interrupted: false,
+    history: [],
   };
-  let verdict = verdictOf(state.acc, args.strategyA, args.strategyB);
+  let verdict = verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
 
   /** sticky 行的改牌子集显著性快照。 */
   const probeStatus = (): ProbeStatus | null => {
     if (!probe) return null;
     const p = state.acc.probe;
-    const sig = probeSignificance(p);
+    const sig = probeSignificance(p, plan.zc, Z_ONE_SIDED);
     return {
       leader: sig.deal.leader,
       pHat: sig.deal.pHat,
@@ -300,6 +314,7 @@ async function main(): Promise<void> {
       significant: sig.deal.significant,
       affectedDeals: p.affectedDeals,
       acceptedDeals: state.acc.acceptedDeals,
+      scoreA: p.dealA + 0.5 * p.dealDraw,
     };
   };
 
@@ -317,7 +332,7 @@ async function main(): Promise<void> {
     const rate = p.affectedDeals / n;
     const maxAff = Math.max(p.affectedDeals, Math.ceil(args.maxDeals * rate));
     const neededAff = requiredMatchesForSignificance(
-      p.dealA, p.dealB, p.dealDraw, p.affectedDeals, 1, maxAff,
+      p.dealA, p.dealB, p.dealDraw, p.affectedDeals, 1, maxAff, plan.zc,
     );
     if (!Number.isFinite(neededAff)) {
       return { target: args.maxDeals, why: '改牌子集 p̂ 未过半，显著性不可达，按上限计' };
@@ -337,7 +352,7 @@ async function main(): Promise<void> {
   const probeReport = (): Record<string, unknown> | undefined => {
     if (!probe) return undefined;
     const p = state.acc.probe;
-    const sig = probeSignificance(p);
+    const sig = probeSignificance(p, plan.zc, Z_ONE_SIDED);
     return {
       module: args.probeModule, name: probe.name ?? null,
       check: checkStats,
@@ -345,9 +360,14 @@ async function main(): Promise<void> {
       affectedDeals: p.affectedDeals, affectedTriples: p.affectedTriples,
       affectedRate: state.acc.acceptedDeals > 0 ? p.affectedDeals / state.acc.acceptedDeals : 0,
       dealOutcome: { a: p.dealA, b: p.dealB, draw: p.dealDraw },
-      dealSignificance: sig.deal,
+      dealSignificance: {
+        ...sig.deal,
+        decisionZ: plan.zc,
+        looks: plan.looks,
+        sides: 1 as const,
+      },
       tripleOutcome: { a: p.tripleA, b: p.tripleB, draw: sig.tripleN - p.tripleA - p.tripleB },
-      tripleSignificance: sig.triple,
+      tripleSignificance: { ...sig.triple, basis: 'nominal' as const },
       meanTierNorthStar: sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0,
       meanPtsNorthStar: sig.tripleN > 0 ? p.ptsSum / sig.tripleN : 0,
     };
@@ -371,10 +391,23 @@ async function main(): Promise<void> {
         probeCheckDeals: probe ? args.probeCheck : 0,
         followVerify: !args.skipFollowVerify,
         skipLegs,
+        significance: {
+          method: plan.method,
+          alphaOneSided: plan.alphaOneSided,
+          sides: plan.sides,
+          nominalZ: plan.nominalZ,
+          looks: plan.looks,
+          zc: plan.zc,
+          checkpoints: plan.checkpoints,
+          history: state.history,
+          approximate: plan.approximate,
+        },
       },
       outcome: {
         verdict, leader: state.outcome.leader, significant: state.outcome.significant,
         pHat: state.outcome.pHat, ciLower: state.outcome.ciLower, n: state.outcome.n,
+        decisionZ: plan.zc, decisionLower: state.outcome.decisionLower,
+        looks: plan.looks, nominalZ: plan.nominalZ, sides: plan.sides,
       },
       probe: probeReport(),
       stats: dealStatsToJSON(state.acc),
@@ -389,14 +422,20 @@ async function main(): Promise<void> {
       elapsedMs: Date.now() - t0, levels: args.levels, declarerSeats: args.declarerSeats,
       targetDeals: state.target,
       outcome: state.outcome, stats: state.acc,
-      verdict: partial ? `已中止（SIGINT，部分结果）；${verdictOf(state.acc, args.strategyA, args.strategyB)}` : verdict,
+      significance: {
+        zc: plan.zc, looks: plan.looks, alphaOneSided: plan.alphaOneSided,
+        sides: plan.sides, nominalZ: plan.nominalZ,
+      },
+      verdict: partial
+        ? `已中止（SIGINT，部分结果）；${verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED)}`
+        : verdict,
       color: STDOUT_TTY,
       probe: probe ? {
         module: args.probeModule ?? '',
         name: probe.name ?? null,
         skipLegs,
         stats: state.acc.probe,
-        significance: probeSignificance(state.acc.probe),
+        significance: probeSignificance(state.acc.probe, plan.zc, Z_ONE_SIDED),
       } : undefined,
     });
   };
@@ -407,7 +446,7 @@ async function main(): Promise<void> {
     state.interrupted = true;
     lines.endLine();
     console.log('⏹ 收到中断信号，保存部分结果…');
-    state.outcome = dealOutcome(state.acc);
+    state.outcome = dealOutcome(state.acc, plan.zc, Z_ONE_SIDED);
     printReport(true);
     writeJson(true);
     ChildPool.killAll();
@@ -416,7 +455,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', onInterrupt);
 
   try {
-    await runDealLadder(args, state, {
+    await runDealLadder({ ...args, zc: plan.zc, nominalZ: Z_ONE_SIDED }, state, {
       runBatch: (dealStart, dealCount) => pool
         ? pool.submit({ dealStart, dealCount })
             .then(m => dealStatsFromJSON(m.stats as Record<string, any>))
@@ -427,7 +466,7 @@ async function main(): Promise<void> {
       elapsedMs: () => Date.now() - t0,
       lines,
       probeStopSignificant: probe
-        ? () => probeSignificance(state.acc.probe).deal.significant
+        ? () => probeSignificance(state.acc.probe, plan.zc, Z_ONE_SIDED).deal.significant
         : undefined,
       probeStatus: probe ? probeStatus : undefined,
       probeProjectTarget: probe ? probeProjectTarget : undefined,
@@ -436,8 +475,8 @@ async function main(): Promise<void> {
     pool?.close();
   }
 
-  verdict = verdictOf(state.acc, args.strategyA, args.strategyB);
-  state.outcome = dealOutcome(state.acc);
+  verdict = verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
+  state.outcome = dealOutcome(state.acc, plan.zc, Z_ONE_SIDED);
   printReport(false);
   writeJson(false);
 }

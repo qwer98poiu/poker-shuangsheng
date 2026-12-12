@@ -5,7 +5,7 @@ import type { AIContext } from '@poker/ai';
 import type { Strategy } from '../types.js';
 import {
   ProbeTracker, emptyProbeStats, emptyProbeCheckStats, loadProbeModule,
-  mergeProbeStats, sameCards, wrapForCheck,
+  mergeProbeStats, probeSignificance, sameCards, wrapForCheck,
 } from '../probe.js';
 import type { ProbeModule } from '../probe.js';
 import { createDealStats, dealStatsToJSON, dealStatsFromJSON, runDealDeals } from '../deal-arena.js';
@@ -166,6 +166,25 @@ describe('probe：deal 竞技场接线', () => {
     expect(check.falseNegative).toBe(0);
     expect(check.falsePositive).toBe(0);
     expect(check.trueNegative).toBe(check.comparisons);
+  });
+});
+
+describe('probe：序贯判定', () => {
+  it('deal 用 zc 判定、nominalZ 展示；triple 仍名义双侧', () => {
+    const p = {
+      ...emptyProbeStats(),
+      affectedDeals: 10000, dealA: 5135, dealB: 4865, dealDraw: 0,
+      affectedTriples: 10000, tripleA: 6000, tripleB: 4000,
+    };
+    const sig = probeSignificance(p, 3.32, 2.3263);
+    expect(sig.deal.leader).toBe('A');
+    expect(sig.deal.pHat).toBe(0.5135);
+    expect(sig.deal.ciLower).toBeGreaterThan(0.5); // 名义单侧展示
+    expect(sig.deal.significant).toBe(false);      // 序贯 zc 判定
+    expect(sig.deal.decisionLower).toBeLessThanOrEqual(0.5);
+    expect(sig.deal.zc).toBe(3.32);
+    expect(sig.deal.nominalZ).toBe(2.3263);
+    expect(sig.triple.significant).toBe(true);     // 诊断口径仍是名义双侧 99%
   });
 });
 

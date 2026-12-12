@@ -14,8 +14,10 @@ import { pathToFileURL } from 'node:url';
 import type { Card, CardSuit, Suit, TrumpDeclaration } from '@poker/engine';
 import type { AIContext } from '@poker/ai';
 import type { RevealDecision, Strategy } from './types.js';
-import { checkSignificance } from './significance.js';
+import { checkSignificance, Z } from './significance.js';
 import type { SignificanceResult } from './significance.js';
+import { sequentialSignificance } from './sequential.js';
+import type { SequentialSignificance } from './sequential.js';
 
 /** 一次决策的完整输入；probe 条件只依赖这些字段。 */
 export interface ProbeDecision {
@@ -389,9 +391,13 @@ export function wrapForCheck(
   };
 }
 
-/** 受影响发牌/三元组的显著性（99% Wilson）。 */
-export function probeSignificance(p: ProbeStats): {
-  deal: SignificanceResult;
+/**
+ * 受影响发牌/三元组的显著性。
+ * - deal：序贯判定（用 zc），ciLower 用 nominalZ 展示；
+ * - triple：只作诊断，保持名义双侧 99%，不参与停止。
+ */
+export function probeSignificance(p: ProbeStats, zc: number = Z, nominalZ: number = Z): {
+  deal: SequentialSignificance;
   triple: SignificanceResult;
   dealN: number;
   tripleN: number;
@@ -399,8 +405,8 @@ export function probeSignificance(p: ProbeStats): {
   const dealN = p.affectedDeals;
   const tripleN = p.affectedTriples;
   return {
-    deal: checkSignificance(p.dealA, p.dealB, p.dealDraw, dealN),
-    triple: checkSignificance(p.tripleA, p.tripleB, tripleN - p.tripleA - p.tripleB, tripleN),
+    deal: sequentialSignificance(p.dealA, p.dealB, p.dealDraw, dealN, zc, nominalZ),
+    triple: checkSignificance(p.tripleA, p.tripleB, tripleN - p.tripleA - p.tripleB, tripleN, Z),
     dealN,
     tripleN,
   };

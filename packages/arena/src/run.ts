@@ -18,8 +18,9 @@ import { ChildPool } from './child-pool.js';
 import type { WorkerResult } from './child-pool.js';
 import { createStats, mergeStats, fromJSON, toJSON, handWinRate } from './stats.js';
 import type { StrategyStats } from './stats.js';
-import { checkSignificance, requiredMatchesForSignificance, Z } from './significance.js';
-import type { SignificanceResult } from './significance.js';
+import { requiredMatchesForSignificance, Z } from './significance.js';
+import { generalArenaCheckpoints, sequentialSignificance, stoppingPlan } from './sequential.js';
+import type { SequentialSignificance } from './sequential.js';
 import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
 import { formatDuration, estimateRemaining, buildCheckpointDoc, ProgressLines } from './progress.js';
 import { upgradeLinesForMatch, formatUpgrade } from './upgrade-log.js';
@@ -41,6 +42,18 @@ const lines = new ProgressLines(STDOUT_TTY, {
   write: (s): void => { process.stdout.write(s); },
   log: (s): void => { console.log(s); },
 });
+
+/** 每个可停检查点的累计快照（JSON meta.significance.history）。 */
+interface ArenaCheckpointRecord {
+  n: number;
+  /** A 的得分：wins + 0.5×draws。 */
+  scoreA: number;
+  leader: 'A' | 'B' | null;
+  pHat: number;
+  ciLower: number;
+  significant: boolean;
+  decisionLower: number;
+}
 
 interface Args {
   pairs: number;        // 初始对决数（最小样本）
@@ -82,6 +95,9 @@ function printUsage(): void {
       下一处显著性结果刷新，并写入 results/checkpoint.json；
       达到最小样本（默认 10000 场）且显著即停止，--until-significant 则不限
       最小样本、任一显著即停；Ctrl+C 保存部分结果后优雅退出。
+显著性: 停止与 verdict 用按 K 校准的序贯常数边界 zc（双侧整体 1%，每方向 0.5%）；
+        K 由 --pairs/--step-matches/--max-matches 决定，开跑前定好；p̂ 与
+        99% CI 为名义展示值。
 目标: 最小样本后第一次检查先重估，之后每 5 个检查点重估一次；推算所需相对
       当前目标变化超过 33% 才更新（目标始终是 stepMatches 的整数倍），目标
       跑满时立即重估。`);
@@ -216,7 +232,7 @@ function comparisonRows(accA: StrategyStats, accB: StrategyStats): TableRow[] {
 
 function printReport(
   nameA: string, nameB: string, seed: string, matches: number, pairs: number,
-  elapsedMs: number, outcome: SignificanceResult | null, verdict: string,
+  elapsedMs: number, outcome: SequentialSignificance | null, verdict: string,
   accA: StrategyStats, accB: StrategyStats,
 ): void {
   const globalHands = accA.handsPlayed;
@@ -230,6 +246,7 @@ function printReport(
   console.log(`结论: ${verdict}`);
   if (outcome && outcome.n > 0) {
     console.log(`  leader=${outcome.leader}  p̂=${outcome.pHat.toFixed(4)}  99% CI 下界=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
+    console.log(`  序贯判定: zc=${outcome.zc.toFixed(3)}  decisionLower=${outcome.decisionLower.toFixed(4)}  ${outcome.significant ? '显著' : '未显著'}`);
   }
   console.log('\n全局指标（双方共享）:');
   console.log(`  平均小局数/场: ${ratioText({ n: globalHands, d: matches })}`);
@@ -302,6 +319,19 @@ async function main(): Promise<void> {
     return;
   }
 
+  const PROGRESS_MATCHES = 100;
+  const plan = stoppingPlan(
+    generalArenaCheckpoints(2 * args.pairs, args.stepMatches, args.maxMatches, PROGRESS_MATCHES),
+    0.005,
+    Z,
+    2,
+  );
+  console.log(
+    `显著性: 序贯常数边界 zc=${plan.zc.toFixed(3)}（K=${plan.looks} 次可停检查；`
+    + `双侧整体 ${(plan.sides * plan.alphaOneSided * 100).toFixed(1)}%，`
+    + `每方向 ${(plan.alphaOneSided * 100).toFixed(1)}%）；p̂/双侧 99% CI 为名义展示值`,
+  );
+
   const t0 = Date.now();
   const startedAt = new Date().toISOString();
   const maxPairs = Math.floor(args.maxMatches / 2);
@@ -313,7 +343,6 @@ async function main(): Promise<void> {
   //   胜率推算显著所需总场数。最小样本后的第一次检查先重估一次，之后每
   //   TARGET_RETARGET_CHECKS 个检查点重估；候选相对当前目标变化超过 ±33% 才采纳，
   //   目标跑满时立即重估。
-  const PROGRESS_MATCHES = 100;
   const CHECKPOINT_MATCHES = args.stepMatches;
   // --until-significant 无最小样本，进度基准先按第一次检查（stepMatches）计，
   // 第一次检查后由下面的推算接管
@@ -323,9 +352,10 @@ async function main(): Promise<void> {
   let accA = createStats();
   let accB = createStats();
   let pairsDone = 0;
-  let outcome: SignificanceResult | null = null;
+  let outcome: SequentialSignificance | null = null;
   let verdict = '无法判定（达到上限仍未显著）';
   let interrupted = false;
+  const history: ArenaCheckpointRecord[] = [];
 
   let pool: ChildPool | null = null;
 
@@ -341,6 +371,15 @@ async function main(): Promise<void> {
         stepMatches: args.stepMatches,
         followVerify: !args.skipFollowVerify,
         startedAt,
+        significance: {
+          method: plan.method,
+          zc: plan.zc,
+          looks: plan.looks,
+          alphaOneSided: plan.alphaOneSided,
+          sides: plan.sides,
+          nominalZ: plan.nominalZ,
+          approximate: plan.approximate,
+        },
       },
       pairsDone,
       toJSON(accA) as Record<string, unknown>,
@@ -367,9 +406,33 @@ async function main(): Promise<void> {
         followVerify: !args.skipFollowVerify,
         createdAt: startedAt,
         partial,
+        significance: {
+          method: plan.method,
+          alphaOneSided: plan.alphaOneSided,
+          sides: plan.sides,
+          nominalZ: plan.nominalZ,
+          looks: plan.looks,
+          zc: plan.zc,
+          checkpoints: plan.checkpoints,
+          history,
+          approximate: plan.approximate,
+        },
       },
       outcome: outcome
-        ? { verdict, significant: outcome.significant, leader: outcome.leader, n: outcome.n, pHat: outcome.pHat, ciLower: outcome.ciLower, z: Z, pairsEvaluated: pairsDone }
+        ? {
+            verdict,
+            significant: outcome.significant,
+            leader: outcome.leader,
+            n: outcome.n,
+            pHat: outcome.pHat,
+            ciLower: outcome.ciLower,
+            z: Z,
+            decisionZ: outcome.zc,
+            decisionLower: outcome.decisionLower,
+            looks: plan.looks,
+            nominalZ: plan.nominalZ,
+            pairsEvaluated: pairsDone,
+          }
         : null,
       global: {
         handsPerMatch: { n: accA.handsPlayed, d: pairsDone * 2 },
@@ -396,7 +459,9 @@ async function main(): Promise<void> {
     interrupted = true;
     lines.endLine();
     console.log('⏹ 收到中断信号，保存部分结果…');
-    outcome = checkSignificance(accA.matches.won, accB.matches.won, accA.matches.drawn, accA.matches.played);
+    outcome = sequentialSignificance(
+      accA.matches.won, accB.matches.won, accA.matches.drawn, accA.matches.played, plan.zc, Z,
+    );
     verdict = '已中止（SIGINT，部分结果）';
     writeCheckpoint();
     writeJsonReport(true);
@@ -451,12 +516,28 @@ async function main(): Promise<void> {
     }
 
     // 每 stepMatches 场（默认 1000）或运行结束：输出显著性结果 + 写入检查点
-    outcome = checkSignificance(accA.matches.won, accB.matches.won, accA.matches.drawn, accA.matches.played);
+    outcome = sequentialSignificance(
+      accA.matches.won, accB.matches.won, accA.matches.drawn, accA.matches.played, plan.zc, Z,
+    );
     const leader = outcome.leader ?? '—';
     const reachedMin = matches >= 2 * args.pairs;
+    const nominalOnly = !outcome.significant && outcome.ciLower > 0.5;
     const status = outcome.significant
       ? (reachedMin ? '★ 显著' : '★ 显著（未达最小样本，继续）')
-      : '未显著，继续';
+      : nominalOnly
+        ? '未显著（名义下界>0.5，序贯未过）'
+        : '未显著，继续';
+    if (reachedMin) {
+      history.push({
+        n: matches,
+        scoreA: accA.matches.won + 0.5 * accA.matches.drawn,
+        leader: outcome.leader,
+        pHat: outcome.pHat,
+        ciLower: outcome.ciLower,
+        significant: outcome.significant,
+        decisionLower: outcome.decisionLower,
+      });
+    }
 
     // 动态进度基准：达到最小样本且未显著时，按当前胜率推算显著所需总场数；
     // 第一次检查先重估，之后每 TARGET_RETARGET_CHECKS 个检查点一次，
@@ -469,7 +550,7 @@ async function main(): Promise<void> {
       if (due) {
         const required = requiredMatchesForSignificance(
           accA.matches.won, accB.matches.won, accA.matches.drawn, matches,
-          CHECKPOINT_MATCHES, args.maxMatches,
+          CHECKPOINT_MATCHES, args.maxMatches, plan.zc,
         );
         const rev = reviseTarget(
           targetMatches, required, { step: CHECKPOINT_MATCHES, max: args.maxMatches }, force,

@@ -3,7 +3,7 @@ import { createDealStats } from '../deal-arena.js';
 import type { DealStats } from '../deal-arena.js';
 import { ProgressLines } from '../progress.js';
 import {
-  dealOutcome, projectTarget, runDealLadder,
+  dealOutcome, projectTarget, runDealLadder, verdictOf,
   shouldStopAfterCheck, shouldStopForProbe,
 } from '../deal-ladder.js';
 import type { DealLadderState } from '../deal-ladder.js';
@@ -58,7 +58,7 @@ describe('probe-aware 早停', () => {
   it('整体未显著、probe 达最小样本后显著 → 提前停止', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 40, untilSignificant: false },
       state,
@@ -77,7 +77,7 @@ describe('probe-aware 早停', () => {
   it('未达最小样本前不因 probe 停止', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false },
       state,
@@ -94,7 +94,7 @@ describe('probe-aware 早停', () => {
   it('probe sticky 行成对展示改牌/全局（单行）', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 50, stepDeals: 10, maxDeals: 50, untilSignificant: false },
       state,
@@ -105,7 +105,7 @@ describe('probe-aware 早停', () => {
         probeStopSignificant: () => false,
         probeStatus: () => ({
           leader: 'A', pHat: 0.6, ciLower: 0.45, significant: false,
-          affectedDeals: 3, acceptedDeals: 20,
+          affectedDeals: 3, acceptedDeals: 20, scoreA: 1.5,
         }),
       },
     );
@@ -121,7 +121,7 @@ describe('probe-aware 早停', () => {
   it('尚无改牌时改牌侧记 —', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false },
       state,
@@ -132,7 +132,7 @@ describe('probe-aware 早停', () => {
         probeStopSignificant: () => false,
         probeStatus: () => ({
           leader: null, pHat: 0.5, ciLower: 0.5, significant: false,
-          affectedDeals: 0, acceptedDeals: 25,
+          affectedDeals: 0, acceptedDeals: 25, scoreA: 0,
         }),
       },
     );
@@ -145,7 +145,7 @@ describe('probe-aware 早停', () => {
   it('probeProjectTarget 覆盖总胜率目标；目标调整行用 probe 文案', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
       state,
@@ -156,7 +156,7 @@ describe('probe-aware 早停', () => {
         probeStopSignificant: () => false,
         probeStatus: () => ({
           leader: 'A', pHat: 0.55, ciLower: 0.4, significant: false,
-          affectedDeals: 2, acceptedDeals: 20,
+          affectedDeals: 2, acceptedDeals: 20, scoreA: 1.1,
         }),
         probeProjectTarget: () => ({ target: 200, why: '测试推算' }),
       },
@@ -190,7 +190,7 @@ describe('样本阶梯控制流', () => {
   it('首次检查不显著 → 目标上调；随后显著 → 立即停，不跑满上限', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     let calls = 0;
     await runDealLadder(
       { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
@@ -213,7 +213,7 @@ describe('样本阶梯控制流', () => {
   it('全平局：不显著，跑到上限后停', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 10, stepDeals: 5, maxDeals: 20, untilSignificant: false },
       state,
@@ -231,7 +231,7 @@ describe('样本阶梯控制流', () => {
     const run = async (abortedHands: number): Promise<string> => {
       const { lines, out } = sink();
       const acc = createDealStats([2]);
-      const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+      const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
       await runDealLadder(
         { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false },
         state,
@@ -261,7 +261,7 @@ describe('样本阶梯控制流', () => {
   it('进度行每 100 副刷新一次，不再每 25 副', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 300, stepDeals: 250, maxDeals: 300, untilSignificant: false },
       state,
@@ -282,7 +282,7 @@ describe('样本阶梯控制流', () => {
   it('显著性检查按 stepDeals 进行，与 100 副进度行解耦', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 300, stepDeals: 250, maxDeals: 300, untilSignificant: false },
       state,
@@ -302,7 +302,7 @@ describe('目标重估', () => {
   it('最小样本边界显著 → 恰在下限停止，不等下一个 step 检查点', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     await runDealLadder(
       { workers: 1, minDeals: 25, stepDeals: 10, maxDeals: 100, untilSignificant: false },
       state,
@@ -321,7 +321,7 @@ describe('目标重估', () => {
   it('每 5 个显著性检查点重估一次（最小样本边界先重估）', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     const calls: number[] = [];
     await runDealLadder(
       { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
@@ -342,7 +342,7 @@ describe('目标重估', () => {
   it('目标被跑满立即重估，且跳过 ±33% 死区', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     const calls: number[] = [];
     await runDealLadder(
       { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 200, untilSignificant: false },
@@ -367,7 +367,7 @@ describe('目标重估', () => {
   it('候选变化不超过 33% 不更新目标', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false };
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
     // 目标取上限附近，避免跑到目标触发 force 干扰固定节奏：
     // 1000（首次）→ 900（0.9×，带内不动）→ 600（0.6×，下调）→ 1000（上调）。
     const seq = [1000, 900, 600, 1000];
@@ -387,5 +387,79 @@ describe('目标重估', () => {
     expect(text).not.toContain('1000 → 900 副'); // 0.9× 在死区内
     expect(text).toContain('目标调整: 1000 → 600 副'); // 0.6× 超过 33%
     expect(text).toContain('目标调整: 600 → 1000 副');
+  });
+});
+
+describe('序贯 zc 与 history', () => {
+  it('dealOutcome：展示用 nominalZ、判定用 zc', () => {
+    const acc = statsWith(90, 10, 0);
+    const nominal = dealOutcome(acc, 2.3263, 2.3263);
+    const strict = dealOutcome(acc, 100, 2.3263);
+    expect(nominal.significant).toBe(true);
+    expect(strict.significant).toBe(false);
+    expect(strict.pHat).toBe(0.9);
+    expect(strict.ciLower).toBe(nominal.ciLower);
+    expect(strict.decisionLower).toBeLessThan(0.5);
+    expect(dealOutcome(acc).significant).toBe(true); // 默认 Z 保持旧行为
+  });
+
+  it('verdictOf 的显著判定用 zc', () => {
+    const acc = statsWith(90, 10, 0);
+    expect(verdictOf(acc, 'A', 'B')).toContain('显著优于');
+    expect(verdictOf(acc, 'A', 'B', 100, 2.3263)).toContain('领先但未达显著');
+  });
+
+  it('传 zc：检查点不早停，跑到上限；history 记录每个可停检查点', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = {
+      acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [],
+    };
+    await runDealLadder(
+      {
+        workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 50, untilSignificant: false,
+        zc: 100, nominalZ: 2.3263,
+      },
+      state,
+      {
+        runBatch: async (_start, count) =>
+          statsWith(count - Math.ceil(count * 0.1), Math.ceil(count * 0.1), 0),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(50);
+    expect(state.history.map(h => h.n)).toEqual([20, 30, 40, 50]);
+    expect(state.history[0].scoreA).toBe(18);
+    expect(state.history[3].scoreA).toBe(45);
+    expect(dealOutcome(state.acc, 100, 2.3263).significant).toBe(false);
+  });
+
+  it('history 记录 probe 累计快照', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = {
+      acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [],
+    };
+    await runDealLadder(
+      { workers: 1, minDeals: 25, stepDeals: 25, maxDeals: 25, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeStopSignificant: () => false,
+        probeStatus: () => ({
+          leader: 'A', pHat: 0.6, ciLower: 0.45, significant: false,
+          affectedDeals: 3, acceptedDeals: 25, scoreA: 2,
+        }),
+      },
+    );
+    expect(state.history).toHaveLength(1);
+    expect(state.history[0].probe).toEqual({
+      n: 3,
+      scoreA: 2,
+      status: expect.objectContaining({ affectedDeals: 3, acceptedDeals: 25 }),
+    });
   });
 });

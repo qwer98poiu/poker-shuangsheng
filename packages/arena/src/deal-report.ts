@@ -13,6 +13,7 @@ import type { DealStats, DeclarerIdx, Scenario, ScenarioStats } from './deal-are
 import { scenariosForLevels, scenarioKey } from './deal-arena.js';
 import { Z, checkSignificance } from './significance.js';
 import type { SignificanceResult } from './significance.js';
+import type { SequentialSignificance } from './sequential.js';
 import type { ProbeStats } from './probe.js';
 import { pairedInterval } from './intervals.js';
 import type { PairedBucket } from './intervals.js';
@@ -218,7 +219,7 @@ export function analysisTable(
 ): string[] {
   const rows = comparisonRows(stats, levels);
   return renderColumns(
-    ['指标', `策略A（${nameA}）`, `策略B（${nameB}）`, '99%显著性'],
+    ['指标', `策略A（${nameA}）`, `策略B（${nameB}）`, '99%显著性（名义）'],
     rows.map(r => [r.label, r.a, r.b, r.sig]),
     rows.map(r => [
       null,
@@ -237,7 +238,7 @@ export interface ProbeReportInput {
   skipLegs: boolean;
   stats: ProbeStats;
   significance: {
-    deal: SignificanceResult;
+    deal: SequentialSignificance;
     triple: SignificanceResult;
     dealN: number;
     tripleN: number;
@@ -253,7 +254,15 @@ export interface DealReportInput {
   declarerSeats: readonly DeclarerIdx[];
   /** 运行结束时停在的目标发牌数。 */
   targetDeals: number;
-  outcome: SignificanceResult;
+  outcome: SequentialSignificance;
+  /** 序贯判定元数据（K/zc/α；用于报告标签）。 */
+  significance?: {
+    zc: number;
+    looks: number;
+    alphaOneSided: number;
+    sides: 1 | 2;
+    nominalZ: number;
+  };
   verdict: string;
   stats: DealStats;
   /** 是否输出 ANSI 颜色（非 TTY 时关掉）。 */
@@ -263,7 +272,11 @@ export interface DealReportInput {
 }
 
 /** probe 结论区：判据是受影响发牌，三元组只作诊断。 */
-function printProbeSection(probe: ProbeReportInput, stats: DealStats): void {
+function printProbeSection(
+  probe: ProbeReportInput,
+  stats: DealStats,
+  looks: number | undefined,
+): void {
   const p = probe.stats;
   const sig = probe.significance;
   console.log(`\nprobe: ${probe.module}${probe.name ? ` (${probe.name})` : ''}`
@@ -281,12 +294,15 @@ function printProbeSection(probe: ProbeReportInput, stats: DealStats): void {
       ? (sig.deal.leader === 'A' ? 'A 显著更优' : 'B 显著更优（有害，不应采纳）')
       : '不显著';
     console.log(`  leader=${sig.deal.leader ?? '—'}  p̂_aff(A)=${pA.toFixed(4)}  `
-      + `99% 下界=${sig.deal.ciLower.toFixed(4)}  → ${conclusion}`);
+      + `单侧 99% 下界（名义）=${sig.deal.ciLower.toFixed(4)}  → ${conclusion}`);
+    console.log(`  序贯判据: zc=${sig.deal.zc.toFixed(3)}  K=${looks ?? '—'}  `
+      + `单侧整体 1%  decisionLower=${sig.deal.decisionLower.toFixed(4)}  `
+      + `${sig.deal.significant ? '显著' : '未显著'}`);
   }
   const tripleDraw = sig.tripleN - p.tripleA - p.tripleB;
   const meanTier = sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0;
   const meanPts = sig.tripleN > 0 ? p.ptsSum / sig.tripleN : 0;
-  console.log(`  受影响三元组（诊断）: ${sig.tripleN}  `
+  console.log(`  受影响三元组（诊断，名义）: ${sig.tripleN}  `
     + `A/B/平 ${p.tripleA}/${p.tripleB}/${tripleDraw}  `
     + `p̂=${sig.tripleN > 0 ? sig.triple.pHat.toFixed(4) : UNKNOWN}  `
     + `均值 tier ${signedFixed(meanTier, 3)} / pts ${signedFixed(meanPts, 2)}`);
@@ -301,7 +317,7 @@ function printProbeSection(probe: ProbeReportInput, stats: DealStats): void {
 export function printDealReport(input: DealReportInput): void {
   const {
     nameA, nameB, seed, elapsedMs, levels, declarerSeats,
-    targetDeals, outcome, verdict, stats, color, probe,
+    targetDeals, outcome, significance, verdict, stats, color, probe,
   } = input;
   const a = stats.statsA;
   const seatsLabel = declarerSeats.length === 1
@@ -316,11 +332,15 @@ export function printDealReport(input: DealReportInput): void {
   console.log(`等级: ${levels.map(levelLabel).join(',')}（${levels.length} 档）    庄位: ${seatsLabel}`);
   console.log(`发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
   console.log(`中止小局: ${stats.abortedHands}（庄 ${stats.settledByBanker} / 闲 ${stats.settledByAttacker}）`);
-  if (probe) printProbeSection(probe, stats);
+  if (probe) printProbeSection(probe, stats, significance?.looks);
 
   console.log(`\n${probe ? '总胜率结论' : '结论'}: ${verdict}`);
   if (outcome.n > 0) {
-    console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  99% CI 下界=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
+    console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  `
+      + `单侧 99% 下界（名义）=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
+    console.log(`  序贯判据: zc=${outcome.zc.toFixed(3)}  K=${significance?.looks ?? '—'}  `
+      + `单侧整体 1%  decisionLower=${outcome.decisionLower.toFixed(4)}  `
+      + `${outcome.significant ? '显著' : '未显著'}`);
   }
 
   console.log(probe ? '\n全局指标（全样本，双方共享）:' : '\n全局指标（双方共享）:');
@@ -335,7 +355,7 @@ export function printDealReport(input: DealReportInput): void {
     console.log('  （尚无实际改牌，受影响样本为空）');
   }
   for (const line of renderColumns(
-    ['场景', 'A胜', 'B胜', '平局', '99%显著性'],
+    ['场景', 'A胜', 'B胜', '平局', '99%显著性（名义）'],
     tierRows.map(r => r.cells),
     tierRows.map(r => r.tints),
     color,
@@ -346,7 +366,7 @@ export function printDealReport(input: DealReportInput): void {
     ? '\n得分差（受限样本：同上，分子仍为每副合格三元组均值）:'
     : '\n得分差（每副先求合格三元组均值，再跨副配对）:');
   for (const line of renderColumns(
-    ['场景', '值', '99%显著性'],
+    ['场景', '值', '99%显著性（名义）'],
     ptsRows.map(r => r.cells),
     ptsRows.map(r => r.tints),
     color,
@@ -355,5 +375,6 @@ export function printDealReport(input: DealReportInput): void {
   console.log(probe ? '\n小局分析（全样本）:' : '\n小局分析:');
   console.log('  （绿 = 该侧更优；相等都标绿；中性指标不染色）');
   for (const line of analysisTable(stats, levels, nameA, nameB, color)) console.log('  ' + line);
+  console.log('注：场景表为逐场景、未做多重校正的名义双侧 99%；停止与结论用序贯 zc。');
   console.log('='.repeat(72));
 }

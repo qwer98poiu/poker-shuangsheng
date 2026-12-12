@@ -80,6 +80,8 @@ export interface CheckpointMeta {
   /** false = 本次正式跑跳过了跟牌验牌（--skip-follow-verify）。 */
   followVerify: boolean;
   startedAt: string;
+  /** 序贯判定元数据（zc/K/α/名义 z），写入检查点供事后查看。 */
+  significance?: Record<string, unknown>;
 }
 
 /**

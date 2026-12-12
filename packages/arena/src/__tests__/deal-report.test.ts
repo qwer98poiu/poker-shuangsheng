@@ -1,12 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   createDealStats, addDealSweep, scenarioKey, tripleMetrics,
 } from '../deal-arena.js';
 import type { DealSweepResult, Triple } from '../deal-arena.js';
 import type { HandEvent } from '../types.js';
 import {
-  comparisonRows, ptsScenarioRows, scenarioLabel, tierScenarioRows,
+  comparisonRows, printDealReport, ptsScenarioRows, scenarioLabel, tierScenarioRows,
 } from '../deal-report.js';
+import { sequentialSignificance } from '../sequential.js';
+import { Z_ONE_SIDED } from '../significance.js';
+import { emptyProbeStats, probeSignificance } from '../probe.js';
 
 function handEvent(partial: Partial<HandEvent>): HandEvent {
   const finalPts = partial.finalPts ?? 40;
@@ -194,5 +197,51 @@ describe('小局分析表', () => {
     expect(rows.some(r => r.label === '台上 2 胜率')).toBe(true);
     expect(rows.some(r => r.label === '台上 5 胜率')).toBe(true);
     expect(rows.some(r => r.label === '台上 3 胜率')).toBe(false);
+  });
+});
+
+describe('报告口径标签', () => {
+  it('主结论用单侧名义下界 + 序贯判据；表头与脚注标名义', () => {
+    const acc = oneDealStats();
+    const outcome = sequentialSignificance(5135, 4865, 0, 10000, 3.32, Z_ONE_SIDED);
+    const probeStats = {
+      ...emptyProbeStats(),
+      affectedDeals: 10000, dealA: 5135, dealB: 4865, dealDraw: 0,
+      affectedTriples: 10000, tripleA: 6000, tripleB: 4000,
+    };
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2], declarerSeats: [0], targetDeals: 10000,
+        outcome,
+        significance: {
+          zc: 3.32, looks: 9, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 'A 领先但未达显著',
+        stats: acc,
+        color: false,
+        probe: {
+          module: 'probe', name: null, skipLegs: false, stats: probeStats,
+          significance: probeSignificance(probeStats, 3.32, Z_ONE_SIDED),
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    expect(text).toContain('单侧 99% 下界（名义）');
+    expect(text).toContain('p̂_aff(A)=0.5135');
+    expect(text).toContain('序贯判据: zc=3.320');
+    expect(text).toContain('K=9');
+    expect(text).toContain('99%显著性（名义）');
+    expect(text).toContain('（诊断，名义）');
+    expect(text).toContain('注：场景表为逐场景、未做多重校正的名义双侧 99%');
+    expect(text).toContain('leader=');
+    expect(text).toContain('p̂=0.5135');
+    expect(text).not.toContain('99% CI 下界=');
   });
 });

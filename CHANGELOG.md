@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-12 12:52
+
+### 竞技场序贯显著性：按 K 校准常数边界，展示与判定分离
+
+**问题**：两个竞技场此前每次检查都用固定的 99% Wilson 边界判断显著。计划内会检查 K 次，固定边界使整体假阳性远高于名义值：H0 蒙特卡洛（R=200k，固定种子）实测综合竞技场约 7.7%（双侧）、deal 约 3.9%（leader 两方向合计）；同时「序贯显著」与展示的名义下界可能互相矛盾。deal 只关心「胜率 > 0.5」的单侧声明，展示却用双侧口径。
+
+**修复**：新增 `sequential.ts`。按真实循环生成可停检查点（综合按 100 场批次与 `stepMatches`/上限；deal 按 `stopAt=min(nextSignificance,minBoundary,maxDeals)`），用标准化 τ 递推（`Z_{k+1}|Z_k ~ N(ρZ_k,1−ρ²)`、ρ=√(t_k/t_{k+1})，192 格单元质量、二分解边界）校准常数边界 `zc`；`zc=max(校准值, nominalZ)`，K=1 退化为名义分位。综合用双侧 99%（整体 1%，每方向 0.5%），deal 用单侧 99%（每方向 1%，A/B 对称）：默认网格 zc 分别为 3.316 / 2.821，`--until-significant` 为 3.420 / 2.889，上限 200k 场 / 20k 副为 3.409 / 2.955，probe 正式配置（10k..20k）为 2.737。复核脚本 `calibrate-sequential.ts --arena all --check`：经验越界率 0.958% / 1.007%（目标 1%，3 MCSE 内），legacy z=2.576 为 7.68% / 1.96%。
+
+停止、verdict、probe 早停、动态目标推算与 JSON `significant` 改用 zc；p̂ 与区间仍按名义 z 展示，deal 报告改为「单侧 99% 下界（名义）」并另起「序贯判据」行，场景表/小局分析/三元组诊断标「（名义）」并加脚注。JSON 新增 `meta.significance`（method/alphaOneSided/sides/nominalZ/looks/zc/checkpoints/history/approximate）与 outcome 的 `decisionZ/decisionLower/looks/nominalZ`；deal 的 probe `dealSignificance` 带判定字段、`tripleSignificance` 标 `basis:"nominal"`；检查点文档写入 zc/K。两次运行的事后合并不进主线：仍是临时条件分析（K-only，标 nominal 并写实际 FPR），不新增 CLI。
+
+**新增 31 项测试**（sequential.test.ts：新增 23 项；sequential-cli-e2e.test.ts：新增 2 项；deal-ladder.test.ts：新增 4 项；probe.test.ts：新增 1 项；deal-report.test.ts：新增 1 项），引擎 291 项 + ai 1280 项 + arena 316 项 + CLI 87 项 + client 256 项 = 2230 项通过。
+
+- **影响文件**：`packages/arena/src/sequential.ts`、`packages/arena/src/significance.ts`、`packages/arena/src/probe.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/deal-report.ts`、`packages/arena/src/progress.ts`、`packages/arena/scripts/calibrate-sequential.ts`、`packages/arena/src/__tests__/sequential.test.ts`、`packages/arena/src/__tests__/sequential-cli-e2e.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/probe.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`、`README.md`、`CLAUDE.md`
+
 ## 2026-12-11 00:00
 
 ### 竞技场目标改为固定间隔重估 + 33% 死区
