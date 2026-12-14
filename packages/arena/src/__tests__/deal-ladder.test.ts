@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createDealStats } from '../deal-arena.js';
+import { createDealStats, scenarioKey } from '../deal-arena.js';
 import type { DealStats } from '../deal-arena.js';
 import { ProgressLines } from '../progress.js';
 import {
@@ -16,6 +16,12 @@ function statsWith(wonA: number, wonB: number, drawn: number): DealStats {
   s.acceptedDeals = wonA + wonB + drawn;
   s.dealOutcome = { n: s.acceptedDeals, a: wonA, b: wonB, draw: drawn };
   s.overall.outcome = { n: wonA + wonB + drawn, a: wonA, b: wonB, draw: drawn };
+  // 核心场景得分差：每副 A 胜 +1 / B 胜 -1 / 平 0；与净升级同向时可作为显著门控。
+  const core = s.scenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'overall' }))!;
+  core.pts = {
+    n: s.acceptedDeals, sumD: wonA - wonB, sumD2: wonA + wonB,
+    pos: wonA, neg: wonB, zero: drawn,
+  };
   s.handsPlayed = 12 * s.acceptedDeals;
   return s;
 }
@@ -547,10 +553,10 @@ describe('序贯 zc 与 history', () => {
     expect(dealOutcome(acc).significant).toBe(true); // 默认 Z 保持旧行为
   });
 
-  it('verdictOf 的显著判定用 zc', () => {
+  it('verdictOf 的显著判定用 zc（净升级不显著时得分差单独显著不算显著更优）', () => {
     const acc = statsWith(90, 10, 0);
-    expect(verdictOf(acc, 'A', 'B')).toContain('显著优于');
-    expect(verdictOf(acc, 'A', 'B', 100, 2.3263)).toContain('领先但未达显著');
+    expect(verdictOf(acc, 'A', 'B', 2.3263, 2.3263)).toContain('显著优于');
+    expect(verdictOf(acc, 'A', 'B', 100, 2.3263)).toContain('得分差显著但净升级未显著');
   });
 
   it('传 zc：检查点不早停，跑到上限；history 记录每个可停检查点', async () => {
@@ -605,5 +611,133 @@ describe('序贯 zc 与 history', () => {
       scoreA: 2,
       status: expect.objectContaining({ affectedDeals: 3, acceptedDeals: 25 }),
     });
+  });
+});
+
+describe('联合停止判据与 probe 时钟钩子', () => {
+  function setCorePts(acc: DealStats, d: number): void {
+    const key = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
+    const n = acc.acceptedDeals;
+    acc.scenarios.get(key)!.pts = {
+      n, sumD: d * n, sumD2: Math.abs(d) * n,
+      pos: d > 0 ? n : 0, neg: d < 0 ? n : 0, zero: d === 0 ? n : 0,
+    };
+  }
+
+  it('净升级显著但得分差不显著：不早停，跑到上限 deals-cap', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 60, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => {
+          const s = statsWith(count - 1, 1, 0);
+          const core = s.scenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'overall' }))!;
+          core.pts = { n: s.acceptedDeals, sumD: 0, sumD2: s.acceptedDeals, pos: 0, neg: 0, zero: s.acceptedDeals };
+          return s;
+        },
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(60);
+    expect(state.stopTrigger).toBe('deals-cap');
+    expect(verdictOf(state.acc, 'A', 'B', 2.7, 2.3263)).toContain('净升级显著但得分差未显著');
+  });
+
+  it('得分差 B 显著（净升级不显著）→ 早停报有害', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => {
+          const s = statsWith(Math.floor(count / 2), count - Math.floor(count / 2), 0);
+          setCorePts(s, -1);
+          return s;
+        },
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(20);
+    expect(state.stopTrigger).toBe('global-harmful');
+    expect(verdictOf(state.acc, 'A', 'B', 2.7, 2.3263)).toContain('有害');
+  });
+
+  it('同一检查点全局与 probe 都触发时用全局优先', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+    let probeCalls = 0;
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(count - 1, 1, 0),
+        elapsedMs: () => 0,
+        lines,
+        probeOnCheckpoint: ({ reachedMin }) => {
+          probeCalls += 1;
+          return reachedMin ? {
+            kind: 'positive',
+            snapshot: { affectedDeals: 50, probe: {} as never, probeScenarios: new Map() },
+            testedAt: 50, plannedAt: 50, leftoverRecheck: false,
+          } : null;
+        },
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(20);
+    expect(state.stopTrigger).toBe('global-positive');
+    expect(probeCalls).toBe(1); // 10 副时调用一次（未达最小样本、返回 null）；20 副全局优先不再调用
+  });
+
+  it('全局不显著、probe 钩子返回 positive → probe-positive 并保存快照', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+    const snap = { affectedDeals: 50, probe: {} as never, probeScenarios: new Map() };
+    await runDealLadder(
+      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeOnCheckpoint: ({ reachedMin }) => (reachedMin ? {
+          kind: 'positive', snapshot: snap, testedAt: 50, plannedAt: 50, leftoverRecheck: false,
+        } : null),
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(20);
+    expect(state.stopTrigger).toBe('probe-positive');
+    expect(state.probeStop).toMatchObject({ kind: 'positive', testedAt: 50 });
+  });
+
+  it('probeCapReached 在批内提前结束（不等总副数检查点）', async () => {
+    const { lines } = sink();
+    const acc = createDealStats([2]);
+    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
+    const snap = { affectedDeals: 50, probe: {} as never, probeScenarios: new Map() };
+    await runDealLadder(
+      { workers: 1, minDeals: 50, stepDeals: 50, maxDeals: 100, untilSignificant: false },
+      state,
+      {
+        runBatch: async (_start, count) => statsWith(0, 0, count),
+        elapsedMs: () => 0,
+        lines,
+        probeCapReached: () => state.acc.acceptedDeals >= 25,
+        probeOnCheckpoint: ({ atCap }) => (atCap ? {
+          kind: 'affected-cap', snapshot: snap, testedAt: 50, plannedAt: 50, leftoverRecheck: false,
+        } : null),
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(25);
+    expect(state.stopTrigger).toBe('probe-affected-cap');
+    expect(state.probeStop?.kind).toBe('affected-cap');
   });
 });

@@ -93,10 +93,19 @@ Seeds 与记录：
   `stats.skippedLegs/skippedTriples` 记合成量。合成腿与真打逐字段相同，统计口径不变。
   **代价**：跳过判定依赖条件无假阴性——条件漏掉的改牌会把非平局静默记成平局（不只是样本偏小）。
   因此短路开启时 `--probe-check 0` 会被拒绝。
-- 早停：达到 `--min-deals` 后，若受影响发牌通过序贯判定（`dealSignificance.significant`，zc 按 K 校准；
-  单侧每方向 99%），样本阶梯提前停止。控制台打印的单侧 99% 下界是名义展示值。
-  这是 leader 口径——B 领先也会停（有害改动无需继续），报告与采纳前必须检查 `leader === 'A'`
-  或直接算 A 的分数。
+- 早停（probe 受影响时钟）：受影响发牌按固定网格 `{s, 2s, …, n_max}` 判定（`s ≥ 50`，
+  缺省 `s = max(50, round(0.9 × pilot 受影响率 × stepDeals))`；`n_max` 为 `s` 的整数倍）。
+  判定只用恰好前 `k·s` 个受影响发牌的精确前缀（由逐副 `ProbeDealRecord` 重放）；
+  某个总副检查点没攒满一个受影响 step 时不判定；跨过多个 step 时按顺序评估，保守跳过已越过的倍数。
+  零散余数不单独判定；若某计划前缀满足停止判据且还有余数，把余数加入复判，仍满足才停。
+  停止判据（全场景与 probe 共用）：
+  - 正向停止：净升级 A 显著（序贯 zc，按受影响网格 K 校准；单侧每方向 1%）**且**
+    得分差 A 正向显著（单侧名义 99%，`z=2.3263`）。
+  - 有害停止：净升级 B 显著（zc）**或** 得分差 B 显著（单侧名义 99%）；任一 B 显著早停并报有害。
+  - 两个上限任一到达即停：`--max-deals`（总副数成本上限，非网格检查点不判定，沿用最后完成的
+    计划前缀）与 `--probe-max-affected`（受影响发牌最终计划检查点）。
+  - 报告口径：probe 触发停止 → 用受影响发牌；probe 开启但全局停止 → 用全场景；
+    同一检查点两者都触发 → 全局优先。
 - `--probe-check N`：正式跑前在前 N 副对**每个决策**同时查询 A/B，统计：
   - 真阳性：改牌且命中
   - **假阴性：改牌但未命中（必须为 0）**
@@ -121,10 +130,22 @@ Seeds 与记录：
 2. **覆盖**：一个提交里有多处行为改动时，条件必须覆盖全部改动的并集；窄条件会把真实改牌漏掉（假阴性）。
    短路开启时这条是**正确性**要求：漏掉的改牌会让影子把那条腿合成平局，而不只是缩小样本。
 3. **只统计实际改牌**：A/B/平在受影响发牌/三元组上算；**显著性只对受影响发牌**（发牌是独立单位；三元组共享牌局，不独立）。全量 arena 的数字是另一个口径，别混用。
-4. **固定预算**：正式 probe `--min-deals 10000 --max-deals 20000`，到上限即停；未显著但有趋势时
-   报告趋势与样本，**不扩大样本**。严格固定预算时用 `--min-deals = --max-deals`（此时 K=1，
-   zc=2.3263，单次检查）。判据：JSON 的 `probe.dealSignificance.significant`（序贯 zc；
-   单侧每方向 99%）；控制台的单侧 99% 下界只是名义展示值。
+4. **固定预算**：正式 probe 推荐用 `--probe-affected-rate <Q>`（取 pilot 的 `affectedRate`）推导预算，
+   不必手调多个参数；未显著但有趋势时报告趋势与样本，**不扩大样本**。
+   - 推导：`s = max(50, round(0.9 × Q × stepDeals))`；
+     未显式给 `--max-deals` 且给了 `--probe-max-affected` 时：
+     `maxDeals = ceil(1.1 × n_max / Q)`；未显式给 `--probe-max-affected` 时：
+     `n_max = floor(Q × maxDeals / s) × s`。显式的 `--probe-step-affected` /
+     `--probe-max-affected` / `--max-deals` 优先；`Q ∈ (0,1]`，`s ≥ 50`，
+     `n_max` 为正整数倍的 `s`。只给显式 `--probe-step-affected/--probe-max-affected` 而不给 `Q`
+     时须显式给 `--max-deals`。
+   - 两个上限任一到达即停；`--max-deals` 到上限不做事后判定（最后一个计划前缀结论为准），
+     `--probe-max-affected` 到上限做最终检查点（未达联合显著则报未显著）。
+   - 严格固定预算：`--min-deals = --max-deals = --probe-max-affected` 余数无意义时单次检查（K=1）。
+   - 判据：JSON `outcome.coreKind`/`outcome.adoptable`/`outcome.subScenarioBSignificant`；
+     probe 口径看 `probe.dealSignificance.significant`（净升级 zc）与 `outcome.pts`
+     （得分差单侧名义）；采纳要求 `adoptable=true`（联合正向显著且无 B 显著子场景）。
+     控制台的单侧 99% 下界只是名义展示值。
 5. **A==B 冒烟**：先跑 `--strategy-a ai-latest --strategy-b ai-latest`，probe 的「实际改牌」必须为 0。
 6. **提速开关**：`--skip-follow-verify` 只允许出现在正式候选的大样本 run（全场景确认 / 正式 probe）；
    粗筛（2500 副）与 pilot（1000/2500 副）**不得传**。它只跳过 `validateFollow`，领出与甩牌判据保留，
@@ -209,21 +230,32 @@ npm run arena:deal -- --min-deals 250 --max-deals 250 --seed 0x... \
 - 自检前缀没碰到稀有分支不代表覆盖：必要时加大 `--probe-check N`，或先看命中数。
 - `--probe-check 0` 只用于调试，正式测量不要跳过；短路开启时会被直接拒绝。
 
-### 6. 正式跑（10k–20k，允许早停）
+### 6. 正式跑（推荐用 pilot 受影响率推导预算）
 
 ```bash
 npm run arena:deal -- --min-deals 10000 --max-deals 20000 --seed <S3> \
+  --probe-affected-rate <pilot 的 affectedRate> \
   --strategy-a ai-latest --strategy-b <baseline> \
   --probe-module /tmp/poker-probe-<slug>.ts --probe-check 600 \
   --workers 2 --out packages/arena/results/deal-arena-<slug>-probe.json
 ```
 
 - 必须显式写 `--strategy-b`（默认值通常不是你要的基线）。
+- `--probe-affected-rate Q` 让程序推导缺省的 `s / n_max`（并可按 `n_max` 推导 `--max-deals`）；
+  也可显式给 `--probe-step-affected S`（≥50）、`--probe-max-affected N`（S 的整数倍）、
+  `--max-deals` 覆盖；不要同时手动硬凑多个上限而不写 `Q`。
+- 启动头会打印 `probe 预算: affectedRate=… stepAffected=… maxAffected=… maxDeals=… K=… zc=…`，
+  核对推导值符合预期。
 - 大样本可加 `--skip-follow-verify` 提速；粗筛与 pilot 不要加（见口径第 6 条）。
-- 达到 `--min-deals` 后，受影响发牌显著即停；到 20000 未显著也停，不自行加样本。
-- `--workers` 可用；probe 统计跨 worker 合并，注意 worker 数一般不超过开发机物理核数。
+- 达到 `--min-deals` 后，按受影响网格判定：净升级 A 显著且得分差 A 显著才正向早停；
+  任一 B 显著早停报有害；任一上限到达即停，不自行加样本。
+- `--workers` 可用；probe 统计跨 worker 合并（逐副 probe 记录按顺序合并，最终 JSON 不含逐副记录），
+  注意 worker 数一般不超过开发机物理核数。
 - 中断会写 `"partial": true` 的 JSON，probe 统计包含已跑部分；固定预算重跑用同一 seed。
 - 正式 run 的 seed、等级、庄位、实际发牌、发牌 p̂/CI 写 Changelog；三元组只写计数、A/B/平、胜率与均值，不写下界与显著性。新条目不写粗筛、a/b 初判、pilot。
+- 子场景两张表（净升级与得分差）均为单侧名义 99%；任一非核心子场景出现 B 显著时报告会
+  打印 `⚠️ 子场景存在 B 显著（单侧名义 99%）`，结论需指出「策略效果需要进一步分析」，
+  `outcome.adoptable=false`（不满足「采纳不能有 B 显著」）。
 
 ### 7. 读结果
 
@@ -240,8 +272,18 @@ Probe: /tmp/poker-probe-xxx.ts (name)
 JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影子校验
 `shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`。
 `meta.significance` 含 method/alphaOneSided/sides/nominalZ/looks/zc/checkpoints/history/approximate；
+probe 模式另有 `meta.probeBudget`（affectedRate/stepAffected/maxAffected/maxDeals 及 source 标签）与
+`meta.probeSignificance`（`informationClock:"affected-deals"`、affected 网格 checkpoints、looks、zc、
+approximate、testedLooks）。
+`outcome` 含 `verdict`、`reportScope`（`"probe"`/`"global"`）、`stopTrigger`
+（`global-positive|global-harmful|probe-positive|probe-harmful|probe-affected-cap|deals-cap`）、
+`pts`（得分差单侧名义：significant/leader/mean/lower/upper/z）、`coreKind`
+（`positive|harmful|null`）、`adoptable`、`subScenarioBSignificant`（`{table,label}` 列表）；
+probe 口径停止时 `stats.probeScenarios` 为判定前缀快照。
 `dealSignificance` 与 `outcome` 的判定字段是 `decisionZ`/`decisionLower`（`significant` 用 zc，
 pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
+报告口径规则：probe 早停 → 指标/表用受影响发牌；probe 开启但全局早停 → 用全场景；
+同一检查点两者都触发 → 全局优先。控制台结论会标明 `报告口径` 与 `停止源`。
 `stats.skippedLegs/skippedTriples` 是短路合成量；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
 不能再用「handPlayed = 3 × 三元组」反推三元组数。
 `tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组计数、A/B/平、胜率与均值。
@@ -350,8 +392,10 @@ c2 读第二次的 zc；展示双侧 99%（名义）。
 - **2500 副的单位是（牌组 × 等级）**：6 级约 417 个牌组，跨级之间相关；`n_F / q` 只作规划参考。
 - **两种「受影响」不可混用**：probe 的受影响子集是决策级、在结果之前定义；a/b 的 q 是结果级、
   在结果之后，可能高估分支效应。
-- **早停用序贯 zc**：单侧 99% 名义下界只作展示；改 min/step/max 会改 zc，开跑前定好；
-  严格固定预算用 `--min-deals = --max-deals`（K=1）。
+- **早停用序贯 zc + 得分差单侧名义**：单侧 99% 名义下界只作展示；改 min/step/max 会改 zc，
+  开跑前定好；严格固定预算用 `--min-deals = --max-deals`（K=1）。probe 的检查点是受影响
+  发牌网格 `{s,…,n_max}`，不是总副数；`--probe-affected-rate` 推导的 `s/n_max/maxDeals` 会写进
+  JSON 的 `meta.probeBudget`，开跑前核对。
 - **基线必须在 main 上**：历史重排后旧提交会失效；用父提交做对比，否则 Changelog 数字不可复现。
 - **多改动提交**：例如同时含「能盖过才出最大」和「按结构选牌」时，条件要覆盖两者；
   只写「盖不过分支」会漏掉前者（假阴性）。

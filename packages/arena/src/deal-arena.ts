@@ -121,6 +121,32 @@ export interface ScenarioStats {
   pts: PairedBucket;
 }
 
+/** probe 逐副场景增量（用于按受影响前缀重放 probeScenarios）。 */
+export interface ProbeScenarioUpdate {
+  key: string;
+  outcome: Outcome;
+  ptsMean: number;
+}
+
+/**
+ * probe 逐副记录（按发牌顺序）。只记录有 probe 活动（命中/改牌/受影响）的发牌；
+ * 用于在主循环里按精确的「前 k 个受影响发牌」前缀重算受影响统计。
+ */
+export interface ProbeDealRecord {
+  hits: number;
+  changedDecisions: number;
+  affected: boolean;
+  /** 受影响发牌的发牌多数决结果；未受影响为 null。 */
+  outcome: Outcome | null;
+  affectedTriples: number;
+  tripleA: number;
+  tripleB: number;
+  tierSum: number;
+  ptsSum: number;
+  /** 该副对 probeScenarios 的增量（仅受影响时有）。 */
+  scenarios: ProbeScenarioUpdate[];
+}
+
 /** 北极星场景：全部等级、主牌=总体、角色=总体。 */
 export const CORE_SCENARIO: Scenario = { level: null, suit: 'overall', role: 'overall' };
 
@@ -458,6 +484,8 @@ export interface DealStats {
   dealOutcome: TierBucket;
   /** probe 统计；未启用 probe 时为空桶。 */
   probe: ProbeStats;
+  /** probe 逐副记录（仅 probe 模式且逐副启用记录时非空；用于受影响前缀判定）。 */
+  probeRecords: ProbeDealRecord[];
   /** 80 分口径，只喂 AB/BA 两腿。 */
   statsA: StrategyStats;
   statsB: StrategyStats;
@@ -526,6 +554,7 @@ export function createDealStats(
     winRates: emptyWinRates(levels),
     dealOutcome: emptyTier(),
     probe: emptyProbeStats(),
+    probeRecords: [],
     statsA: createStats(),
     statsB: createStats(),
     handWinsA: 0,
@@ -606,7 +635,8 @@ function tripleChangedForRole(t: Triple, role: ScenarioRole): boolean {
  * 的发牌：分子仍是该副在场景内的多数决/均值，只缩分母。核心场景因此与
  * probe.dealA/B/draw 逐数一致。
  */
-function addScenarioStats(acc: DealStats, triples: readonly Triple[]): void {
+function addScenarioStats(acc: DealStats, triples: readonly Triple[]): ProbeScenarioUpdate[] {
+  const updates: ProbeScenarioUpdate[] = [];
   const levels = [...acc.levels.keys()];
   for (const scenario of scenariosForLevels(levels)) {
     const key = scenarioKey(scenario);
@@ -636,7 +666,9 @@ function addScenarioStats(acc: DealStats, triples: readonly Triple[]): void {
     if (!probeSplit) continue;
     addTier(probeSplit.tier, outcome);
     addPaired(probeSplit.pts, ptsMean);
+    updates.push({ key, outcome, ptsMean });
   }
+  return updates;
 }
 
 interface RateTally {
@@ -711,7 +743,7 @@ function addWinRates(acc: DealStats, triples: readonly Triple[]): void {
 }
 
 /** 把一副牌的扫描结果并进累加器。 */
-export function addDealSweep(acc: DealStats, res: DealSweepResult): void {
+export function addDealSweep(acc: DealStats, res: DealSweepResult, recordProbe = false): void {
   acc.acceptedDeals += 1;
   if (res.probe) acc.probe = mergeProbeStats(acc.probe, res.probe);
   acc.handsPlayed += res.handsPlayed;
@@ -744,8 +776,30 @@ export function addDealSweep(acc: DealStats, res: DealSweepResult): void {
   for (const [seat, group] of bySeat) addSplit(getOrCreate(acc.seats, seat), group);
   for (const [key, group] of byLevelSeat) addSplit(getOrCreate(acc.levelSeats, key), group);
 
-  addScenarioStats(acc, triples);
+  const probeScenarioUpdates = addScenarioStats(acc, triples);
   addWinRates(acc, triples);
+
+  if (recordProbe && res.probe) {
+    const p = res.probe;
+    const affected = p.affectedDeals > 0;
+    if (p.hits > 0 || p.changedDecisions > 0 || affected) {
+      const outcome: Outcome | null = affected
+        ? (p.dealA > 0 ? 'a' : p.dealB > 0 ? 'b' : 'draw')
+        : null;
+      acc.probeRecords.push({
+        hits: p.hits,
+        changedDecisions: p.changedDecisions,
+        affected,
+        outcome,
+        affectedTriples: p.affectedTriples,
+        tripleA: p.tripleA,
+        tripleB: p.tripleB,
+        tierSum: p.tierSum,
+        ptsSum: p.ptsSum,
+        scenarios: affected ? probeScenarioUpdates : [],
+      });
+    }
+  }
 
   // 80 分口径（只喂 AB/BA）。
   for (const t of triples) {
@@ -789,7 +843,7 @@ export function runDealDeals(
     addDealSweep(acc, runDealSweep({
       seed, dealIndex: k, deck: deckAt(seed, 0, k), levels, strategyA, strategyB,
       declarerSeats, probe, followVerify, skipLegs,
-    }));
+    }), probe !== undefined);
   }
   return acc;
 }
@@ -869,6 +923,7 @@ export function mergeDealStats(a: DealStats, b: DealStats): DealStats {
     winRates: mergeWinRates(a.winRates, b.winRates),
     dealOutcome: mergeTier(a.dealOutcome, b.dealOutcome),
     probe: mergeProbeStats(a.probe, b.probe),
+    probeRecords: [...a.probeRecords, ...b.probeRecords],
     statsA: mergeStats(a.statsA, b.statsA),
     statsB: mergeStats(a.statsB, b.statsB),
     handWinsA: a.handWinsA + b.handWinsA,
@@ -998,6 +1053,7 @@ export function dealStatsToJSON(
     ...(options.includeInternal ? { winRates: winRatesToJSON(s.winRates) } : {}),
     dealOutcome: { ...s.dealOutcome },
     probe: { ...s.probe },
+    ...(options.includeInternal ? { probeRecords: s.probeRecords } : {}),
     statsA: statsToJSON(s.statsA),
     statsB: statsToJSON(s.statsB),
     handWinsA: s.handWinsA,
@@ -1056,6 +1112,7 @@ export function dealStatsFromJSON(j: Record<string, any>): DealStats {
     winRates: j.winRates ? winRatesFromJSON(j.winRates) : emptyWinRates([...sortedLevels.keys()]),
     dealOutcome: { ...j.dealOutcome },
     probe: j.probe ? { ...emptyProbeStats(), ...j.probe } : emptyProbeStats(),
+    probeRecords: Array.isArray(j.probeRecords) ? j.probeRecords as ProbeDealRecord[] : [],
     statsA: statsFromJSON(j.statsA),
     statsB: statsFromJSON(j.statsB),
     handWinsA: j.handWinsA,

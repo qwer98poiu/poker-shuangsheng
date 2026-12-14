@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-14 22:46
+
+### 发牌竞技场 probe 改用受影响发牌时钟，停止改为双指标判据
+
+**问题**：probe 此前按总副数检查点做序贯判定，而实际判定单位是随机的受影响发牌数（`N(t_k)`），检查点与统计时钟错位；停止只看净升级单一指标，得分差恶化不会提前止损；子场景表沿用双侧显著性，且没有把「存在 B 显著子场景」纳入结论与采纳判断。带 probe 时还需要手动同时调 `--max-deals` 与受影响样本上限。
+
+**修复**：probe 判定改为受影响发牌固定网格 `{s, 2s, …, n_max}`：仅用恰好前 `k·s` 个受影响发牌的精确前缀（按发牌顺序重放逐副 `ProbeDealRecord` 的场景增量），未攒满一个 step 不判定、跨多个 step 保守顺序评估、零散余数不单独判定但在计划前缀触发后加入复判仍满足才停。预算由 `--probe-affected-rate Q` 推导（`s = max(50, round(0.9·Q·stepDeals))`、`n_max`、`maxDeals`），显式 `--probe-step-affected`/`--probe-max-affected`/`--max-deals` 优先；`--max-deals` 与 `--probe-max-affected` 任一到达即停。停止判据全场景与 probe 共用：正向 = 净升级 A 显著（序贯 zc）且得分差 A 正向显著（单侧名义 99%）；任一 B 显著（净升级 zc 或得分差单侧名义）早停报有害。子场景净升级/得分差两张表改为单侧名义 99%，报告与 JSON 标出 B 显著子场景并置 `adoptable=false`。probe 触发停止时报告用受影响发牌口径，全局停止用全场景；同一检查点两者都触发时全局优先。逐副 probe 记录只在 worker 传输 JSON 中保留，最终 JSON 不输出。
+
+**新增 29 项测试、修改 1 项测试**（probe-clock.test.ts：新增 12 项；deal-criteria.test.ts：新增 5 项；deal-ladder.test.ts：新增 6 项、修改 1 项；deal-report.test.ts：新增 4 项；deal-arena.test.ts：新增 2 项），引擎 291 项 + ai 1280 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2293 项通过。
+
+- **影响文件**：`packages/arena/src/deal-criteria.ts`、`packages/arena/src/probe-clock.ts`、`packages/arena/src/deal-arena.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-report.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/__tests__/deal-criteria.test.ts`、`packages/arena/src/__tests__/probe-clock.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`、`packages/arena/src/__tests__/deal-arena.test.ts`、`README.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-12-12 14:40
 
 ### 竞技场 until-significant 改为自适应：pilot/M 复估与 p_min 反解上限

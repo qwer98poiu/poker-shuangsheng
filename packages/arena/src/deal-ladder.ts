@@ -15,6 +15,10 @@
 import { mergeDealStats } from './deal-arena.js';
 import type { DealStats } from './deal-arena.js';
 import { requiredMatchesForSignificance, Z } from './significance.js';
+import { coreStopKind, coreStopKindForStats, corePtsBucket, ptsSignificance } from './deal-criteria.js';
+import type { CoreStopKind } from './deal-criteria.js';
+import type { PairedBucket } from './intervals.js';
+import type { ProbeStop } from './probe-clock.js';
 import type { SignificanceResult } from './significance.js';
 import { sequentialSignificance } from './sequential.js';
 import type { SequentialSignificance } from './sequential.js';
@@ -80,6 +84,11 @@ export interface DealCheckpointRecord {
   probe: ProbeCheckpointRecord | null;
 }
 
+export type StopTrigger =
+  | 'global-positive' | 'global-harmful'
+  | 'probe-positive' | 'probe-harmful' | 'probe-affected-cap'
+  | 'deals-cap';
+
 /** 阶梯的可变状态：CLI 的中断处理与结果输出在循环外读它。 */
 export interface DealLadderState {
   acc: DealStats;
@@ -89,6 +98,10 @@ export interface DealLadderState {
   interrupted: boolean;
   /** 每个可停检查点的累计快照。 */
   history: DealCheckpointRecord[];
+  /** 停止触发源（非自适应模式）；报告口径据此选择。 */
+  stopTrigger?: StopTrigger | null;
+  /** probe 时钟触发停止时的判定快照。 */
+  probeStop?: ProbeStop | null;
 }
 
 export interface DealLadderDeps {
@@ -107,6 +120,10 @@ export interface DealLadderDeps {
    * 改牌子集显著所需样本换算回总发牌数，进度与 ETA 才对应实际早停点。
    */
   probeProjectTarget?(): { target: number; why: string } | null;
+  /** probe 受影响时钟：在总副数检查点评估受影响网格；返回停止信息或 null。 */
+  probeOnCheckpoint?(info: { reachedMin: boolean; atCap: boolean }): ProbeStop | null;
+  /** probe 受影响数已达 --probe-max-affected（批内提前结束）。 */
+  probeCapReached?(): boolean;
 }
 
 /**
@@ -122,6 +139,41 @@ export function dealOutcome(
   return sequentialSignificance(b.a, b.b, b.draw, b.n, zc, nominalZ);
 }
 
+/**
+ * 核心结论文本：需净升级（zc）且得分差（单侧名义）同时为正才判显著更优；
+ * 任一 B 显著判有害；其余按各指标状态写出。probe 口径用 verdictFromCore。
+ */
+export function verdictFromCore(
+  net: SequentialSignificance,
+  ptsBucket: PairedBucket | undefined,
+  nameA: string,
+  nameB: string,
+): string {
+  return verdictFromParts(net, ptsBucket, nameA, nameB);
+}
+
+function verdictFromParts(
+  cmp: SequentialSignificance,
+  ptsBucket: PairedBucket | undefined,
+  nameA: string,
+  nameB: string,
+): string {
+  const ps = ptsSignificance(ptsBucket);
+  const netSig = cmp.leader !== null && cmp.significant ? cmp.leader : null;
+  if (coreStopKind(cmp, ptsBucket) === 'harmful') {
+    if (netSig === 'B' && ps.leader === 'B') return `B（${nameB}）显著更优（有害）`;
+    if (netSig === 'B') return `B（${nameB}）净升级显著领先（有害）`;
+    return `B（${nameB}）得分差显著领先（有害）`;
+  }
+  if (netSig === 'A' && ps.leader === 'A') return `A（${nameA}）显著优于对方`;
+  if (netSig === 'A' && ps.leader !== 'A') return `A（${nameA}）净升级显著但得分差未显著`;
+  if (ps.leader === 'A' && netSig !== 'A') return `A（${nameA}）得分差显著但净升级未显著`;
+  if (!cmp.leader) return '双方净升级持平';
+  const who = cmp.leader === 'A' ? nameA : nameB;
+  if (!cmp.significant) return `${cmp.leader}（${who}）领先但未达显著`;
+  return `${cmp.leader}（${who}）领先但未达联合显著`;
+}
+
 export function verdictOf(
   acc: DealStats,
   nameA: string,
@@ -130,10 +182,7 @@ export function verdictOf(
   nominalZ: number = Z,
 ): string {
   const cmp = dealOutcome(acc, zc, nominalZ);
-  if (!cmp.leader) return '双方胜率持平';
-  const who = cmp.leader === 'A' ? nameA : nameB;
-  if (!cmp.significant) return `${cmp.leader}（${who}）领先但未达显著`;
-  return `${cmp.leader}（${who}）显著优于对方`;
+  return verdictFromParts(cmp, corePtsBucket(acc), nameA, nameB);
 }
 
 /**
@@ -161,13 +210,16 @@ export function projectTarget(
   return { target: required, why: `按当前 p̂=${p.toFixed(4)} 推算显著所需（向上取整到 ${stepDeals} 的倍数）` };
 }
 
-/** 每次显著性检查后是否立即停止：已满最小样本且显著。 */
+/**
+ * 每次显著性检查后是否立即停止：已满最小样本，且核心停止判据成立
+ * （净升级 zc 显著且得分差单侧名义显著；任一方向 B 显著也为有害停止）。
+ */
 export function shouldStopAfterCheck(
-  outcome: SignificanceResult,
+  outcome: SequentialSignificance,
   acc: DealStats,
   minDeals: number,
 ): boolean {
-  return outcome.significant && acc.acceptedDeals >= minDeals;
+  return acc.acceptedDeals >= minDeals && coreStopKindForStats(acc, outcome) !== null;
 }
 
 /**
@@ -292,14 +344,30 @@ export async function runDealLadder(
 
       const progressDue = state.acc.acceptedDeals >= nextProgress;
       const significanceDue = state.acc.acceptedDeals >= nextSignificance;
-      if (!progressDue && !significanceDue) continue;
       if (progressDue) {
         nextProgress = (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS;
       }
-      // 显著性行自带进度信息，与进度行同刻时只输出前者。
-      if (!significanceDue) printProgress();
+      if (progressDue && !significanceDue) printProgress();
+      if (!adaptive && deps.probeCapReached?.() === true) break;
     }
     if (state.interrupted) break;
+
+    const probeCapBreak = !adaptive
+      && state.acc.acceptedDeals < stopAt
+      && deps.probeCapReached?.() === true;
+    if (probeCapBreak) {
+      const reachedMin = state.acc.acceptedDeals >= minUnits;
+      const pStop = deps.probeOnCheckpoint?.({ reachedMin, atCap: true }) ?? null;
+      if (pStop) {
+        state.probeStop = pStop;
+        state.stopTrigger = pStop.kind === 'positive' ? 'probe-positive'
+          : pStop.kind === 'harmful' ? 'probe-harmful' : 'probe-affected-cap';
+      } else {
+        state.stopTrigger = 'probe-affected-cap';
+      }
+      lines.sticky(`probe 受影响发牌达到上限：发牌 ${state.acc.acceptedDeals} 副，停止`);
+      break;
+    }
 
     state.outcome = dealOutcome(state.acc, zc, nominalZ);
     const reachedMin = state.acc.acceptedDeals >= minUnits;
@@ -378,12 +446,28 @@ export async function runDealLadder(
       if (adaptive.flow.stopReason !== null) break;
       continue;
     }
-    if (shouldStopAfterCheck(state.outcome, state.acc, minUnits)) break;
-    if (shouldStopForProbe(state.acc, minUnits, deps.probeStopSignificant)) {
+    const globalKind = reachedMin ? coreStopKindForStats(state.acc, state.outcome) : null;
+    if (globalKind !== null) {
+      state.stopTrigger = globalKind === 'positive' ? 'global-positive' : 'global-harmful';
+      break;
+    }
+    const pStopRaw = deps.probeOnCheckpoint?.({ reachedMin, atCap: false }) ?? null;
+    const pStop = pStopRaw && (reachedMin || pStopRaw.kind === 'affected-cap') ? pStopRaw : null;
+    if (pStop) {
+      state.probeStop = pStop;
+      state.stopTrigger = pStop.kind === 'positive' ? 'probe-positive'
+        : pStop.kind === 'harmful' ? 'probe-harmful' : 'probe-affected-cap';
+      lines.sticky(`probe 受影响发牌停止判定（${pStop.kind}，受影响 ${pStop.testedAt} 副）：发牌 ${state.acc.acceptedDeals} 副`);
+      break;
+    }
+    if (deps.probeStopSignificant && shouldStopForProbe(state.acc, minUnits, deps.probeStopSignificant)) {
       lines.sticky(`probe 受影响发牌已显著（99% 下界 > 0.5），提前停止：发牌 ${state.acc.acceptedDeals} 副`);
       return;
     }
-    if (state.acc.acceptedDeals >= args.maxDeals) break;
+    if (state.acc.acceptedDeals >= args.maxDeals) {
+      state.stopTrigger = 'deals-cap';
+      break;
+    }
     if (reachedMin && !state.outcome.significant) {
       if (atSignificance) checksSinceRetarget += 1;
       maybeRetarget();

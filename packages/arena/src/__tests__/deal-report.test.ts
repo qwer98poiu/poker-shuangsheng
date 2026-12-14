@@ -5,7 +5,8 @@ import {
 import type { DealSweepResult, Triple } from '../deal-arena.js';
 import type { HandEvent } from '../types.js';
 import {
-  comparisonRows, printDealReport, ptsScenarioRows, scenarioLabel, tierScenarioRows,
+  comparisonRows, findSubScenarioBSignificant, printDealReport, ptsScenarioRows,
+  scenarioLabel, tierScenarioRows,
 } from '../deal-report.js';
 import { sequentialSignificance } from '../sequential.js';
 import { Z_ONE_SIDED } from '../significance.js';
@@ -237,11 +238,81 @@ describe('报告口径标签', () => {
     expect(text).toContain('p̂_aff(A)=0.5135');
     expect(text).toContain('序贯判据: zc=3.320');
     expect(text).toContain('K=9');
-    expect(text).toContain('99%显著性（名义）');
+    expect(text).toContain('单侧 99%显著性（名义）');
     expect(text).toContain('（诊断，名义）');
-    expect(text).toContain('注：场景表为逐场景、未做多重校正的名义双侧 99%');
+    expect(text).toContain('注：场景表为逐场景、未做多重校正的名义单侧 99%');
     expect(text).toContain('leader=');
     expect(text).toContain('p̂=0.5135');
     expect(text).not.toContain('99% CI 下界=');
+  });
+});
+
+describe('单侧场景显著性', () => {
+  it('净升级：z=2.3263 单侧显著而双侧 99% 不显著（62/100）', () => {
+    const acc = createDealStats([2]);
+    const key = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
+    acc.scenarios.get(key)!.tier = { n: 100, a: 62, b: 38, draw: 0 };
+    expect(tierScenarioRows(acc, [2])[0].cells[4]).toBe('A');
+  });
+
+  it('得分差：单侧名义 99%（mean=0.5, sd=0.2 → lower>0）', () => {
+    const acc = createDealStats([2]);
+    const key = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
+    acc.scenarios.get(key)!.pts = {
+      n: 100, sumD: 50, sumD2: 425, pos: 50, neg: 50, zero: 0,
+    };
+    expect(ptsScenarioRows(acc, [2])[0].cells[2]).toBe('A');
+  });
+});
+
+describe('子场景 B 显著提示', () => {
+  it('列出非核心两张表的 B 显著项；核心与 80 分指标不计入', () => {
+    const acc = createDealStats([2]);
+    // 核心 B 显著：不计入子场景列表。
+    acc.scenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'overall' }))!.tier =
+      { n: 100, a: 38, b: 62, draw: 0 };
+    // 无主 B 显著（净升级）。
+    acc.scenarios.get(scenarioKey({ level: null, suit: 'nt', role: 'overall' }))!.tier =
+      { n: 100, a: 38, b: 62, draw: 0 };
+    // 庄家得分差 B 显著。
+    acc.scenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'declarer' }))!.pts = {
+      n: 10, sumD: -10, sumD2: 10, pos: 0, neg: 10, zero: 0,
+    };
+    const list = findSubScenarioBSignificant(acc, [2]);
+    expect(list.map(b => `${b.table}:${b.label}`)).toEqual([
+      'pts:庄家',
+      'tier:无主',
+    ]);
+  });
+
+  it('报告结论提示存在 B 显著子场景且标不可采纳', () => {
+    const acc = createDealStats([2, 5]);
+    acc.scenarios.get(scenarioKey({ level: null, suit: 'overall', role: 'overall' }))!.tier =
+      { n: 100, a: 95, b: 3, draw: 2 };
+    acc.scenarios.get(scenarioKey({ level: 2, suit: 'nt', role: 'overall' }))!.tier =
+      { n: 100, a: 38, b: 62, draw: 0 };
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2, 5], declarerSeats: [0], targetDeals: 100,
+        outcome: sequentialSignificance(95, 3, 2, 100, 2.3263, Z_ONE_SIDED),
+        significance: {
+          zc: 2.3263, looks: 1, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 'A（A）显著优于对方',
+        stats: acc,
+        color: false,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    expect(text).toContain('子场景存在 B 显著');
+    expect(text).toContain('得分差');
+    expect(text).toContain('不满足「采纳不能有 B 显著」');
   });
 });

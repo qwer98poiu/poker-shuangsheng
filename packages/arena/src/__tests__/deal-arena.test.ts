@@ -445,3 +445,60 @@ describe('旧 solo 四项指标的复现（庄位 0）', () => {
     expect(split.ptsDefenderGain.sumD).toBe(m.ptsDefenderGain);
   });
 });
+
+describe('probe 逐副记录与前缀可重放', () => {
+  it('recordProbe 记录受影响发牌的统计与场景增量；无活动发牌不记录', () => {
+    const acc = createDealStats([LEVEL]);
+    const t = syntheticTriple(0, 120, 79, 40);
+    t.changedAB = true;
+    const res = sweepOf(0, [t]);
+    res.probe = {
+      ...emptyProbeStats(),
+      hits: 2, changedDecisions: 1, affectedDeals: 1, affectedTriples: 1,
+      tripleA: 0, tripleB: 1, dealA: 0, dealB: 1, tierSum: -2, ptsSum: -41,
+    };
+    addDealSweep(acc, res, true);
+    expect(acc.probeRecords).toHaveLength(1);
+    const rec = acc.probeRecords[0];
+    expect(rec).toMatchObject({
+      hits: 2, changedDecisions: 1, affected: true, outcome: 'b',
+      affectedTriples: 1, tripleA: 0, tripleB: 1, tierSum: -2, ptsSum: -41,
+    });
+    const core = rec.scenarios.find(u => u.key === scenarioKey({ level: null, suit: 'overall', role: 'overall' }));
+    expect(core).toEqual({ key: '*|overall|overall', outcome: 'b', ptsMean: -41 });
+
+    const idle = sweepOf(1, [syntheticTriple(0, 40, 40, 40)]);
+    idle.probe = emptyProbeStats();
+    addDealSweep(acc, idle, true);
+    expect(acc.probeRecords).toHaveLength(1);
+  });
+
+  it('merge 保留顺序；worker JSON（includeInternal）带记录，最终 JSON 不带', () => {
+    const make = (outcome: 'a' | 'b'): DealSweepResult => {
+      const t = syntheticTriple(0, outcome === 'a' ? 40 : 120, outcome === 'a' ? 120 : 40, 40);
+      t.changedAB = true;
+      const res = sweepOf(0, [t]);
+      res.probe = {
+        ...emptyProbeStats(),
+        hits: 1, changedDecisions: 1, affectedDeals: 1, affectedTriples: 1,
+        tripleA: outcome === 'a' ? 1 : 0, tripleB: outcome === 'b' ? 1 : 0,
+        dealA: outcome === 'a' ? 1 : 0, dealB: outcome === 'b' ? 1 : 0,
+      };
+      return res;
+    };
+    const a = createDealStats([LEVEL]);
+    addDealSweep(a, make('a'), true);
+    const b = createDealStats([LEVEL]);
+    addDealSweep(b, make('b'), true);
+    const merged = mergeDealStats(a, b);
+    expect(merged.probeRecords.map(r => r.outcome)).toEqual(['a', 'b']);
+
+    const internal = dealStatsToJSON(merged, { includeInternal: true });
+    expect((internal.probeRecords as unknown[]).length).toBe(2);
+    const back = dealStatsFromJSON(internal);
+    expect(back.probeRecords.map(r => r.outcome)).toEqual(['a', 'b']);
+    const final = dealStatsToJSON(merged);
+    expect(final.probeRecords).toBeUndefined();
+    expect(dealStatsFromJSON(final).probeRecords).toEqual([]);
+  });
+});

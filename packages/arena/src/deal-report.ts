@@ -11,7 +11,7 @@
  */
 import type { DealStats, DeclarerIdx, Scenario, ScenarioStats } from './deal-arena.js';
 import { scenariosForLevels, scenarioKey } from './deal-arena.js';
-import { Z, checkSignificance } from './significance.js';
+import { Z, Z_ONE_SIDED, checkSignificance } from './significance.js';
 import type { SignificanceResult } from './significance.js';
 import type { SequentialSignificance } from './sequential.js';
 import type { ProbeStats } from './probe.js';
@@ -52,14 +52,17 @@ function signedFixed(v: number, digits: number): string {
 
 function tierSignificance(b: TierBucket): { text: string; tint: CellTint } {
   if (b.n === 0) return { text: UNKNOWN, tint: null };
-  const r = checkSignificance(b.a, b.b, b.draw, b.n);
+  const r = checkSignificance(b.a, b.b, b.draw, b.n, Z_ONE_SIDED);
   if (!r.significant || r.leader === null) return { text: '不显著', tint: null };
   return { text: r.leader, tint: r.leader };
 }
 
-function pairedSignificance(b: PairedBucket | undefined): { text: string; tint: CellTint } {
+function pairedSignificance(
+  b: PairedBucket | undefined,
+  z: number = Z_ONE_SIDED,
+): { text: string; tint: CellTint } {
   if (!b || b.n < 2) return { text: UNKNOWN, tint: null };
-  const { lower, upper } = pairedInterval(b, Z);
+  const { lower, upper } = pairedInterval(b, z);
   if (lower > 0) return { text: 'A', tint: 'A' };
   if (upper < 0) return { text: 'B', tint: 'B' };
   return { text: '不显著', tint: null };
@@ -130,7 +133,7 @@ function analysisRow(
   dir: Direction,
   bucket?: PairedBucket,
 ): AnalysisRow {
-  const sig = pairedSignificance(bucket);
+  const sig = pairedSignificance(bucket, Z);
   return {
     label,
     a: ratioText(a),
@@ -231,12 +234,48 @@ export function analysisTable(
   );
 }
 
+/** 子场景里 B 显著（单侧名义 99%）的行；不含核心行与 80 分小局分析。 */
+export interface SubScenarioBSig {
+  table: 'tier' | 'pts';
+  scenario: Scenario;
+  label: string;
+}
+
+export function findSubScenarioBSignificant(
+  stats: DealStats,
+  levels: readonly number[],
+  scenarios?: ReadonlyMap<string, ScenarioStats>,
+): SubScenarioBSig[] {
+  const source = scenarios ?? stats.scenarios;
+  const out: SubScenarioBSig[] = [];
+  for (const scenario of scenariosForLevels(levels)) {
+    if (scenario.level === null && scenario.suit === 'overall' && scenario.role === 'overall') continue;
+    const st = source.get(scenarioKey(scenario));
+    if (!st) continue;
+    if (st.tier.n > 0) {
+      const r = checkSignificance(st.tier.a, st.tier.b, st.tier.draw, st.tier.n, Z_ONE_SIDED);
+      if (r.significant && r.leader === 'B') {
+        out.push({ table: 'tier', scenario, label: scenarioLabel(scenario, 'tier') });
+      }
+    }
+    if (st.pts.n >= 2) {
+      const { upper } = pairedInterval(st.pts, Z_ONE_SIDED);
+      if (upper < 0) {
+        out.push({ table: 'pts', scenario, label: scenarioLabel(scenario, 'pts') });
+      }
+    }
+  }
+  return out;
+}
+
 /** probe 报告输入：结论区与受影响样本表。 */
 export interface ProbeReportInput {
   module: string;
   name: string | null;
   skipLegs: boolean;
   stats: ProbeStats;
+  /** probe 口径的场景表（默认 stats.probeScenarios；精确受影响前缀可覆盖）。 */
+  scenarios?: ReadonlyMap<string, ScenarioStats>;
   significance: {
     deal: SequentialSignificance;
     triple: SignificanceResult;
@@ -323,7 +362,7 @@ export function printDealReport(input: DealReportInput): void {
   const seatsLabel = declarerSeats.length === 1
     ? `固定 P${declarerSeats[0]}`
     : `轮转 ${declarerSeats.map(s => `P${s}`).join(',')}`;
-  const scenarios = probe ? stats.probeScenarios : stats.scenarios;
+  const scenarios = probe ? (probe.scenarios ?? stats.probeScenarios) : stats.scenarios;
 
   console.log('\n' + '='.repeat(72));
   console.log(probe ? 'Deal 竞技场报告（probe）' : 'Deal 竞技场报告');
@@ -334,7 +373,7 @@ export function printDealReport(input: DealReportInput): void {
   console.log(`中止小局: ${stats.abortedHands}（庄 ${stats.settledByBanker} / 闲 ${stats.settledByAttacker}）`);
   if (probe) printProbeSection(probe, stats, significance?.looks);
 
-  console.log(`\n${probe ? '总胜率结论' : '结论'}: ${verdict}`);
+  console.log(`\n${probe ? '结论（受影响发牌）' : '结论'}: ${verdict}`);
   if (outcome.n > 0) {
     console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  `
       + `单侧 99% 下界（名义）=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
@@ -351,11 +390,11 @@ export function printDealReport(input: DealReportInput): void {
   console.log(probe
     ? '\n净升级（受限样本：只含实际改牌的发牌；分母 = 本场景内至少一条相关腿改牌）:'
     : '\n净升级（发牌多数决；平局折 0.5 计入显著性）:');
-  if (probe && stats.probe.affectedDeals === 0) {
+  if (probe && probe.stats.affectedDeals === 0) {
     console.log('  （尚无实际改牌，受影响样本为空）');
   }
   for (const line of renderColumns(
-    ['场景', 'A胜', 'B胜', '平局', '99%显著性（名义）'],
+    ['场景', 'A胜', 'B胜', '平局', '单侧 99%显著性（名义）'],
     tierRows.map(r => r.cells),
     tierRows.map(r => r.tints),
     color,
@@ -366,7 +405,7 @@ export function printDealReport(input: DealReportInput): void {
     ? '\n得分差（受限样本：同上，分子仍为每副合格三元组均值）:'
     : '\n得分差（每副先求合格三元组均值，再跨副配对）:');
   for (const line of renderColumns(
-    ['场景', '值', '99%显著性（名义）'],
+    ['场景', '值', '单侧 99%显著性（名义）'],
     ptsRows.map(r => r.cells),
     ptsRows.map(r => r.tints),
     color,
@@ -375,6 +414,12 @@ export function printDealReport(input: DealReportInput): void {
   console.log(probe ? '\n小局分析（全样本）:' : '\n小局分析:');
   console.log('  （绿 = 该侧更优；相等都标绿；中性指标不染色）');
   for (const line of analysisTable(stats, levels, nameA, nameB, color)) console.log('  ' + line);
-  console.log('注：场景表为逐场景、未做多重校正的名义双侧 99%；停止与结论用序贯 zc。');
+  const bSubs = findSubScenarioBSignificant(stats, levels, scenarios);
+  if (bSubs.length > 0) {
+    const items = bSubs.map(b => `${b.table === 'tier' ? '净升级' : '得分差'}[${b.label}]`).join('；');
+    console.log(`⚠️ 子场景存在 B 显著（单侧名义 99%）：${items}`);
+    console.log('   → 策略效果需要进一步分析；不满足「采纳不能有 B 显著」的要求。');
+  }
+  console.log('注：场景表为逐场景、未做多重校正的名义单侧 99%（小局分析为名义双侧 99%）；停止与结论用序贯 zc + 得分差单侧名义。');
   console.log('='.repeat(72));
 }
