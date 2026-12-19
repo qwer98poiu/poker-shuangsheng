@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-19 12:15
+
+### 清理统一避分改造后的旧避分分支与注释
+
+**问题**：提交 3 接入 `selectAvoidPairSlots` 后，`pickStandalonePair` 里仍保留已被提前返回接管的 `thirdTrickLost`/`avoidSecond` 旧避分分支与参数；`position-policy.ts` 中 avoid/forbid 的说明仍写旧类别排序口径。
+
+**修复**：移除 `pickStandalonePair` 的 `thirdTrickLost`/`avoidSecond` 参数与不可达避分分支，保留 beat/add/不盖队友选对逻辑；更新 `position-policy.ts` 注释，明确 avoid/forbid 走 2.5 统一避分梯子（forbid 为旧别名）。无行为变化。
+
+**无新增测试**，引擎 291 项 + ai 1329 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2342 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/position-policy.ts`
+
 ## 2026-12-19 12:12
 
 ### 同花色对槽、主牌领出与吊主单张接入统一避分梯子

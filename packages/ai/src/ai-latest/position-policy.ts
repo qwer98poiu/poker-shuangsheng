@@ -2,7 +2,7 @@
  * 分位置跟牌策略 —— 跨类别垫牌排序与位置谓词。
  *
  * 实现分位置跟牌规格（第二家/第三家/第四家）中的垫牌优先级与
- * 位置判断：排序类别（avoid/open/add/full/forbid）、强后续判断、
+ * 位置判断：排序类别（avoid/open/add/full；forbid 为旧别名走统一梯子）、强后续判断、
  * 可见分数统计、80 分防御、垫牌花色选择。
  *
  * 排序以"单元"为单位：相同 suit+rank 的两张组成对单元，整体消费
@@ -225,7 +225,7 @@ function unitCompare(a: Unit, b: Unit, mode: DiscardMode, ctx: TrumpDeclaration)
   return getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
 }
 
-/** 全量类别排序（单元整体排列，不拆对）；avoid/forbid 走统一避分梯子。 */
+/** 全量类别排序（单元整体排列，不拆对）；avoid/forbid 走 2.5 统一避分梯子。 */
 export function sortDiscards(
   hand: Card[], ctx: TrumpDeclaration, mode: DiscardMode,
 ): Card[] {
@@ -424,7 +424,7 @@ export function pickBestAddCards(
 }
 
 /**
- * 垫牌花色选择：avoid/forbid 时按类别全局排序（避分优先，可混合多花色）；
+ * 垫牌花色选择：avoid/forbid 走 2.5 统一避分梯子（可混合多花色）；
  * open/add/full 时按副牌花色张数升序整门垫出（断门优先），垫不完或副牌
  * 不够时混合多花色，主牌兜底。
  */

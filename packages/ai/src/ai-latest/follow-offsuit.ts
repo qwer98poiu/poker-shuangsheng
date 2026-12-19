@@ -302,9 +302,8 @@ function maxFollowPair(pairs: Card[][], ctx: AIContext): Card[] {
 
 /**
  * Standalone-pair choice (no tractor needs to be split). Keeps the existing
- * position rules: second/third take the largest beating pair or the smallest
- * pair when nothing beats; fourth prefers a point pair when its default pair
- * already beats, otherwise the smallest non-point pair.
+ * beat/add position rules; avoid selections are handled earlier through
+ * `selectAvoidPairSlots`.
  */
 function pickStandalonePair(
   candidates: Card[][],
@@ -312,10 +311,8 @@ function pickStandalonePair(
   needBeat: boolean,
   thirdNoSeize: boolean,
   addPoints: boolean,
-  thirdTrickLost: boolean,
   ctx: AIContext,
   leadCards: Card[],
-  avoidSecond = false,
 ): Card[] {
   if (thirdNoSeize) {
     return addPoints
@@ -323,11 +320,6 @@ function pickStandalonePair(
       : minFollowPair(candidates, ctx);
   }
   if (position === 'second' || position === 'third') {
-    if (thirdTrickLost || (position === 'second' && avoidSecond && !needBeat)) {
-      // 第三家盖不过、对手大（或第二家避分且盖不过）：本墩必归对手 → 非分对优先。
-      const nonPoints = candidates.filter(p => !isPointRank(p[0].rank));
-      return minFollowPair(nonPoints.length > 0 ? nonPoints : candidates, ctx);
-    }
     return needBeat ? maxFollowPair(candidates, ctx) : minFollowPair(candidates, ctx);
   }
 
@@ -531,7 +523,7 @@ function selectFollowPairs(
     if (!picked) {
       picked = standaloneCandidates.length > 0
         ? pickStandalonePair(standaloneCandidates, position, needBeat, thirdNoSeize || leadSafe,
-          addPoints, thirdTrickLost, ctx, leadCombo.cards, avoidSecond)
+          addPoints, ctx, leadCombo.cards)
         : pickTractorSplitPair(pool, cardsLeft, ctx, mode);
     }
     if (!picked) picked = minFollowPair(pool, ctx);
