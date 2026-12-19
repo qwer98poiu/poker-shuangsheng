@@ -1297,6 +1297,32 @@ describe('position-aware point adding (diamonds trump, level=2)', () => {
       expect(r.cards.map(c => c.id).sort()).toEqual(['C-4-1', 'H-4-2']);
       expect(r.cards.some(c => c.rank === 15)).toBe(false); // 不垫小王
     });
+
+    it('NT 领对大王、第二家 >15 避分：级牌对+小王对为拖拉机，按 2.4 拆非分小王对', () => {
+      // 等级 10（分牌级牌）；P0 领大王对，第二家盖不过且 >15 张。
+      // NT 下级牌对与小王对属同一拖拉机；2.4 的 avoid 结构规则拆非分边缘（小王对）。
+      const lead: Card[] = [ct('J', 16, 200), ct('J', 16, 201)];
+      const hand = [
+        ct('C', 10, 0), ct('C', 10, 1), ct('J', 15, 2), ct('J', 15, 3),
+        ct('H', 3, 4), ct('H', 4, 5), ct('H', 5, 6), ct('H', 6, 7),
+        ct('H', 7, 8), ct('H', 8, 9), ct('H', 9, 10), ct('H', 11, 11),
+        ct('H', 12, 12), ct('H', 13, 13), ct('H', 14, 14), ct('D', 3, 15),
+      ]; // 16 张
+      const ctx: AIContext = {
+        declarerIndex: 0, trumpSuit: null, level: 10,
+        myIndex: 1, isDeclarer: false, isDeclarerPartner: false,
+        isAttacker: true, attackerPoints: 0,
+        throwPenalties: [0, 0],
+        handCounts: [25, 25, 25, 25] as const, trickHistory: [], reveals: [],
+        playCount: 1, leadPlayerIndex: 0,
+        trickPlays: [],
+        bestSoFar: { cards: lead, playerIndex: 0 },
+        ntState: mockNTState, bottomCards: [], debug: false,
+      };
+      const r = aiFollowPlay(hand, lead, null, ctx);
+      checkFollow(r.cards, hand, lead, null, ctx);
+      expect(r.cards.map(c => c.id).sort()).toEqual(['J-15-2', 'J-15-3']);
+    });
   });
 
 });
@@ -4781,7 +4807,7 @@ describe('吊主单张 A 以上按有效点数升序 (2026-12-06)', () => {
     expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S4']);
   });
 
-  it('无主局不按有主 A 以上排序：级10 的分牌仍排在小王之后', () => {
+  it('无主局：分等级牌先于王（统一梯子第 9/10 档）', () => {
     const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: null, level: 10 };
     const lead = [c('J', 16, 200)]; // 大王
     const hand = [c('H', 10, 0), c('J', 15, 1)];
@@ -4793,13 +4819,12 @@ describe('吊主单张 A 以上按有效点数升序 (2026-12-06)', () => {
     });
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfg);
-    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['J15']);
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['H10']);
   });
 });
 
-// 等级为 5/10/K 时级牌本身是分牌：仍按旧口径排在非分牌之后，
-// 不能为了“A 以上升序”拿 10 分/5 分的级牌去换 0 分的王。
-describe('吊主单张分牌级牌不参与非分升序 (2026-12-06)', () => {
+// 等级为 5/10/K 时级牌本身是分牌：统一梯子第 9 档后置到普通分牌之后，但仍先于王。
+describe('吊主单张分牌级牌后置但先于王 (2026-12-19)', () => {
   function baseCtx(over: Partial<AIContext> = {}): AIContext {
     return {
       declarerIndex: 0, trumpSuit: Suit.Diamonds, level: 10,
@@ -4813,7 +4838,7 @@ describe('吊主单张分牌级牌不参与非分升序 (2026-12-06)', () => {
     };
   }
 
-  it('等级 10：副级牌♠10 是 10 分牌，仍出小王（0 分）', () => {
+  it('等级 10：副级牌♠10 归分牌档，先于小王', () => {
     const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Diamonds, level: 10 };
     const lead = [c('J', 16, 200)];
     const hand = [c('S', 10, 0), c('J', 15, 1)];
@@ -4824,10 +4849,10 @@ describe('吊主单张分牌级牌不参与非分升序 (2026-12-06)', () => {
     });
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfg);
-    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['J15']);
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S10']);
   });
 
-  it('等级 K：副级牌♠K 是 10 分牌，仍出小王（0 分）', () => {
+  it('等级 K：副级牌♠K 归分牌档，先于小王', () => {
     const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Diamonds, level: 13 };
     const lead = [c('J', 16, 200)];
     const hand = [c('S', 13, 0), c('J', 15, 1)];
@@ -4838,10 +4863,10 @@ describe('吊主单张分牌级牌不参与非分升序 (2026-12-06)', () => {
     });
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfg);
-    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['J15']);
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S13']);
   });
 
-  it('等级 5：副级牌♠5 是 5 分牌，仍出小王（0 分）', () => {
+  it('等级 5：副级牌♠5 归分牌档，先于小王', () => {
     const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Diamonds, level: 5 };
     const lead = [c('J', 16, 200)];
     const hand = [c('S', 5, 0), c('J', 15, 1)];
@@ -4852,7 +4877,7 @@ describe('吊主单张分牌级牌不参与非分升序 (2026-12-06)', () => {
     });
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfg);
-    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['J15']);
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S5']);
   });
 
   it('等级 10、只剩级牌：副级牌♠10（700）仍先于主级牌♦10（800）', () => {

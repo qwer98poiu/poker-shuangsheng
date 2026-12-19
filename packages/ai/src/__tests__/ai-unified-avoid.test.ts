@@ -425,4 +425,14 @@ describe('统一避分选牌器 · 边界与整单位限制', () => {
       'C-3-0', 'C-3-1',
     ]);
   });
+
+  it('pairSlots：整对选牌且不走副牌整门垫出捷径', () => {
+    // 普通盘：整门 C8（2 张）先于 H 门（4 张）被垫，再取 H4 → C8+H4。
+    // pairSlots：跳过整门分支，按统一梯子取最小的两对 H4、H6。
+    const h = hand([['C', 8], ['C', 8], ['H', 4], ['H', 4], ['H', 6], ['H', 6]]);
+    expect(ids(selectAvoid(h, 4, ctxOf(cfgS2), { pairSlots: true }))).toEqual([
+      'H-4-2', 'H-4-3', 'H-6-4', 'H-6-5',
+    ]);
+    expect(ids(selectAvoid(h, 1, ctxOf(cfgS2), { pairSlots: true }))).toEqual([]);
+  });
 });

@@ -18,7 +18,7 @@ import {
   pairKillSort, discardNonTrump, canAddPointsWithProvenUnbeatable, secondShouldAvoidFollowing,
   secondCannotTrumpLead, fourthCannotTrumpLead, tryMatchTractorSlots,
   attackerNearThreshold, analyzePairStructure, pickTractorSplitPair,
-  canAddOnTeammateTopLead, teammateLeadIsTopByHand,
+  canAddOnTeammateTopLead, teammateLeadIsTopByHand, selectAvoidPairSlots,
   type PairSplitMode,
 } from './helpers.js';
 import { trumpKill, throwKillMode, isBeatingTrumpKill } from './follow-trump.js';
@@ -481,6 +481,17 @@ function selectFollowPairs(
   // 第三家、对手大、手里没有能盖的对子：其后只有对手第四家，本墩必归对手，出对不应加分。
   const thirdTrickLost = position === 'third' && !tmWin && beatingCount === 0;
   const addMode = addPoints && !mustBeat && (position === 'third' || position === 'fourth');
+  const avoidCondition = !addPoints && (
+    (position === 'second' && avoidSecond)
+    || (position === 'third' && (thirdTrickLost || thirdNoSeize || leadSafe))
+    || (position === 'fourth' && !tmWin)
+  );
+  const avoidPairSelection = !mustBeat && avoidCondition;
+  if (avoidPairSelection) {
+    return selectAvoidPairSlots(
+      myPairs, count, ctx, leadSuitCards, visibleTrickPoints(ctx, leadCombo.cards),
+    );
+  }
   const structure = analyzePairStructure(leadSuitCards, ctx);
   if (count > 1 && structure.standalone.length >= count) {
     const legacy = legacySelectPairSet(structure.standalone, count, thirdNoSeize || leadSafe,
@@ -511,10 +522,18 @@ function selectFollowPairs(
     if (pool.length === 0) break;
 
     const standaloneCandidates = pool.filter(p => !structureLeft.chainIndex.has(p[0].id));
-    let picked = standaloneCandidates.length > 0
-      ? pickStandalonePair(standaloneCandidates, position, needBeat, thirdNoSeize || leadSafe,
-        addPoints, thirdTrickLost, ctx, leadCombo.cards, avoidSecond)
-      : pickTractorSplitPair(pool, cardsLeft, ctx, mode);
+    let picked: Card[] | null = null;
+    if (!needBeat && avoidCondition) {
+      picked = selectAvoidPairSlots(
+        remaining, 1, ctx, cardsLeft, visibleTrickPoints(ctx, leadCombo.cards),
+      )[0] ?? null;
+    }
+    if (!picked) {
+      picked = standaloneCandidates.length > 0
+        ? pickStandalonePair(standaloneCandidates, position, needBeat, thirdNoSeize || leadSafe,
+          addPoints, thirdTrickLost, ctx, leadCombo.cards, avoidSecond)
+        : pickTractorSplitPair(pool, cardsLeft, ctx, mode);
+    }
     if (!picked) picked = minFollowPair(pool, ctx);
 
     chosen.push(picked);
@@ -623,11 +642,20 @@ function followOffSuitMulti(
     }
     // No tractor - fill with pairs then singles
     if (myPairs.length > 0) {
-      pairKillSort(myPairs, leadSuitCards, ctx);
-      const chosen = myPairs.flat();
+      const mode = fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
+      let chosen: Card[];
+      if (mode === 'avoid') {
+        const pairSlots = Math.min(
+          myPairs.length,
+          leadCombo.pairCount + leadCombo.tractors.reduce((s, t) => s + t.pairCount, 0),
+        );
+        chosen = selectAvoidPairSlots(myPairs, pairSlots, ctx, leadSuitCards, trickPts).flat();
+      } else {
+        pairKillSort(myPairs, leadSuitCards, ctx);
+        chosen = myPairs.flat();
+      }
       const used = new Set(chosen.map(c => c.id));
       const rest = leadSuitCards.filter(c => !used.has(c.id));
-      const mode = fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
       const cards = [...chosen, ...pickDiscards(rest, leadLen - chosen.length, ctx, mode, {
         allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
         visiblePoints: trickPts,

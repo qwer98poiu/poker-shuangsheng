@@ -151,8 +151,9 @@ describe('probe-check：影子真打校验', () => {
   });
 
   it('A≠B + always：clean 腿为真等价，校验 0 不一致', () => {
+    // 仅扣底不同：AB 腿影子分歧，BA 腿（庄家为 B）决策完全一致，作为 clean 腿校验。
     const check = runProbeCheck({
-      seed, dealCount: 1, levels: [2], strategyA: engineStrategy, strategyB: ai1108Strategy,
+      seed, dealCount: 1, levels: [2], strategyA: shiftedBottom, strategyB: engineStrategy,
       declarerSeats: [0], probe: always, verifyShadow: true,
     });
     expect(check.shadowMismatches).toBe(0);

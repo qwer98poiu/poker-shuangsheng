@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-19 12:12
+
+### 同花色对槽、主牌领出与吊主单张接入统一避分梯子
+
+**问题**：有主局副牌路径已接入 `selectAvoid`，但无主局副牌、同花色对子/拖拉机槽位、主牌领出（含 NT）与吊主单张仍分散在旧专用选牌器：`pickLosingTrumpSingle`/`pickSecondLosingSingle`/`trumpDumpCompare`、`discardSort(false)`、旧对槽排序与 `tryMatchTractorSlots` 旧补位；王在旧 `forbid` 档排前，与第 9/10 档定义不一致。
+
+**修复**：`selectAvoid` 增加 `pairSlots` 整对模式（跳过副牌整门垫出捷径、不拆对），`helpers.selectAvoidPairSlots` 对独立对走统一梯子、独立对不足时沿用 2.4 的 avoid 结构规则拆拖拉机；`follow-offsuit` 的对子/拖拉机槽位与补位、`follow-trump`/`followNTTrumpLead` 的主牌单张/对子/拖拉机/甩牌避分选牌全部改走 `selectAvoid`（主牌 5–10 档，王永远末档，分等级牌后置），`tryMatchTractorSlots` 的 avoid 补位同改梯子。按计划 0.1，第二家 <=15 张未触发避分的吊主单张属于 open 路径，保留原保结构选牌（`pickSecondOpenTrumpSingle`），不套用避分梯子。删除 `pickLosingTrumpSingle`/`trumpDumpCompare`/`trumpDumpKey` 与剩余 `discardSort(false)` 避分排序。同步更新 STRATEGY.md 2.1–2.5/2.4 与策略指纹（镜像 oppLevel 204 → 183，client 种子局 140 分与扣底调用 7 不变）。
+
+**验证（发牌竞技场，全场景）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x202612191103`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 2500 副：
+
+- 发牌 A/B/平 = 465/269/1766（改判 734 副，29.4%），p̂=0.5392，**序贯判定显著（zc=2.955，K=19）**，单侧 99% 下界（名义）0.5159。
+- 得分差均值 +0.865（单侧名义 99% 下界 +0.678，显著）。
+
+**新增 4 项测试、修改 6 项测试**（ai-follow.test.ts：新增 1 项、修改 4 项；ai-position-follow.test.ts：新增 2 项；ai-unified-avoid.test.ts：新增 1 项；strategy-fingerprint.test.ts：修改 1 项；leg-skip.test.ts：修改 1 项），引擎 291 项 + ai 1329 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2342 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/avoid-ladder.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/ai/src/__tests__/ai-unified-avoid.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`packages/arena/src/__tests__/leg-skip.test.ts`
+
 ## 2026-12-19 11:13
 
 ### 避分选牌统一接入十档梯子

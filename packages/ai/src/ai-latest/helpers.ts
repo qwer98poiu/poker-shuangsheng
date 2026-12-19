@@ -17,6 +17,7 @@ import {
   pickDiscards, type DiscardMode,
 } from './position-policy.js';
 import { planAddCards, pickAddTractor } from './add-planner.js';
+import { selectAvoid } from './avoid-ladder.js';
 import { annotateReason } from './reason.js';
 
 // ---- Sorting helpers ----
@@ -229,6 +230,76 @@ export function pickTractorSplitPair(
   }
   if (allEdges.length > 0) return minPairByRank(allEdges, ctx);
   return minPairByRank(tractorPairs, ctx);
+}
+
+/**
+ * Select `count` same-suit pair slots in unified avoid-ladder order.
+ *
+ * Standalone pairs are chosen first through `selectAvoid(..., { pairSlots: true })`
+ * (whole pairs only, no off-suit whole-suit dump shortcut). When standalone pairs
+ * are insufficient, the remaining slots fall back to the 2.4 tractor-splitting
+ * structure rule (`pickTractorSplitPair(..., 'avoid')`).
+ */
+export function selectAvoidPairSlots(
+  pairs: Card[][],
+  count: number,
+  ctx: AIContext,
+  cards: Card[],
+  visiblePoints = 0,
+): Card[][] {
+  if (count <= 0 || pairs.length === 0) return [];
+  const remaining = pairs.slice();
+  const chosen: Card[][] = [];
+  const used = new Set<string>();
+  const takePair = (pair: Card[]): void => {
+    chosen.push(pair);
+    pair.forEach(c => used.add(c.id));
+    const idx = remaining.findIndex(p =>
+      p[0].id === pair[0].id && p[1].id === pair[1].id);
+    if (idx >= 0) remaining.splice(idx, 1);
+  };
+  const pickStandaloneWithLadder = (pool: Card[][], slots: number): void => {
+    if (slots <= 0 || pool.length === 0) return;
+    const flat = pool.flat();
+    const picked = selectAvoid(flat, slots * 2, ctx, {
+      visiblePoints,
+      wholeUnitsOnly: true,
+      pairSlots: true,
+    });
+    const pairByCard = new Map<string, Card[]>();
+    for (const p of pool) {
+      for (const c of p) pairByCard.set(c.id, p);
+    }
+    const added = new Set<Card[]>();
+    for (const c of picked) {
+      if (chosen.length >= count) break;
+      const pair = pairByCard.get(c.id);
+      if (!pair || added.has(pair)) continue;
+      if (!pair.every(x => picked.some(y => y.id === x.id))) continue;
+      added.add(pair);
+      takePair(pair);
+    }
+  };
+
+  const structure = analyzePairStructure(cards, ctx);
+  const standalone = remaining.filter(p => !structure.chainIndex.has(p[0].id));
+  pickStandaloneWithLadder(standalone, Math.min(count, standalone.length));
+
+  while (chosen.length < count && remaining.length > 0) {
+    const cardsLeft = cards.filter(c => !used.has(c.id));
+    const structureLeft = analyzePairStructure(cardsLeft, ctx);
+    const standaloneLeft = remaining.filter(p => !structureLeft.chainIndex.has(p[0].id));
+    const before = chosen.length;
+    pickStandaloneWithLadder(standaloneLeft, 1);
+    if (chosen.length > before) continue;
+    const split = pickTractorSplitPair(remaining, cardsLeft, ctx, 'avoid');
+    if (split) {
+      takePair(split);
+    } else {
+      takePair(remaining[0]);
+    }
+  }
+  return chosen;
 }
 
 // ---- Discard / Pad helpers ----
@@ -782,6 +853,22 @@ export function tryMatchTractorSlots(
   if (picked.length === 0) return null;
 
   const remaining = cardPool.filter(c => !usedIds.has(c.id));
+  const need = leadLen - picked.length;
+  if (pointsStrategy === 'avoid') {
+    // 对牌/拖拉机领出时槽位仍需优先整对，避免 selectAvoid 拆对造成非法跟牌。
+    const remPairs = findAllPairs(remaining);
+    const pairSlots = Math.min(remPairs.length, Math.floor(need / 2));
+    const pairCards = pairSlots > 0
+      ? selectAvoidPairSlots(remPairs, pairSlots, ctx, remaining).flat()
+      : [];
+    const pairIds = new Set(pairCards.map(c => c.id));
+    const rest = remaining.filter(c => !pairIds.has(c.id));
+    return [
+      ...picked,
+      ...pairCards,
+      ...selectAvoid(rest, Math.max(0, need - pairCards.length), ctx),
+    ];
+  }
   // Fill remaining: pairs first, then singles (non-point priority)
   const remPairs = findAllPairs(remaining);
   remPairs.sort(pairSortAsc(ctx));
@@ -799,8 +886,8 @@ export function tryMatchTractorSlots(
     if (aPts !== bPts) return aPts - bPts;
     return getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx);
   });
-  const need = leadLen - picked.length - fill.length;
-  if (need > 0) fill.push(...restSingles.slice(0, need));
+  const needSingles = leadLen - picked.length - fill.length;
+  if (needSingles > 0) fill.push(...restSingles.slice(0, needSingles));
 
   return [...picked, ...fill];
 }

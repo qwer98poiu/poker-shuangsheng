@@ -644,6 +644,45 @@ describe('第二家：盖不过目标领出 → 避分（统一梯子）', () =>
     checkFollow(r.cards, hand, lead, null, cfgS2);
     expect(r.cards.map(c => c.id).sort()).toEqual(['S-9-2', 'S-9-3']);
   });
+
+  it('主牌对子领出：避分对槽按统一梯子，分对 S5 先于王对（王末档）', () => {
+    // 大王对领出盖不过；手里 S5 对（分牌第 9 档）与小王对（王第 10 档）。
+    const lead: Card[] = [cc('J', 16, 200), cc('J', 16, 201)];
+    const hand = [
+      cc('S', 5, 0), cc('S', 5, 1), cc('J', 15, 2), cc('J', 15, 3),
+      ...fillerClubs(12),
+    ]; // 16 张
+    const ctx = secondCtx(cfgS2, lead);
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    checkFollow(r.cards, hand, lead, null, cfgS2);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['S-5-0', 'S-5-1']);
+  });
+
+  it('主牌拖拉机领出：避分补位仍先整对，不拆剩下的对子（合法性）', () => {
+    // 主 ♥ 级 4；P0 领 4 对主拖拉机 H9-H6。P1 只有 H4/D4 拖拉机 + H5 对。
+    const cfgH4: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 4 };
+    const lead: Card[] = [
+      cc('H', 9, 300), cc('H', 9, 301), cc('H', 8, 302), cc('H', 8, 303),
+      cc('H', 7, 304), cc('H', 7, 305), cc('H', 6, 306), cc('H', 6, 307),
+    ];
+    const fillers = [
+      cc('S', 5, 100), cc('S', 6, 101), cc('S', 7, 102), cc('S', 8, 103),
+      cc('S', 9, 104), cc('S', 10, 105), cc('S', 11, 106), cc('S', 12, 107),
+      cc('S', 13, 108), cc('S', 14, 109), cc('D', 5, 110), cc('D', 6, 111),
+      cc('D', 7, 112), cc('D', 8, 113), cc('D', 9, 114), cc('D', 10, 115),
+    ];
+    const hand = [
+      cc('H', 5, 0), cc('H', 5, 1), cc('H', 4, 2), cc('H', 4, 3),
+      cc('D', 4, 4), cc('D', 4, 5), cc('H', 3, 6), cc('H', 12, 7),
+      cc('C', 4, 8), ...fillers,
+    ]; // 25 张
+    const ctx = secondCtx(cfgH4, lead);
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    checkFollow(r.cards, hand, lead, null, cfgH4);
+    expect(r.cards.length).toBe(8);
+    expect(r.cards.filter(c => c.rank === 4).length).toBe(4); // H4/D4 两对
+    expect(r.cards.filter(c => c.suit === 'H' && c.rank === 5).length).toBe(2); // H5 对保留
+  });
 });
 
 // ================================================================

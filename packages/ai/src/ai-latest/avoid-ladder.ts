@@ -41,6 +41,10 @@ export interface AvoidSelectOptions {
   /** Do not break pairs/tractors; only whole units may be consumed. Used by
    *  the fourth-seat no-seize discard path. */
   wholeUnitsOnly?: boolean;
+  /** Pool consists of whole same-suit pair candidates (pair slots). Skips
+   *  off-suit whole-suit dumps and never splits pairs; offline callers pair
+   *  the returned cards back into slots. */
+  pairSlots?: boolean;
 }
 
 interface NtKeys {
@@ -52,6 +56,7 @@ interface LadderState {
   readonly ctx: AIContext;
   readonly suited: boolean;
   readonly wholeUnitsOnly: boolean;
+  readonly pairSlots: boolean;
   readonly visiblePoints: number;
   readonly initialPool: readonly Card[];
   pool: Card[];
@@ -330,7 +335,7 @@ function takeMixedWholeUnits(
 
 function tier12(state: LadderState): void {
   if (state.need <= 0) return;
-  if (state.suited) {
+  if (state.suited && !state.pairSlots) {
     takeWholeSuits(state, 'pureSingles');
     takeWholeSuits(state, 'zeroNoTractor');
   }
@@ -540,6 +545,25 @@ function tier7(state: LadderState): void {
 function tier8(state: LadderState): void {
   if (state.need <= 0) return;
   const ace = aceEff(state.ctx);
+  if (state.pairSlots) {
+    while (state.need >= 2) {
+      const units = unitize(state.pool, state.ctx);
+      const pairs = units
+        .filter(u => u.kind === 'pair'
+          && isTrump(u.card, state.ctx)
+          && !isJokerRank(u.card.rank)
+          && !isPointRank(u.card.rank)
+          && (getEffectiveRank(u.card, state.ctx) >= ace
+            || u.card.rank === state.ctx.level))
+        .sort((a, b) =>
+          (getEffectiveRank(a.card, state.ctx) - getEffectiveRank(b.card, state.ctx))
+          || (suitIndex(a.card.suit) - suitIndex(b.card.suit))
+          || cmpStr(a.card.id, b.card.id));
+      if (pairs.length === 0) break;
+      takeCards(state, pairs[0].cards);
+    }
+    return;
+  }
   while (state.need > 0) {
     const units = unitize(state.pool, state.ctx);
     const singleIds = new Set(
@@ -715,7 +739,8 @@ export function selectAvoid(
   const state: LadderState = {
     ctx,
     suited: ctx.trumpSuit !== null,
-    wholeUnitsOnly: opts.wholeUnitsOnly === true,
+    wholeUnitsOnly: opts.wholeUnitsOnly === true || opts.pairSlots === true,
+    pairSlots: opts.pairSlots === true,
     visiblePoints: opts.visiblePoints ?? 0,
     initialPool: cards,
     pool: cards,

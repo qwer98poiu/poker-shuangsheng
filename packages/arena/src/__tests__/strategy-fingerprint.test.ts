@@ -74,8 +74,9 @@ describe('AI 策略指纹', () => {
     // 2026-12-06 吊主单张 A 以上按有效点数升序后为 179
     // 2026-12-07 新增 0d 整手副牌冒险甩（次顶张 / 纯对 ≥7 / Q 档初始 ≥9）后为 186
     // 2026-12-19 避分选牌统一为十档梯子（分等级牌后置、补全 <=15 避分传播）后为 204
-    expect(statsA.matches.oppLevel).toEqual({ n: 204, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 204, d: 20 });
+    // 2026-12-19 同花色对槽/主牌领出与吊主单张接入统一梯子（open <=15 保持原样）后为 183
+    expect(statsA.matches.oppLevel).toEqual({ n: 183, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 183, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
