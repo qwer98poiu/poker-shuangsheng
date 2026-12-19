@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-19 15:21
+
+### 取消避分梯子第 3 档的庄家方 40 门
+
+**问题**：统一避分梯子第 3 档（副牌单张 5）在庄家方且闲家得分加本墩可见分 ≥ 40 时跳过本档，改为进入后续档位（可能先垫小主牌或主 A/非分级牌）；该门槛会让庄家方在有单张 5 可垫时仍走更贵的避分方式。
+
+**修复**：删除 `tier3` 的 `gate40` 判断，庄家方与闲家共用第 3 档；`visiblePoints` 字段保留在当前梯子但不再参与选牌。同步更新 STRATEGY.md、position-policy 注释与策略指纹（镜像 oppLevel 183 → 185，扣底调用 7 与 client 种子局 140 分/18 墩不变）。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x202612191501`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为跟牌且手牌含副牌单张 5；`--probe-check 600` 假阴性 0、影子校验一致；`--probe-affected-rate 0.15` 推导 `stepAffected=135`、`maxAffected=10395`、`maxDeals=70000`；实际发牌 30000 副（达到 `min-deals` 时正向停止）：
+
+- 受影响发牌 4533 副（15.11%）：A/B/平 = 582/325/3626，p̂=0.5283，**序贯判定显著（zc=3.172，K=77）**，单侧 99% 下界（名义）0.5111。
+- 受影响三元组 5639 个：A/B/平 = 605/342/4692，胜率 0.5233。
+- 得分差均值 +0.362（单侧名义 99% 下界 +0.288，显著）；`adoptable=true`，无 B 显著子场景。
+
+**修改 6 项测试**（ai-unified-avoid.test.ts：修改 3 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1329 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2342 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/avoid-ladder.ts`、`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-unified-avoid.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`
+
 ## 2026-12-19 14:02
 
 ### 取消 70/75 禁分

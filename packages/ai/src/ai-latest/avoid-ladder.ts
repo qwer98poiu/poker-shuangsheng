@@ -9,7 +9,7 @@
  *      with 留门保护; NT: unified NT key)
  *   2  off-suit non-point pairs (suited: mixed with tier 1 under 拆对留大;
  *      NT: same key, 拆对留大)
- *   3  off-suit single 5 (at most one per play; defender 40-point gate)
+ *   3  off-suit single 5 (at most one per play)
  *   4  off-suit no-point tractors (whole maximal segments)
  *   5  trump below-A non-point singles (suited only)
  *   6  trump below-A non-point pairs (suited only)
@@ -35,8 +35,8 @@ import { topRankForSuit } from './drain.js';
 import { breaksPairIn } from './utils.js';
 
 export interface AvoidSelectOptions {
-  /** Visible points in the current trick (lead + current best), for the
-   *  defender 40-point gate on tier 3. Defaults to 0. */
+  /** Visible points in the current trick (lead + current best). Kept for
+   *  caller compatibility; the current ladder does not use it. */
   visiblePoints?: number;
   /** Do not break pairs/tractors; only whole units may be consumed. Used by
    *  the fourth-seat no-seize discard path. */
@@ -395,9 +395,6 @@ function tier12(state: LadderState): void {
 
 function tier3(state: LadderState): void {
   if (state.need <= 0) return;
-  const gate40 = !state.ctx.isAttacker
-    && state.ctx.attackerPoints + state.visiblePoints >= 40;
-  if (gate40) return;
   const units = unitize(state.pool, state.ctx);
   const fives = units.filter(u =>
     u.kind === 'single' && !isTrump(u.card, state.ctx) && u.card.rank === Rank.Five);

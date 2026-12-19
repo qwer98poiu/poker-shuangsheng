@@ -76,8 +76,9 @@ describe('AI 策略指纹', () => {
     // 2026-12-19 避分选牌统一为十档梯子（分等级牌后置、补全 <=15 避分传播）后为 204
     // 2026-12-19 同花色对槽/主牌领出与吊主单张接入统一梯子（open <=15 保持原样）后为 183
     // 2026-12-19 取消 70/75 禁分后仍为 183
-    expect(statsA.matches.oppLevel).toEqual({ n: 183, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 183, d: 20 });
+    // 2026-12-19 取消庄家方 40 门后为 185
+    expect(statsA.matches.oppLevel).toEqual({ n: 185, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 185, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -114,6 +115,7 @@ describe('AI 策略指纹', () => {
     // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后仍为 7
     // 2026-12-19 避分选牌统一为十档梯子后仍为 7
     // 2026-12-19 取消 70/75 禁分后仍为 7
+    // 2026-12-19 取消庄家方 40 门后仍为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
@@ -151,6 +153,7 @@ describe('AI 策略指纹', () => {
     // 2026-11-28 第二家 >15 盖不过目标领出改出干净非分后仍为 110 分 / 18 墩
     // 2026-12-19 避分选牌统一为十档梯子后为 140 分 / 18 墩
     // 2026-12-19 取消 70/75 禁分后仍为 140 分 / 18 墩
+    // 2026-12-19 取消庄家方 40 门后仍为 140 分 / 18 墩
     expect(ev.finalPts - ev.kouDiAdd).toBe(140);
     expect(ev.tricksPlayed).toBe(18);
   });

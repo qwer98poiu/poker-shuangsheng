@@ -432,7 +432,7 @@ export function selectFillers(
   hand: Card[], need: number, ctx: TrumpDeclaration, mode: DiscardMode,
   opts?: {
     allowBreakPair?: boolean;
-    /** 本墩可见分（领出 + 当前最大），供统一避分梯子的庄家方 40 门使用。 */
+    /** 本墩可见分（领出 + 当前最大）；当前统一避分梯子不使用。 */
     visiblePoints?: number;
     /** Full current hand (when `hand` is a subset such as non-lead-suit cards). */
     hand?: readonly Card[];

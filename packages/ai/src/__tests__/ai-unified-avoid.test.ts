@@ -153,10 +153,10 @@ describe('统一避分选牌器 · 优先级 3（副牌单张 5）', () => {
     ]);
   });
 
-  it('庄家方 40 门：attackerPoints + 可见分 >= 40 跳过第 3 档；闲家不跳过', () => {
+  it('庄家方不再跳过第 3 档：attackerPoints + 可见分 >= 40 也取单张 5', () => {
     const h = hand([['H', 5], ['S', 3]]);
     expect(ids(selectAvoid(h, 1, ctxOf(cfgS2, { attackerPoints: 35 }), { visiblePoints: 5 })))
-      .toEqual(['S-3-1']);
+      .toEqual(['H-5-0']);
     expect(ids(selectAvoid(h, 1, ctxOf(cfgS2, { attackerPoints: 30 }), { visiblePoints: 5 })))
       .toEqual(['H-5-0']);
     expect(ids(selectAvoid(h, 1, ctxOf(cfgS2, {
@@ -269,10 +269,8 @@ describe('统一避分选牌器 · 优先级 9（分牌）', () => {
   });
 
   it('同组内副牌先于主牌', () => {
-    const h = hand([['H', 5], ['S', 5]]);
-    // 跳过第 3 档，直接验证第 9 档的副/主排序
-    const ctx = ctxOf(cfgS2, { attackerPoints: 40 });
-    expect(ids(selectAvoid(h, 1, ctx))).toEqual(['H-5-0']);
+    const h = hand([['H', 10], ['S', 10]]);
+    expect(ids(selectAvoid(h, 1, ctxOf(cfgS2)))).toEqual(['H-10-0']);
   });
 
   it('同组同牌别：独立单张先于拆对（主牌单 K 先于主牌对 10，need=1）', () => {
@@ -304,8 +302,7 @@ describe('统一避分选牌器 · 优先级 9（分牌）', () => {
 
   it('多张 5 可用：need=2 取两张单 5', () => {
     const h = hand([['H', 5], ['C', 5]]);
-    const ctx = ctxOf(cfgS2, { attackerPoints: 40 });
-    expect(ids(selectAvoid(h, 2, ctx))).toEqual(['C-5-1', 'H-5-0']);
+    expect(ids(selectAvoid(h, 2, ctxOf(cfgS2)))).toEqual(['C-5-1', 'H-5-0']);
   });
 
   it('同组内副牌 10 先于主牌：副牌 10 先于主牌 10', () => {
