@@ -14,7 +14,7 @@ import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
   visibleTrickPoints, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
-  shouldPreferCleanOnLead, pickDiscards, type DiscardMode,
+  pickDiscards, type DiscardMode,
 } from './position-policy.js';
 import { planAddCards, pickAddTractor } from './add-planner.js';
 import { annotateReason } from './reason.js';
@@ -240,26 +240,18 @@ export function discardNonTrump(
   position: string,
   tmWin: boolean,
   leadCombo?: ComboClass,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const combo = leadCombo || { type: 'single' as const, cards: [], length: leadLen, pairCount: 0, tractors: [], hasTractor: false };
   // 垫牌类别：第二家按手牌数避分；第三/四家队友大加分，否则避分
   const mode: DiscardMode = position === 'second'
-    ? (secondShouldAvoidFollowing(hand, combo, ctx) ? 'avoid' : 'open')
+    ? ((secondShouldAvoidFollowing(hand, combo, ctx) || forceAvoid) ? 'avoid' : 'open')
     : (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx))
       ? ((ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add')
       : 'avoid';
-  const secondThrowAvoid = position === 'second'
-    && !tmWin
-    && combo.type === 'throw'
-    && ctx.ntState !== null
-    && secondCannotTrumpLead(combo, hand, ctx)
-    && fourthCannotTrumpLead(combo, ctx);
   const cards = selectFillers(hand, leadLen, ctx, mode, {
     allowBreakPair: shouldBreakPairForPoints(ctx, combo),
-    preferClean: shouldPreferCleanOnLead(hand, position, combo),
-    // 第二家副牌甩牌、且第二/第四家都不能用主牌盖过（本墩必输）：整对放不下时，
-    // 若下一档只剩「主牌 A 或更大」，允许拆对少送分；其他 avoid 路径保持既有“整对不拆”。
-    breakPairBeforeLastTier: secondThrowAvoid,
+    visiblePoints: visibleTrickPoints(ctx, combo.cards),
   });
   const addPt = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
   // 第四家恒标注：不加分时（avoid）标注避分；第二/三家保持原样。
@@ -281,10 +273,11 @@ export function padWithDiscards(
   tmWin: boolean,
   position: string,
   leadCombo: ComboClass,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   const shouldAvoid = ((position === 'fourth' && !tmWin)
-    || (position === 'second' && !tmWin && isMaxPattern(leadCombo, ctx))
+    || (position === 'second' && !tmWin && (isMaxPattern(leadCombo, ctx) || forceAvoid))
     || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx);
   const need = Math.max(0, leadLen - myTrump.length);
   // 队友大时按加分顺序送分；其余情况按第二家第 5 条 avoid 梯子整对消费，不拆对。
@@ -296,9 +289,7 @@ export function padWithDiscards(
         ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
         : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
     : pickDiscards(nonTrump, need, ctx, 'avoid', {
-      // 被迫出的主牌若含分，换垫副牌也去不掉这墩的分。
-      preferClean: shouldPreferCleanOnLead(hand, position, leadCombo)
-        && !myTrump.some(c => isPointRank(c.rank)),
+      visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
     });
   const cards = [...myTrump, ...fillers].slice(0, leadLen);
   const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');

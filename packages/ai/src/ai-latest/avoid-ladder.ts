@@ -475,7 +475,8 @@ function tier5(state: LadderState): void {
   const units = unitize(state.pool, state.ctx);
   const singles = units
     .filter(u => u.kind === 'single' && isTrump(u.card, state.ctx)
-      && !isPointRank(u.card.rank) && getEffectiveRank(u.card, state.ctx) < ace)
+      && !isPointRank(u.card.rank) && u.card.rank !== state.ctx.level
+      && getEffectiveRank(u.card, state.ctx) < ace)
     .map(u => u.card)
     .sort((a, b) => cardOrder(state, a, b));
   for (const c of singles) {
@@ -490,7 +491,8 @@ function tier6(state: LadderState): void {
   const units = unitize(state.pool, state.ctx);
   const pairs = units
     .filter(u => u.kind === 'pair' && !u.inTractor && isTrump(u.card, state.ctx)
-      && !isPointRank(u.card.rank) && getEffectiveRank(u.card, state.ctx) < ace)
+      && !isPointRank(u.card.rank) && u.card.rank !== state.ctx.level
+      && getEffectiveRank(u.card, state.ctx) < ace)
     .sort((a, b) => cardOrder(state, a.card, b.card));
   while (state.need > 0) {
     const avail = pairs.filter(p => p.cards.every(c => inPool(state, c)));
@@ -512,7 +514,7 @@ function tier7(state: LadderState): void {
   const ace = aceEff(state.ctx);
   const tractors = detectTractors(state.pool, state.ctx)
     .filter(t => t.every(c => isTrump(c, state.ctx) && !isPointRank(c.rank)
-      && getEffectiveRank(c, state.ctx) < ace));
+      && c.rank !== state.ctx.level && getEffectiveRank(c, state.ctx) < ace));
   if (tractors.length === 0) return;
   // 2.4 structure order: long tractors (>2 pairs) before 2-pair; among long,
   // shortest first; then smallest edge pair; SHCD.
@@ -546,7 +548,7 @@ function tier8(state: LadderState): void {
       isTrump(c, state.ctx)
       && !isJokerRank(c.rank)
       && !isPointRank(c.rank)
-      && getEffectiveRank(c, state.ctx) >= ace);
+      && (getEffectiveRank(c, state.ctx) >= ace || c.rank === state.ctx.level));
     if (cands.length === 0) break;
     cands.sort((a, b) => {
       const ea = getEffectiveRank(a, state.ctx);
@@ -572,11 +574,13 @@ function tier9(state: LadderState): void {
     if (candidates.length === 0) break;
     interface Entry {
       unit: Unit;
+      levelPoint: number;
       group: number;
       trumpGroup: number;
       unitClass: number;
       levelFlag: number;
       rankOrder: number;
+      eff: number;
       suit: number;
       id: string;
     }
@@ -585,21 +589,25 @@ function tier9(state: LadderState): void {
       const unitClass = u.kind === 'single' ? 0 : (state.need >= 2 ? 1 : 2);
       return {
         unit: u,
+        levelPoint: c.rank === state.ctx.level ? 1 : 0,
         group: c.rank === Rank.Five ? 0 : 1,
         trumpGroup: isTrump(c, state.ctx) ? 1 : 0,
         unitClass,
         levelFlag: c.rank === state.ctx.level ? 1 : 0,
         rankOrder: c.rank === Rank.Ten ? 0 : c.rank === Rank.King ? 1 : 0,
+        eff: getEffectiveRank(c, state.ctx),
         suit: suitIndex(c.suit),
         id: c.id,
       };
     });
     entries.sort((a, b) =>
-      (a.group - b.group)
+      (a.levelPoint - b.levelPoint)
+      || (a.group - b.group)
       || (a.trumpGroup - b.trumpGroup)
       || (a.unitClass - b.unitClass)
       || (a.levelFlag - b.levelFlag)
       || (a.rankOrder - b.rankOrder)
+      || (a.eff - b.eff)
       || (a.suit - b.suit)
       || cmpStr(a.id, b.id));
     let taken = false;

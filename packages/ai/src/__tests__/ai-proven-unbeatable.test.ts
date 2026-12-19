@@ -193,8 +193,8 @@ describe('second seat avoids points on a proven-unbeatable opponent lead', () =>
   it('probe C: big-joker trump throw -> avoid mode', () => {
     const lead = [bj(), c('H', 12), c('H', 11)];
     const hand = [c('H', 5), c('H', 6), c('H', 9), c('H', 13), c('S', 4)];
-    // 避分梯子把主级牌（♥5）归入「A/级牌/王」末档，先垫普通分牌 ♥K。
-    const expected = [c('H', 6), c('H', 9), c('H', 13)];
+    // 第 9 档排除分等级牌后，非常主分牌 ♥K 先于常主 ♥5。
+    const expected = [c('H', 13), c('H', 6), c('H', 9)];
     const ctx = ctxOf({ cfg: cfgH5, myIndex: 1, lead });
     const r = follow(hand, lead, Suit.Hearts, ctx);
     expect(label(r.cards)).toEqual(label(expected));

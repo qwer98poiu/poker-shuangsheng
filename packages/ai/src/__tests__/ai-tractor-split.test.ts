@@ -302,7 +302,7 @@ describe('拆拖拉机：第二家手牌数分档', () => {
     expect(r.cards.map(c => c.id).sort()).toEqual(['H-6-0', 'H-6-1']);
   });
 
-  it('<=15 张：分/非分一视同仁，结构内取最小边缘 5', () => {
+  it('<=15 张：避分触发后拆非分边缘 6（不拆 5 分对）', () => {
     const hand = [
       cc('H', 6, 0), cc('H', 6, 1), cc('H', 5, 2), cc('H', 5, 3),
       ...fillerClubs(10),
@@ -310,7 +310,7 @@ describe('拆拖拉机：第二家手牌数分档', () => {
     const ctx = second(cfg2, lead);
     const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
     checkFollow(r.cards, hand, lead, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['H-5-2', 'H-5-3']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-6-0', 'H-6-1']);
   });
 
   it('<=15 张：长拖优先于 2 对，取长拖最小边缘 7', () => {

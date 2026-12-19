@@ -583,9 +583,9 @@ describe('AI follow play compliance', () => {
       expect(r.reason).toContain('盖不过');
     });
 
-    it('third position, only point singles: avoids points before preserving a non-point pair', () => {
-      // 盖不过且没有非分单张：非分对（H2/H3）排在分单（H5）之前——
-      // 拆 H2H2 出 H2，不在必输墩送 5 分（第二家第 5 条）。
+    it('third position, only point singles: unified ladder takes the single 5 before breaking the tractor', () => {
+      // 统一避分梯子：第 3 档副牌单张 5 先于第 4 档整段无分拖拉机（H2H2H3H3 为拖拉机，
+      // 整段放不下 need=1），出单张 ♥5。
       const cfg: TrumpDeclaration = { declarerIndex: 1, trumpSuit: Suit.Spades, level: 7 };
       const lead = [c('H', 10, 200)]; // 队友领 ♥10
       const second = [c('H', 14, 201)]; // 对手 ♥A，第三家盖不过
@@ -608,9 +608,9 @@ describe('AI follow play compliance', () => {
       };
       const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
       checkFollow(r.cards, hand, lead, Suit.Hearts, cfg);
-      expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['H2']);
+      expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['H5']);
       expect(r.reason).toContain('同花色出小');
-      expect(r.reason).toContain('盖不过');
+      expect(r.reason).toContain('少加分');
     });
 
     it('void in trump, single lead: plays non-point single, not a pair member', () => {
@@ -4373,7 +4373,7 @@ describe('NT 第三家甩副牌：第四家毙不了则垫分不毙', () => {
       const c = bctx(5, false, secondPlays(false), p3State({ 'H-5': 2, 'S-5': 1 }, 3));
       const r = aiFollowPlay(hand, leadNP, 'C', c);
       checkFollow(r.cards, hand, leadNP, 'C', cfgNT);
-      expect(r.cards.map(x => x.id)).toEqual(['H-2-0', 'S-2-0', 'D-4-0']);
+      expect(r.cards.map(x => x.id)).toEqual(['S-2-0', 'H-2-0', 'D-4-0']);
       expect(r.cards.some(trumpAt(5))).toBe(false);
       expect(r.reason).toBe('垫牌（无分墩，不毙）');
     });

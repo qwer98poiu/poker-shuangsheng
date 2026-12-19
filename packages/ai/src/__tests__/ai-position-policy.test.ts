@@ -32,60 +32,55 @@ function orderOf(sorted: Card[], hand: Card[]): string[] {
   return sorted.map(card => `${card.suit}${card.rank}`);
 }
 
-describe('sortDiscards avoid（第二家原则5）', () => {
-  it('类别顺序：副非分单 < 副非分对 < 主A下非分单 < 副分单 < 副分对 < 主A下分单 < 主A下非分对 < 主A下分对 < 主A或更大', () => {
+describe('sortDiscards avoid（统一避分梯子）', () => {
+  it('副非分单 < 副非分对 < 主A下非分单 < 主牌A/级牌 < 5 组 < 10/K 组', () => {
     const hand = [
       c('H', 10, 1),            // 副分单 10
       c('D', 13, 2),            // 副分单 K
       c('S', 3, 3),             // 主A下非分单（主花色 ♠）
-      c('S', 5, 4),             // 主A下分单（5 不是级牌）
+      c('S', 5, 4),             // 主牌单 5（分牌）
       c('H', 8, 5), c('H', 8, 6),     // 副非分对
       c('D', 5, 7), c('D', 5, 8),     // 副分对
       c('C', 3, 9),             // 副非分单
       c('S', 12, 10), c('S', 12, 11), // 主A下非分对（Q）
-      c('S', 10, 12), c('S', 10, 13), // 主A下分对（主10对）
-      c('S', 14, 14),           // 主牌A（A或更大）
+      c('S', 10, 12), c('S', 10, 13), // 主牌分对 10
+      c('S', 14, 14),           // 主牌A
     ];
     const sorted = sortDiscards(hand, cfg2, 'avoid');
     const order = orderOf(sorted, hand);
     const idx = (s: string) => order.indexOf(s);
     expect(order.length).toBe(hand.length);
-    // 副非分单（C3）最先
-    expect(order[0]).toBe('C3');
-    // 副非分对（H8H8）在副非分单之后、主牌之前
     expect(idx('C3')).toBeLessThan(idx('H8'));
     expect(idx('H8')).toBeLessThan(idx('S3'));
-    // 副分单（H10/DK）在副非分对之后、副分对之前
-    expect(idx('H8')).toBeLessThan(idx('H10'));
-    expect(idx('D13')).toBeLessThan(idx('D5'));
-    // 主A下分单（S5）在副分单之后、主A下非分对之前
-    expect(idx('H10')).toBeLessThan(idx('S5'));
-    expect(idx('S5')).toBeLessThan(idx('S12'));
-    // 主A下非分对（S12S12）在主A下分对（S10S10）之前
-    expect(idx('S12')).toBeLessThan(idx('S10'));
-    // 主牌A 最后
-    expect(idx('S14')).toBeGreaterThan(idx('S10'));
+    expect(idx('S3')).toBeLessThan(idx('S12'));
+    expect(idx('S12')).toBeLessThan(idx('S14'));
+    expect(idx('S14')).toBeLessThan(idx('D5'));
+    // 5 组先于 10/K 组；同组内副牌先于主牌
+    expect(idx('D5')).toBeLessThan(idx('H10'));
+    expect(idx('H10')).toBeLessThan(idx('D13'));
+    expect(idx('D13')).toBeLessThan(idx('S10'));
+    expect(idx('S5')).toBeLessThan(idx('H10'));
   });
 
-  it('级牌分单张（分数为等级时）不属"主A下分单"，归入"主A或更大"末类', () => {
+  it('分等级牌归第 9 档，在非分类级牌之后', () => {
     const hand = [
-      c('S', 2, 1),   // 级牌分（打2，主花色级牌）
-      c('S', 5, 2),   // 主A下分单（非级牌）
-      c('C', 3, 3),   // 副非分单
+      c('S', 2, 1),   // 主级牌 2（非分）→ 第 8 档
+      c('S', 5, 2),   // 主牌 5（分牌）→ 第 9 档
+      c('C', 3, 3),   // 副非分单 → 第 1 档
     ];
     const sorted = sortDiscards(hand, cfg2, 'avoid');
     const order = orderOf(sorted, hand);
-    expect(order.indexOf('S2')).toBeGreaterThan(order.indexOf('S5'));
-    expect(order[order.length - 1]).toBe('S2');
+    expect(order.indexOf('C3')).toBeLessThan(order.indexOf('S2'));
+    expect(order.indexOf('S2')).toBeLessThan(order.indexOf('S5'));
   });
 
-  it('副牌级牌分（主花色外的级牌）同样归末类', () => {
+  it('副牌级牌分归入第 9 档 5 组，在非分副牌之后', () => {
     const hand = [
-      c('D', 2, 1),   // 副牌级牌分（打2，♠ 主）
-      c('D', 3, 2),   // 副非分单
+      c('D', 2, 1),   // 副牌级牌（打2，非分）→ 第 8 档
+      c('D', 3, 2),   // 副非分单 → 第 1 档
     ];
     const sorted = sortDiscards(hand, cfg2, 'avoid');
-    expect(orderOf(sorted, hand)[orderOf(sorted, hand).length - 1]).toBe('D2');
+    expect(orderOf(sorted, hand)).toEqual(['D3', 'D2']);
   });
 });
 
@@ -299,8 +294,8 @@ describe('sortDiscards full（第三家原则7）', () => {
   });
 });
 
-describe('sortDiscards forbid（第三家原则9）', () => {
-  it('类别顺序：非分副 < 非分主 < 副5 < 主5 < 副10 < 副K < 主10/K', () => {
+describe('sortDiscards forbid（由统一避分梯子替代）', () => {
+  it('与 avoid 使用同一梯子：非分副 < 非分主 < 5 组 < 10/K 组', () => {
     const hand = [
       c('H', 10, 1),            // 副10
       c('H', 13, 2),            // 副K
@@ -315,19 +310,20 @@ describe('sortDiscards forbid（第三家原则9）', () => {
     const order = orderOf(sorted, hand);
     const idx = (s: string) => order.indexOf(s);
     expect(order[0]).toBe('C3');
-    expect(idx('C3')).toBeLessThan(idx('S3'));
-    expect(idx('S3')).toBeLessThan(idx('C5'));
-    expect(idx('C5')).toBeLessThan(idx('S5'));
+    // 统一梯子：副 5（第 3 档）先于主 A 以下非分单张（第 5 档）
+    expect(idx('C3')).toBeLessThan(idx('C5'));
+    expect(idx('C5')).toBeLessThan(idx('S3'));
+    expect(idx('S3')).toBeLessThan(idx('S5'));
     expect(idx('S5')).toBeLessThan(idx('H10'));
     expect(idx('H10')).toBeLessThan(idx('H13'));
     expect(idx('H13')).toBeLessThan(idx('S10'));
     expect(idx('S10')).toBeLessThan(idx('S13'));
   });
 
-  it('主10/K 类内谁小谁优先（打10时主K 先于主10 级牌）', () => {
+  it('同组同牌别非常主先于常主（打10时主K 先于主10 级牌）', () => {
     const hand = [
       c('S', 10, 1),            // 主10（级牌，打10）
-      c('S', 13, 2),            // 主K
+      c('S', 13, 2),            // 主K（非常主）
     ];
     const sorted = sortDiscards(hand, cfg10, 'forbid');
     const order = orderOf(sorted, hand);
@@ -355,20 +351,20 @@ describe('pickDiscards 整对与拆对', () => {
     expect(picked.map(x => x.rank).sort((a, b) => a - b)).toEqual([3, 10]);
   });
 
-  it('对单元放不下且后面只剩「主牌 A 或更大」时拆对，不用末档主牌', () => {
+  it('NT 分等级牌归第 9 档：5 组优先，不落到级牌 10', () => {
     const cfgNT10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: null, level: 10 };
     const hand = [
-      c('H', 10, 1),                    // 级牌（无主下是主牌分），末档
+      c('H', 10, 1),                    // 级牌（无主下是主牌分）
       c('H', 13, 2),                    // 副分单 K
       c('H', 8, 3), c('H', 12, 4),      // 副非分单
       c('C', 5, 5), c('C', 3, 6), c('C', 6, 7), c('C', 4, 8), c('C', 9, 9),
       c('H', 5, 10), c('H', 5, 11),     // 副分对 5
     ];
-    const picked = pickDiscards(hand, 9, cfgNT10, 'avoid', { breakPairBeforeLastTier: true });
+    const picked = pickDiscards(hand, 9, cfgNT10, 'avoid');
     expect(picked.length).toBe(9);
     expect(picked.some(x => x.suit === 'H' && x.rank === 5)).toBe(true);
     expect(picked.some(x => x.suit === 'H' && x.rank === 10)).toBe(false);
-    expect(picked.reduce((s, x) => s + (x.rank === 5 ? 5 : (x.rank === 10 || x.rank === 13 ? 10 : 0)), 0)).toBe(20);
+    expect(picked.reduce((s, x) => s + (x.rank === 5 ? 5 : (x.rank === 10 || x.rank === 13 ? 10 : 0)), 0)).toBe(15);
   });
 });
 

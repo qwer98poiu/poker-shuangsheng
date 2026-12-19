@@ -219,6 +219,12 @@ describe('统一避分选牌器 · 优先级 5-7（主牌 A 以下，仅限有�
     expect(ids(selectAvoid(h, 1, ctxOf(cfgS2)))).toEqual(['S-14-0']);
   });
 
+  it('主牌 A 为等级时，副级牌 A 归第 8 档而非 A 以下', () => {
+    const cfgHA: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 14 };
+    const h = hand([['H', 3], ['H', 4], ['H', 4], ['S', 14]]);
+    expect(ids(selectAvoid(h, 3, ctxOf(cfgHA)))).toEqual(['H-3-0', 'H-4-1', 'H-4-2']);
+  });
+
   it('无主局跳过 5-7 档：非分级牌归第 8 档，在分数牌之前', () => {
     const h = hand([['S', 2], ['H', 10]]);
     expect(ids(selectAvoid(h, 1, ctxOf(cfgNT2)))).toEqual(['S-2-0']);
@@ -285,6 +291,15 @@ describe('统一避分选牌器 · 优先级 9（分牌）', () => {
   it('副牌 5 对 vs 副牌单 10 且 need=1 → 5 组先，拆 5 对出一张', () => {
     const h = hand([['H', 5], ['H', 5], ['D', 10]]);
     expect(ids(selectAvoid(h, 1, ctxOf(cfgS2)))).toEqual(['H-5-0']);
+  });
+
+  it('分等级牌后置：非级牌分牌先于牌面为 5/10/K 的级牌', () => {
+    const cfgH5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 5 };
+    const h1 = hand([['H', 5], ['H', 13]]);
+    expect(ids(selectAvoid(h1, 1, ctxOf(cfgH5)))).toEqual(['H-13-1']);
+    // 副牌 10 先于常主 5：分等级牌不再占据 5 组优先
+    const h2 = hand([['S', 10], ['H', 5]]);
+    expect(ids(selectAvoid(h2, 1, ctxOf(cfgH5)))).toEqual(['S-10-0']);
   });
 
   it('多张 5 可用：need=2 取两张单 5', () => {

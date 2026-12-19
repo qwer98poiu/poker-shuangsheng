@@ -9,9 +9,10 @@ import { findAllPairs, detectTractors } from '../pattern/index.js';
 import { compareTwo, matchPattern } from '../comparing/index.js';
 import type { AIContext } from './types.js';
 import {
-  canBeat, maxCardT, discardSort, pickLowestAvoid,
+  canBeat, maxCardT, discardSort,
   levelSingleTiebreak, sortPreferLevelSingle,
 } from './utils.js';
+import { selectAvoid } from './avoid-ladder.js';
 import { isOnlyLegalPlay } from '../following/index.js';
 import { findThrowableOffSuitCombos } from './throw-detector.js';
 import { annotateReason } from './reason.js';
@@ -24,7 +25,7 @@ import {
 } from './helpers.js';
 import {
   hasStrongFollowUp, visibleTrickPoints, leadHasPoints, defense80,
-  pickDiscards, secondShouldAvoid, shouldPreferCleanOnLead, minEff, maxEff,
+  pickDiscards, secondShouldAvoid, minEff, maxEff,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
 import { planAddCards, planAddTrump } from './add-planner.js';
@@ -176,6 +177,7 @@ export function followTrumpLead(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const leadLen = leadCards.length;
   const myTrump = hand.filter(c => isTrump(c, ctx));
@@ -199,7 +201,7 @@ export function followTrumpLead(
 
   // NT special handling for trump follow
   if (ctx.trumpSuit === null && ctx.ntState) {
-    return followNTTrumpLead(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin);
+    return followNTTrumpLead(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin, forceAvoid);
   }
 
   // Use bestSoFar's max rank (not leadMax) — someone may have already beaten the lead.
@@ -236,7 +238,9 @@ export function followTrumpLead(
         if (handAvoid) {
           chosen = pickLosingTrumpSingle(myTrump, ctx);
         } else if (provenAvoid && ctx.trumpSuit === null) {
-          chosen = pickDiscards(myTrump, 1, ctx, 'avoid')[0] ?? myTrump[0];
+          chosen = pickDiscards(myTrump, 1, ctx, 'avoid', {
+            visiblePoints: visibleTrickPoints(ctx, leadCards),
+          })[0] ?? myTrump[0];
         } else if (provenAvoid) {
           chosen = pickLosingTrumpSingle(myTrump, ctx);
         } else {
@@ -412,8 +416,11 @@ export function followTrumpLead(
       const picked = planAddCards(nonTrump, 1, ctx, { hand, padMode: true });
       forced = picked.length > 0 ? picked : [hand[0]];
     } else {
-      // 必输墩垫副牌：非分单张优先、不拆对（第二家第 2/5 条）
-      forced = [pickLowestAvoid(nonTrump.length > 0 ? nonTrump : hand, ctx)];
+      // 必输墩垫副牌：统一避分梯子
+      const pool = nonTrump.length > 0 ? nonTrump : hand;
+      forced = [selectAvoid(pool, 1, ctx, {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      })[0] ?? pool[0]];
     }
     const reason = annotateReason('垫牌', forced, [], [],
       leadCombo, leadLen, ctx, position, tmWin, false, 'none');
@@ -422,11 +429,11 @@ export function followTrumpLead(
 
   // Multi-card trump lead - match pattern
   if (myTrump.length >= leadLen) {
-    return matchTrumpPattern(hand, myTrump, leadCards, leadCombo, leadLen, ctx, position, tmWin);
+    return matchTrumpPattern(hand, myTrump, leadCards, leadCombo, leadLen, ctx, position, tmWin, forceAvoid);
   }
 
   // Not enough trump - pad with discards
-  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }
 
 /** 对子总分（10/K=10 分、5=5 分；级牌为 5/10/K 时同样按分牌计）。 */
@@ -638,6 +645,7 @@ export function matchTrumpPattern(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   // 第三家第5条：领出（队友）更大时，只有手里有拖拉机或可甩副牌才盖过抢权；
   // 无强牌不盖（出最小）。第二家大时能盖就盖。
@@ -648,7 +656,7 @@ export function matchTrumpPattern(
     const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     const shouldAvoidT = !addPoints
       && ((position === 'fourth' && !tmWin)
-        || (position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx))
+        || (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
         || (position === 'third' && !tmWin));
     const myTractors = detectTractors(myTrump, ctx);
     if (myTractors.length > 0) {
@@ -809,7 +817,7 @@ export function matchTrumpPattern(
       // 第四家盖不过时避分。加分时先垫分牌，非分牌取最小（不拆对）。
       const avoidRest = !addPt
         && ((position === 'fourth' && !tmWin)
-          || (position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx))
+          || (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
           || (position === 'third' && !tmWin));
       if (addPt) {
         const need = leadLen - chosen.length;
@@ -853,8 +861,11 @@ export function matchTrumpPattern(
   let cards2: Card[];
   let intent2: 'add' | 'avoid' | 'none' = 'none';
   if (position === 'second') {
-    cards2 = pickDiscards(myTrump, leadLen, ctx, secondShouldAvoidFollowing(hand, leadCombo, ctx) ? 'avoid' : 'open');
-    intent2 = secondShouldAvoidFollowing(hand, leadCombo, ctx) ? 'avoid' : 'none';
+    const avoid2 = secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid;
+    cards2 = pickDiscards(myTrump, leadLen, ctx, avoid2 ? 'avoid' : 'open', {
+      visiblePoints: visibleTrickPoints(ctx, leadCards),
+    });
+    intent2 = avoid2 ? 'avoid' : 'none';
   } else if (position === 'third') {
     cards2 = planAddTrump(myTrump, leadLen, ctx);
     intent2 = 'add';
@@ -984,9 +995,10 @@ export function trumpKill(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
-  opts?: { killMode?: KillMode },
+  opts?: { killMode?: KillMode; forceAvoid?: boolean },
 ): { cards: Card[]; reason: string } {
   const killMode = opts?.killMode ?? 'auto';
+  const forceAvoid = opts?.forceAvoid === true;
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   // 第四家身后无人可盖毙，加分安全：毙牌/盖毙优先选分牌；第二/三家保持最小
   const isFourth = position === 'fourth';
@@ -1037,7 +1049,7 @@ export function trumpKill(
         return { cards: picked, reason };
       }
     }
-    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
   }
 
   if (leadCombo.pairCount > 0) {
@@ -1104,7 +1116,7 @@ export function trumpKill(
         }
       }
       if (!canTrumpKillBeat(chosen, leadCards, ctx)) {
-        return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+        return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
       }
       if (chosen.length === leadLen) {
         const reason = killReason(chosen, overkill ? '盖毙' : '用主牌毙');
@@ -1120,9 +1132,9 @@ export function trumpKill(
         const reason = killReason(result, overkill ? '盖毙' : '用主牌毙');
         return { cards: result, reason };
       }
-      return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+      return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
     }
-    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
   }
 
   // Pure singles
@@ -1219,7 +1231,7 @@ export function trumpKill(
     const reason = killReason(kill, overkill ? '盖毙' : '用主牌毙');
     return { cards: kill, reason };
   }
-  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
 }
 
 // ---- Follow trump throw ----
@@ -1232,6 +1244,7 @@ export function followTrumpThrow(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const trump = hand.filter(c => isTrump(c, ctx));
   if (trump.length >= leadLen) {
@@ -1240,9 +1253,9 @@ export function followTrumpThrow(
     let cards: Card[];
     let intent: 'add' | 'avoid' | 'none' = 'none';
     if (position === 'second') {
-      const avoid = secondShouldAvoidFollowing(hand, leadCombo, ctx);
+      const avoid = secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid;
       cards = pickDiscards(trump, leadLen, ctx, avoid ? 'avoid' : 'open', {
-        preferClean: shouldPreferCleanOnLead(hand, position, leadCombo),
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
       });
       intent = avoid ? 'avoid' : 'none';
     } else if (position === 'third') {
@@ -1250,7 +1263,9 @@ export function followTrumpThrow(
       intent = 'add';
     } else if (position === 'fourth') {
       cards = tmWin ? planAddTrump(trump, leadLen, ctx)
-        : pickDiscards(trump, leadLen, ctx, 'avoid');
+        : pickDiscards(trump, leadLen, ctx, 'avoid', {
+          visiblePoints: visibleTrickPoints(ctx, leadCards),
+        });
       intent = tmWin ? 'add' : 'avoid';
     } else {
       trump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
@@ -1260,7 +1275,7 @@ export function followTrumpThrow(
       leadCombo, leadLen, ctx, position, tmWin, false, intent);
     return { cards, reason };
   }
-  return padWithDiscards(hand, trump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, trump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }
 
 // ---- NT trump follow ----
@@ -1273,6 +1288,7 @@ export function followNTTrumpLead(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const myTrump = hand.filter(c => isTrump(c, ctx));
   const bs = ctx.bestSoFar;
@@ -1357,7 +1373,9 @@ export function followNTTrumpLead(
       } else if (shouldAvoid && secondProvenAvoid && !secondMaxAvoid) {
         // “已证明不可盖”是唯一避分理由：按无主规范 avoid 阶梯
         // （主牌末档、级牌先于小王/大王）。
-        cards = pickDiscards(myTrump, 1, ctx, 'avoid');
+        cards = pickDiscards(myTrump, 1, ctx, 'avoid', {
+          visiblePoints: visibleTrickPoints(ctx, leadCards),
+        });
       } else if (shouldAvoid) {
         myTrump.sort(discardSort(false, ctx, myTrump, ctx));
         cards = [myTrump[0]];
@@ -1420,5 +1438,5 @@ export function followNTTrumpLead(
     return { cards, reason };
   }
 
-  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }

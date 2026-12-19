@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-19 11:13
+
+### 避分选牌统一接入十档梯子
+
+**问题**：避分选牌仍分散在旧实现里：`catOf('avoid')`/`forbid` 九档、`pickDiscards` 贪心、干净替代（`pickCleanFollow`/`pickCleanSameSuitFollow`/`preferCleanLowHand` 整手替换）、R4 `breakPairBeforeLastTier` 开关与 `pickLowestAvoid` 各说各话；同一避分场景在不同路径给出不一致的选牌。
+
+**修复**：把统一纯函数 `selectAvoid` 接入避分选牌路径：`discardNonTrump`/`padWithDiscards`（mode avoid）、`followOffSuitSingle`/`followOffSuitMulti`/`followOffSuitThrow` 的避分与补位选牌、`pickDiscards`/`selectFillers`/`sortDiscards` 的 avoid/forbid、`pickNoSeizeDiscards`（保留可垫池限制与副分上限，整单位消费）以及 0a/0b 的 `wantAdd=false` 垫牌。触发条件与合法性判断保持不变：第二家 ≤15 张、盖不过目标领出且原选择含分时用 `forceAvoid` 重跑同一路径并改走统一梯子（替代旧干净整手替换），`forceAvoid` 同步传入 `trumpKill` 兜底的 `discardNonTrump` 与第二家避分对槽（非分对优先）。梯子修订：第 9 档排除分等级牌，牌面为 5/10/K 的级牌单列后置到普通分牌之后（不参与 5 组优先），档内平局键补有效点数；非分级牌统一归第 8 档（含级牌为 A 时的副级牌 A），第 5–7 档排除级牌。退役旧 `catOf('avoid'/'forbid')` 分支、`unitCompare` avoid 排序、`pickDiscards` avoid 贪心、`pickCleanDiscards`/`pickCleanSameSuitFollow`/`pickCleanFollow`/`preferCleanLowHand`、`breakPairBeforeLastTier` 与 `pickLowestAvoid`；禁分排序与不抢无分墩排序同改走梯子。主牌专用吊主梯子留待后续接入。同步更新 STRATEGY.md 2.1–2.5、README 中英现行刻度待重测与策略指纹（镜像 oppLevel 186 → 204，client 种子局 110 → 140 分，扣底调用仍为 7）。
+
+**验证（发牌竞技场，全场景）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x202612191012`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 18000 副：
+
+- 发牌 A/B/平 = 3537/3133/11330（改判 6670 副，37.1%），p̂=0.5112，**序贯判定显著（zc=2.955，K=19）**，单侧 99% 下界（名义）0.5026。
+- 得分差均值 +0.183（单侧名义 99% 下界 +0.112，显著）。
+
+**新增 2 项测试、修改 19 项测试**（ai-unified-avoid.test.ts：新增 2 项；ai-follow.test.ts：修改 2 项；ai-position-follow.test.ts：修改 7 项；ai-position-policy.test.ts：修改 6 项；ai-proven-unbeatable.test.ts：修改 1 项；ai-tractor-split.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 2 项），引擎 291 项 + ai 1325 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2338 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/avoid-ladder.ts`、`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/utils.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/ai/src/__tests__/ai-position-policy.test.ts`、`packages/ai/src/__tests__/ai-proven-unbeatable.test.ts`、`packages/ai/src/__tests__/ai-tractor-split.test.ts`、`packages/ai/src/__tests__/ai-unified-avoid.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-19 09:56
 
 ### 新增统一避分选牌器纯函数与分档测试

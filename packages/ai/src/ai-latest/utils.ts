@@ -165,25 +165,8 @@ export function sortPreferLevelSingle(cards: Card[], config: TrumpDeclaration): 
 }
 
 /**
- * 盖不过 / 必输墩垫一张：按第二家第 5 条 avoid 梯子取最小——
- * 非分单 > 非分对 > 分单 > 分对；同档内优先不拆对，再取有效点数最小。
- * 第三家、第四家与缺主垫副共用。
+ * 盖不过 / 必输墩垫牌已统一由 `avoid-ladder.ts` 的 `selectAvoid` 选牌。
  */
-export function pickLowestAvoid(cards: Card[], ctx: TrumpDeclaration): Card {
-  const weight = (c: Card): number[] => [
-    isPointRank(c.rank) ? 1 : 0,
-    breaksPairIn(cards, c) ? 1 : 0,
-    getEffectiveRank(c, ctx),
-  ];
-  return cards.reduce((a, b) => {
-    const wa = weight(a);
-    const wb = weight(b);
-    for (let i = 0; i < wa.length; i++) {
-      if (wa[i] !== wb[i]) return wa[i] < wb[i] ? a : b;
-    }
-    return a;
-  });
-}
 
 // ---- Sort helpers ----
 
