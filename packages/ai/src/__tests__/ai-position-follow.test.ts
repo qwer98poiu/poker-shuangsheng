@@ -993,10 +993,10 @@ describe('第三家：甩牌领出', () => {
   });
 });
 
-describe('第三家：庄家方 70/75 禁分', () => {
-  it('闲家得分 + 已出分 = 75 → 不能加分（非分副牌先垫）', () => {
+describe('第三家：取消庄家方 70/75 禁分', () => {
+  it('闲家得分 + 已出分 = 75 → 仍加 10 分', () => {
     // P0 领出 ♥-A（顶张，领出大）。闲家得分 70 + 已出分 5（第二家出 ♥-5）= 75。
-    // 庄家方 P2 有 ♥10(分)、♥3 → 禁分 → 出 ♥3。
+    // 取消禁分后庄家方 P2 有 ♥10(分)、♥3 → 按加分选 ♥10。
     const lead: Card[] = [cc('H', 14, 200)];
     const hand = [cc('H', 10, 0), cc('H', 3, 1)];
     const ctx = thirdCtx(cfgS2, lead, {
@@ -1004,8 +1004,8 @@ describe('第三家：庄家方 70/75 禁分', () => {
     });
     const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
     checkFollow(r.cards, hand, lead, 'H', cfgS2);
-    expect(r.cards[0].rank).toBe(3); // 非分，不加分
-    expect(r.reason).toContain('不加分');
+    expect(r.cards[0].rank).toBe(10);
+    expect(r.reason).toContain('加分');
   });
 });
 

@@ -159,7 +159,7 @@ function followOffSuitSingle(
 
     if (tmWin && (leadIsTop || teammateLeadIsTopByHand(leadCombo, hand, ctx))) {
       // 第1条：领出顶张单张（或仅凭自己手牌即可证为本门顶张）、第二家没毙 →
-      // 优先加副牌分（不拆对），没分出最小副牌；庄家方 70/75 禁分等不可加分时出最小副牌
+      // 优先加副牌分（不拆对），没分出最小副牌；不可加分时走统一避分梯子
       const addOk = canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx);
       const trickPts = visibleTrickPoints(ctx, leadCombo.cards);
       const cards = addOk
@@ -202,7 +202,7 @@ function followOffSuitSingle(
   }
 
   if (tmWin) {
-    // 队友大但禁分（70/75 等）→ 不加分标注（第四家）；走统一避分梯子
+    // 队友大但不可加分 → 不加分标注（第四家）；走统一避分梯子
     const cards = selectAvoid(leadSuitCards, 1, ctx, { visiblePoints: trickPts });
     const intent = position === 'fourth' ? 'avoid' : 'none';
     const reason = annotateReason('同花色出小', cards, leadSuitCards, trumpCards,

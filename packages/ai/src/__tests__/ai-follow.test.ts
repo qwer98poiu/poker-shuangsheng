@@ -3613,7 +3613,7 @@ describe('attacker cannot cross 40 without winning the trick', () => {
 // canAddPoints: third+tmWin+A(max)→true → dump points → D-10.
 // 75+10=85≥80 → attacker scores! Should discard H-3 instead.
 describe('declarer avoids pushing attacker to 80', () => {
-  it('void third+tmWin+75pts: discards non-point trump instead of adding 10', () => {
+  it('void third+tmWin+75pts: adds 10 points after 70/75 ban removal', () => {
     const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 5 };
     function cc(s: CardSuit, r: number, i: number): Card { return createCard(s, r, i); }
     const lead: Card[] = [cc('S', 14, 200)]; // S-A (max off-suit)
@@ -3637,8 +3637,8 @@ describe('declarer avoids pushing attacker to 80', () => {
     const r = aiFollowPlay(hand, lead, Suit.Spades, ctx);
     checkFollow(r.cards, hand, lead, 'S', cfg);
     expect(r.cards.length).toBe(1);
-    // Should NOT add D-10 (pushes attacker to 85≥80); discard H-3 instead
-    expect(r.cards[0].suit).toBe('H');
+    // 取消 70/75 禁分后，队友已大时按加分选牌出 D-10
+    expect(r.cards[0].id).toBe('D-10-0');
   });
 });
 
@@ -4313,11 +4313,11 @@ describe('NT 第三家甩副牌：第四家毙不了则垫分不毙', () => {
     expect(r.reason).toContain('用主牌毙');
   });
 
-  it('禁分档（闲家 60 + 本墩 10 = 70）→ 照常毙，不放开加分', () => {
+  it('闲家 60 + 本墩 10 = 70 → 取消禁分后仍按加分垫分', () => {
     const r = aiFollowPlay(hand, lead, 'C', ctx(p3State({}), 60));
     checkFollow(r.cards, hand, lead, 'C', cfgNT);
-    expect(r.cards.every(isTrumpCard)).toBe(true);
-    expect(r.reason).toContain('用主牌毙');
+    expect(r.cards.map(x => x.id)).toEqual(['H-10-0', 'H-13-0', 'H-5-0']);
+    expect(r.reason).toContain('加分');
   });
 
   it('甩牌含对、第四家主牌全是单张（牌型凑不出）→ 垫分', () => {

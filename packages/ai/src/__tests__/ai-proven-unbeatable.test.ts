@@ -272,15 +272,15 @@ describe('third seat adds on a proven-unbeatable teammate lead', () => {
     expect(r.reason).toContain('加分');
   });
 
-  it('releases the 70/75 add-points ban for a proven-unbeatable teammate lead', () => {
+  it('adds points at 75 after the 70/75 ban removal (proven-unbeatable lead)', () => {
     const lead = [bj()];
     const hand = [c('H', 10), c('H', 12), c('H', 7)];
     const ctx = ctxOf({
       cfg: cfgH5, myIndex: 2, lead, attackerPoints: 75, isAttacker: false,
     });
     const combo = classify(lead, cfgH5);
-    // 庄家方、闲家已 75 分：旧口径禁分；已证明不可盖时放行。
-    expect(canAddPoints(true, 'third', combo, ctx)).toBe(false);
+    // 庄家方、闲家已 75 分：取消 70/75 禁分后，已证明不可盖的领出照常加分。
+    expect(canAddPoints(true, 'third', combo, ctx)).toBe(true);
     expect(canAddPointsWithProvenUnbeatable(true, 'third', combo, ctx)).toBe(true);
     expect(follow(hand, lead, SpecialSuit.Joker, ctx).cards[0].rank).toBe(Rank.Ten);
   });

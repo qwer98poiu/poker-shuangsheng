@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-19 14:02
+
+### 取消 70/75 禁分
+
+**问题**：庄家方（`!isAttacker`）在闲家 75–79 分，或闲家得分加本墩已出分为 70/75 时，`addPointsForbidden` 强制不加分；该规则假设加进去的分可能被闲家赢走，但第三家队友大时多数墩仍由庄家方拿下，禁分会白白放弃安全加分。
+
+**修复**：删除 `addPointsForbidden` 及 `canAddPoints`/`canAddOnTeammateTopLead` 中的禁分调用与判断，庄家方第三家队友大时按原加分条件正常加分；不加分路径仍走 2.5 统一避分梯子。同步更新 STRATEGY.md 与 README 中的 70/75 禁分说明。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x202612191204`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为庄家方跟牌；`--probe-check 600` 假阴性 0、影子校验一致；实际发牌 10000 副：
+
+- 受影响发牌 1165 副（11.65%）：A/B/平 = 204/80/881，p̂=0.5532，**序贯判定显著（zc=3.015，K=11）**，单侧 99% 下界（名义）0.5192。
+- 受影响三元组 1315 个：A/B/平 = 216/85/1014，胜率 0.5498。
+- 受影响三元组均值：净升级 +0.105、得分差 +4.681。
+- 全场景固定样本运行（seed `0x202612191205`）：35000 副检查点 leader=A p̂=0.5073，单侧 99% 下界（名义）0.5011，名义 99% 显著。
+
+**修改 9 项测试**（ai-flush-detector.test.ts：修改 2 项；ai-follow.test.ts：修改 2 项；ai-position-follow.test.ts：修改 1 项；ai-proven-unbeatable.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1329 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2342 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-flush-detector.test.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/ai/src/__tests__/ai-proven-unbeatable.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-19 12:15
 
 ### 清理统一避分改造后的旧避分分支与注释

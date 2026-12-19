@@ -733,7 +733,7 @@ describe('canAddPoints — 第三家清对领出转为加分（含守卫不变�
     expect(canAddPoints(false, 'third', combo, ctx)).toBe(false);
   });
 
-  it('守卫：庄家方且闲家得分 + 本墩已出分 = 70 → 仍不加分', () => {
+  it('取消 70/75 禁分：庄家方且闲家得分 + 本墩已出分 = 70 → 仍可加分', () => {
     // 领出 ♠8♠8♠6♠6 无分，bestSoFar 即领出者（不重复计）→ vis = 0，故 70 + 0 = 70
     const ctx = ctxOf({
       myIndex: 2, playCount: 2, leadPlayerIndex: 0, history: [evidenceTrick(0, Suit.Spades)],
@@ -741,15 +741,15 @@ describe('canAddPoints — 第三家清对领出转为加分（含守卫不变�
       throwPenalties: [0, 0],
       bestSoFar: { cards: leadCards, playerIndex: 0 },
     });
-    expect(canAddPoints(true, 'third', combo, ctx)).toBe(false);
+    expect(canAddPoints(true, 'third', combo, ctx)).toBe(true);
   });
 
-  it('守卫：庄家方且闲家得分 >= 75 → 仍不加分', () => {
+  it('取消 70/75 禁分：庄家方且闲家得分 >= 75 → 仍可加分', () => {
     const ctx = ctxOf({
       myIndex: 2, playCount: 2, leadPlayerIndex: 0, history: [evidenceTrick(0, Suit.Spades)], attackerPoints: 75,
       throwPenalties: [0, 0],
     });
-    expect(canAddPoints(true, 'third', combo, ctx)).toBe(false);
+    expect(canAddPoints(true, 'third', combo, ctx)).toBe(true);
   });
 });
 

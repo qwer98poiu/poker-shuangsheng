@@ -371,21 +371,6 @@ export function padWithDiscards(
 
 // ---- Point-adding strategy ----
 
-/** 禁分档（庄家方，`!isAttacker`）：闲家分已接近或正踩台阶时，即使领出本身可加分
- *  也不加——再加 5/10 分可能把闲家直接送过 80。
- *  两档：① 闲家 75–79（5 分即可跨线）；② 闲家得分 + 本墩已出分 = 70 或 75。
- *
- *  前提是**本墩还可能被闲家赢走**（后面还有对手出牌，如第三家）。第四家队友大时
- *  本墩已锁定、加进去的分不进闲家账，由 `canAddPoints` 先行放行，不查本函数。 */
-export function addPointsForbidden(ctx: AIContext, leadCombo: ComboClass): boolean {
-  if (!ctx.isAttacker && ctx.attackerPoints >= 75 && ctx.attackerPoints < 80) return true;
-  if (!ctx.isAttacker) {
-    const vis = visibleTrickPoints(ctx, leadCombo.cards);
-    if (ctx.attackerPoints + vis === 70 || ctx.attackerPoints + vis === 75) return true;
-  }
-  return false;
-}
-
 /**
  * 第三家出牌时已落在台面上的主牌张数（已完成各墩 + 本墩前两家的出牌）。
  * 第三家视角下完全可观测，也是「第四家还能不能毙」最直接的代理量。
@@ -407,17 +392,11 @@ function playedTrumps(ctx: AIContext): number {
  *         (game/index.ts), so a throw counts as max when it contains a top
  *         card and — in NT — otherwise too, unless the fourth seat is very
  *         likely to trump it (see the throw branch).
- *  Never adds if defender team and any point card would push attacker to 80+.
- *  分位置规格：甩副牌含顶张、或（无主下）第四家真毙率过半的形状 → 加分；甩主牌加分；
- *  庄家方且闲家得分 + 本墩已出分为 70 或 75 时禁分。 */
+ *  分位置规格：甩副牌含顶张、或（无主下）第四家真毙率过半的形状 → 加分；甩主牌加分。 */
 export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboClass, ctx: AIContext): boolean {
   if (!tmWin) return false;
-  // 第四家出完即结算：队友已大时本墩必归我队，加进去的分不可能进闲家账，
-  // 70/75/80 的禁分前提不成立（盖过队友也仍是本队赢墩）。
-  // 必须排在禁分之前——否则缺门持主时会因加分被禁而落到 trumpKill，
-  // 平白用主牌盖掉队友已经赢下的墩。
+  // 第四家出完即结算：队友已大时本墩必归我队，加进去的分不可能进闲家账。
   if (position === 'fourth') return true;
-  if (addPointsForbidden(ctx, leadCombo)) return false;
   if (position === 'third') {
     // 0a/0b 领出：上一墩已验对手该花色对子已绝（0b）或三家整门已绝（0a），
     // 花色内无法被盖；仍可能被毙，按规格接受该风险 → 加分
@@ -456,8 +435,7 @@ export function canAddPoints(tmWin: boolean, position: string, leadCombo: ComboC
 
 /**
  * 第三家加分判定：既有 `canAddPoints` 充分条件，或队友当前最大已证明全场不可盖。
- * “已证明不可盖”只增加第三家的充分条件，不收紧任何既有的加分/避分判定；
- * 该条件成立时放行 70/75 禁分。
+ * “已证明不可盖”只增加第三家的充分条件，不收紧任何既有的加分/避分判定。
  */
 export function canAddPointsWithProvenUnbeatable(
   tmWin: boolean, position: string, leadCombo: ComboClass, ctx: AIContext,
@@ -650,7 +628,7 @@ export function teammateLeadIsTopByHand(
 
 /**
  * 第三家队友大、领出副牌单张/对子时的加分判定：既有的顶张口径，或从自己手牌
- * 可证该领出已是本门顶牌且未被 70/75 禁分。
+ * 可证该领出已是本门顶牌。
  */
 export function canAddOnTeammateTopLead(
   tmWin: boolean, position: string, leadCombo: ComboClass, hand: Card[], ctx: AIContext,
@@ -658,7 +636,7 @@ export function canAddOnTeammateTopLead(
   if (!tmWin) return false;
   if (canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) return true;
   if (position !== 'third') return false;
-  return !addPointsForbidden(ctx, leadCombo) && teammateLeadIsTopByHand(leadCombo, hand, ctx);
+  return teammateLeadIsTopByHand(leadCombo, hand, ctx);
 }
 
 // ---- Pattern evaluation ----

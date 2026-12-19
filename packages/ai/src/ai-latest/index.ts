@@ -335,7 +335,7 @@ function _aiFollowPlayRaw(
         hand, leadLen, ctx, wantAdd, visibleTrickPoints(ctx, leadCards));
       const cards = avoidBeatingTeammate(picked, hand, leadCards, leadCombo, ctx);
       if (!added) {
-        // 禁分（庄家方 70/75 等）或只有主牌：不加分，同样不得盖过队友
+        // 不可加分或只有主牌：不加分，同样不得盖过队友
         const reason = annotateReason('垫牌', cards, [], trumpCards,
           leadCombo, leadLen, ctx, position, tmWin, false, 'none');
         return { cards, reason };
