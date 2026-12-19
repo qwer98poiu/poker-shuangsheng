@@ -26,6 +26,30 @@ function aiFollow(hand: Card[], lead: Card[], suit: CardSuit, config: TrumpDecla
   return aiFollowPlay(hand, lead, suit, config).cards;
 }
 
+/** 第四家完整上下文：中间一手带分，排除“不抢无分墩”对本组毙牌选择的干扰。 */
+function fourthCtxWithPoint(
+  cfg: TrumpDeclaration,
+  lead: Card[],
+  best: { cards: Card[]; playerIdx: number },
+): AIContext {
+  return {
+    declarerIndex: cfg.declarerIndex, trumpSuit: cfg.trumpSuit, level: cfg.level,
+    myIndex: 3, isDeclarer: cfg.declarerIndex === 3,
+    isDeclarerPartner: cfg.declarerIndex === 1,
+    isAttacker: 3 % 2 !== cfg.declarerIndex % 2,
+    attackerPoints: 0, throwPenalties: [0, 0],
+    handCounts: [13, 13, 13, 13], trickHistory: [], reveals: [],
+    playCount: 3, leadPlayerIndex: 0,
+    trickPlays: [
+      { cards: lead },
+      { cards: [createCard('C', 10, 900)] },
+      { cards: best.cards },
+    ],
+    bestSoFar: { cards: best.cards, playerIndex: best.playerIdx },
+    ntState: null, bottomCards: [], debug: false,
+  };
+}
+
 describe('AI follow play compliance', () => {
 
   describe('non-trump suit leads (spades, cfg5)', () => {
@@ -1753,7 +1777,7 @@ describe('trump kill validity (hearts trump, level=5)', () => {
         c2('H', 6, 2),                   // 填充单张
         c2('C', 9, 0), c2('D', 8, 0),
       ];
-      const r = aiFollowPlay(hand, lead, Suit.Spades, cfg, best, 3);
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthCtxWithPoint(cfg, lead, best));
       checkFollow(r.cards, hand, lead, 'S', cfg);
       expect(r.cards.length).toBe(3);
       expect(r.cards.filter(c => c.rank === 9).length).toBe(2); // 唯一能盖的 9 对
@@ -2502,7 +2526,7 @@ describe('trump kill point-aware selection (hearts trump, level=5)', () => {
       const lead: Card[] = [crd('H', 11, 200)];
       const best = { cards: [crd('S', 14, 0)], playerIdx: 2 };
       const hand = [crd('C', 2, 30), crd('S', 13, 0), crd('S', 7, 0), crd('D', 8, 0)];
-      const r = aiFollowPlay(hand, lead, Suit.Hearts, cfgS, best, 3);
+      const r = aiFollowPlay(hand, lead, Suit.Hearts, fourthCtxWithPoint(cfgS, lead, best));
       checkFollow(r.cards, hand, lead, 'H', cfgS);
       expect(r.cards.length).toBe(1);
       expect(r.cards[0].suit).toBe('C');
@@ -4142,7 +4166,7 @@ describe('trump-kill single picks by tier (pair/tractor preserving)', () => {
   const t = (s: CardSuit, r: number, i: number): Card => createCard(s, r, i);
 
   /** 第四家（myIndex 3、playCount 3）面对副牌单张领出。bestOwner 默认 2（对手）。 */
-  function fourthCtx(cfg: TrumpDeclaration, best: Card[], bestOwner = 2): AIContext {
+  function fourthCtx(cfg: TrumpDeclaration, best: Card[], bestOwner = 2, trickHasPoint = false): AIContext {
     return {
       declarerIndex: 0, trumpSuit: cfg.trumpSuit, level: cfg.level,
       myIndex: 3, isDeclarer: false, isDeclarerPartner: false,
@@ -4150,7 +4174,9 @@ describe('trump-kill single picks by tier (pair/tractor preserving)', () => {
       throwPenalties: [0, 0],
       handCounts: [14, 13, 13, 13], trickHistory: [], reveals: [],
       playCount: 3, leadPlayerIndex: 0,
-      trickPlays: [],
+      trickPlays: trickHasPoint
+        ? [{ cards: [t('C', 10, 900)] }, { cards: best }, { cards: best }]
+        : [],
       bestSoFar: { cards: best, playerIndex: bestOwner },
       ntState: null, bottomCards: [], debug: false,
     };
@@ -4187,7 +4213,7 @@ describe('trump-kill single picks by tier (pair/tractor preserving)', () => {
   it('第四家：A 以下非分单张优先于含分拖拉机（不拆拖拉机）', () => {
     const hand = [t('H', 10, 0), t('H', 10, 1), t('H', 11, 2), t('H', 11, 3), t('H', 3, 4)];
     const lead = [t('D', 14, 200)];
-    const r = aiFollowPlay(hand, lead, Suit.Diamonds, fourthCtx(H2, lead));
+    const r = aiFollowPlay(hand, lead, Suit.Diamonds, fourthCtx(H2, lead, 2, true));
     checkFollow(r.cards, hand, lead, 'D', H2);
     expect(r.cards[0].id).toBe('H-3-4'); // 旧行为拆拖拉机出 H-10-0
     expect(r.reason).toBe('用主牌毙（用最小牌盖）');
@@ -4207,7 +4233,7 @@ describe('trump-kill single picks by tier (pair/tractor preserving)', () => {
     const hand = [t('S', 7, 0), t('S', 7, 1), t('S', 12, 2)];
     const lead = [t('D', 9, 200)];
     const best = [t('S', 6, 100)];
-    const r = aiFollowPlay(hand, lead, Suit.Diamonds, fourthCtx(S2, best));
+    const r = aiFollowPlay(hand, lead, Suit.Diamonds, fourthCtx(S2, best, 2, true));
     checkFollow(r.cards, hand, lead, 'D', S2);
     expect(r.cards[0].id).toBe('S-12-2'); // 旧行为出 S-7-0（拆对）
     expect(r.reason).toBe('盖毙（用最小牌盖）');
@@ -4279,7 +4305,10 @@ describe('NT 第三家甩副牌：第四家毙不了则垫分不毙', () => {
       handCounts: [13, 13, h.length, 13] as const,
       trickHistory: [], reveals: [],
       playCount: 2, leadPlayerIndex: 0,
-      trickPlays: [],
+      trickPlays: [
+        { cards: lead },
+        { cards: [cc('C', 4, 900), cc('C', 6, 901), cc('C', 7, 902)] },
+      ],
       bestSoFar: { cards: lead, playerIndex: 0 },
       ntState: nt, bottomCards: [], debug: false,
     };

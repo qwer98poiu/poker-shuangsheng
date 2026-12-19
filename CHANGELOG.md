@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20 00:16
+
+### 删除跟牌中的两处防御性分支
+
+**问题**：`secondShouldAvoidFollowing` 保留“队友已大则不避分”判断，但第二家的领出者一定是其对手，该分支不可达；`trickHasNoPoints` 在 `trickPlays` 与 `playCount` 不符时按“有分”退回，但正常上下文由 `buildAIContext` 构造且记录恒完整，这一退回只服务于缺记录的旧兼容上下文。
+
+**修复**：删除上述两处防御性分支。第二家只按手牌张数、已证明不可盖及无主毙牌条件决定是否避分；无分墩判断直接读取完整的 `trickPlays`。更新 `types.ts` 完整性说明，为依赖完整本墩记录的毙牌测试补齐上下文，并删除验证“未知按有分”的测试。实际对局行为不变。
+
+**删除 1 项测试**（ai-position-follow.test.ts：删除 1 项），引擎 291 项 + ai 1328 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2341 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/no-seize.ts`、`packages/ai/src/ai-latest/types.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`
+
 ## 2026-12-19 15:21
 
 ### 取消避分梯子第 3 档的庄家方 40 门

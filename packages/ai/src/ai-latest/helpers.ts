@@ -589,13 +589,12 @@ export function fourthCannotTrumpLead(
  * 第二家避分：原有「手牌 >15 张」口径，或当前最大属对手且已证明不可盖，
  * 或无主副牌甩牌且第二/第四家都不能用主牌盖过。
  * 这些新增条件都是充分条件；不成立时回落到 `secondShouldAvoid(hand)`。
- * 只用于第二家；队友大时不做额外避分。
+ * 只用于第二家；第二家的领出者一定是其对手。
  */
 export function secondShouldAvoidFollowing(
   hand: Card[], leadCombo: ComboClass, ctx: AIContext,
 ): boolean {
   if (secondShouldAvoid(hand)) return true;
-  if (isTeammateWinning(ctx)) return false;
   if (secondTrickIsProvenUnbeatable(leadCombo, ctx)) return true;
   return secondCannotTrumpLead(leadCombo, hand, ctx) && fourthCannotTrumpLead(leadCombo, ctx);
 }

@@ -1642,13 +1642,6 @@ describe('第四家：不抢无分墩', () => {
     expect(r.reason).not.toContain('无分墩');
   });
 
-  it('出牌未知（trickPlays 不完整）→ 未知按有分处理，照常毙', () => {
-    const hand = [cc('S', 8, 0), cc('S', 9, 1), cc('C', 4, 2)];
-    const r = aiFollowPlay(hand, leadH3, Suit.Hearts, noSeizeCtx({ trickPlays: [] }));
-    checkFollow(r.cards, hand, leadH3, 'H', cfgS2);
-    expect(r.cards.map(c => c.id)).toEqual(['S-8-0']);
-  });
-
   it('有值得出的牌（副牌对子）→ 照常毙', () => {
     const hand = [cc('S', 8, 0), cc('S', 9, 1), cc('C', 4, 2), cc('C', 4, 3)];
     const r = aiFollowPlay(hand, leadH3, Suit.Hearts, noSeizeCtx());
