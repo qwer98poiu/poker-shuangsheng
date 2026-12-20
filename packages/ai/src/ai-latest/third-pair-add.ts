@@ -13,11 +13,12 @@ import { canBeat } from './utils.js';
 import { pointOrder } from './add-score.js';
 import { visibleTrickPoints } from './position-policy.js';
 
-function nearThreshold(ctx: AIContext, leadCombo: ComboClass): boolean {
-  if (!ctx.isAttacker) return false;
-  const pts = ctx.attackerPoints + visibleTrickPoints(ctx, leadCombo.cards);
+/** 加分选牌模式：闲家接近 40 台阶用 full（全力加分），其余用 add。 */
+export function addFillMode(ctx: AIContext, visiblePoints = 0): 'add' | 'full' {
+  if (!ctx.isAttacker) return 'add';
+  const pts = ctx.attackerPoints + visiblePoints;
   const next = Math.floor(pts / 40) * 40 + 40;
-  return next - pts <= 10;
+  return next - pts <= 10 ? 'full' : 'add';
 }
 
 /** mixed = 既有 add/full 阈值规则；add/full = 消融：新增加分一律用该模式。 */
@@ -41,7 +42,7 @@ export function thirdPairAddMode(
 ): 'add' | 'full' {
   const forced = forcedThirdPairAddMode();
   if (forced) return forced;
-  return nearThreshold(ctx, leadCombo) ? 'full' : 'add';
+  return addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards));
 }
 
 /** 既有加分分支（mixed 下保留旧阈值，消融时强制 add/full）。 */

@@ -24,7 +24,7 @@ import {
 import { annotateReason } from './reason.js';
 import {
   discardNonTrump, secondShouldAvoidFollowing,
-  canAddPointsWithProvenUnbeatable, attackerNearThreshold, canAddOnTeammateTopLead,
+  canAddPointsWithProvenUnbeatable, canAddOnTeammateTopLead,
 } from './helpers.js';
 import {
   followTrumpLead,
@@ -41,7 +41,7 @@ import {
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
 import {
-  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddModeFromLegacy,
+  addFillMode, isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddModeFromLegacy,
 } from './third-pair-add.js';
 
 // ---- Public API ----
@@ -309,8 +309,7 @@ function _aiFollowPlayRaw(
       && other.some(c => isPointRank(c.rank));
     const oldAdd = canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx);
     const addOk = oldAdd || p1Active;
-    const legacyMode: 'add' | 'full' = (ctx.isAttacker
-      && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add';
+    const legacyMode: 'add' | 'full' = addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards));
     const mode: DiscardMode = position === 'second'
       ? ((secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid) ? 'avoid' : 'open')
       : addOk
@@ -374,14 +373,11 @@ function _aiFollowPlayRaw(
       if (leadCombo.type === 'pair' && maxLeadRank < 11) {
         return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin, { forceAvoid });
       }
-      const addMode = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
-      const mode: DiscardMode = addMode
-        ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
-        : 'open';
-      const cards = pickDiscards(hand, leadLen, ctx, mode);
-      const intent = (mode === 'add' || mode === 'full') ? 'add' : 'none';
+      // 走到这里时上面 358 行的条件已为假（tmWin 下不可加分且 P1 未激活），
+      // 故恒按不能毙垫牌（open），不存在 add/full 分支。
+      const cards = pickDiscards(hand, leadLen, ctx, 'open');
       const reason = annotateReason('垫牌', cards, [], trumpCards,
-        leadCombo, leadLen, ctx, position, tmWin, false, intent);
+        leadCombo, leadLen, ctx, position, tmWin, false, 'none');
       return { cards, reason };
     }
     // 第二家/第三家毙牌按第1条三档（强牌最大 / 墩含分不小于A / 最小）；

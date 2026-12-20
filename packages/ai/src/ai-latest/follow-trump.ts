@@ -31,7 +31,7 @@ import {
 } from './position-policy.js';
 import { planAddCards, planAddTrump } from './add-planner.js';
 import {
-  isThirdPairAddLead, thirdPairAddMode, pickThirdPairAddPairs,
+  addFillMode, isThirdPairAddLead, thirdPairAddMode, pickThirdPairAddPairs,
 } from './third-pair-add.js';
 
 // ---- Kill mode ----
@@ -549,14 +549,12 @@ function pickTrumpSplitPairs(
     return chosen;
   };
 
-  const fullAdd = addPoints
-    && (position === 'third' || position === 'fourth')
-    && ctx.isAttacker
-    && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards));
+  const addFill = addPoints && (position === 'third' || position === 'fourth')
+    ? addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards))
+    : null;
   const mode: PairSplitMode = thirdNoSeize ? 'open'
-    : fullAdd ? 'full'
-      : (position === 'second' && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
-        : addPoints ? 'add' : 'avoid';
+    : addFill ?? ((position === 'second' && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
+      : addPoints ? 'add' : 'avoid');
 
   return splitWithMode(mode);
 }

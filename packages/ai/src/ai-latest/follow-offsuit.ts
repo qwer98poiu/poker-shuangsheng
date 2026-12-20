@@ -17,7 +17,7 @@ import { annotateReason } from './reason.js';
 import {
   pairKillSort, discardNonTrump, canAddPointsWithProvenUnbeatable, secondShouldAvoidFollowing,
   secondCannotTrumpLead, fourthCannotTrumpLead, tryMatchTractorSlots,
-  attackerNearThreshold, analyzePairStructure, pickTractorSplitPair,
+  analyzePairStructure, pickTractorSplitPair,
   canAddOnTeammateTopLead, teammateLeadIsTopByHand, selectAvoidPairSlots,
   type PairSplitMode,
 } from './helpers.js';
@@ -37,7 +37,7 @@ import { pickAddInSuitPair } from './add-planner.js';
 import { pointOrder } from './add-score.js';
 import { selectAvoid } from './avoid-ladder.js';
 import {
-  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, pickThirdPairAddPairs,
+  addFillMode, isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, pickThirdPairAddPairs,
 } from './third-pair-add.js';
 
 // ---- Follow off-suit lead ----
@@ -79,7 +79,7 @@ function fillMode(
     return (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid) ? 'avoid' : 'open';
   }
   if (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx)) {
-    return (ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add';
+    return addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards));
   }
   if (position === 'third' && tmWin) return 'open';
   if (position === 'third' || position === 'fourth') return 'avoid';
@@ -502,16 +502,14 @@ function selectFollowPairs(
     if (!mustBeat || canBeat(legacy.flat(), best, leadCombo.cards, ctx)) return legacy;
   }
 
-  const fullAdd = addPoints
-    && (position === 'third' || position === 'fourth')
-    && ctx.isAttacker
-    && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards));
+  const addFill = addPoints && (position === 'third' || position === 'fourth')
+    ? addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards))
+    : null;
   const mode: PairSplitMode = thirdNoSeize ? 'open'
-    : fullAdd ? 'full'
-      : (position === 'second' && !(secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid)) ? 'open'
-        // 第四家对手大、确定要盖：赢墩后取分 → 拆拖拉机时也优先分对
-        : (position === 'fourth' && !tmWin && mustBeat) ? 'add'
-          : addPoints ? 'add' : 'avoid';
+    : addFill ?? ((position === 'second' && !(secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid)) ? 'open'
+      // 第四家对手大、确定要盖：赢墩后取分 → 拆拖拉机时也优先分对
+      : (position === 'fourth' && !tmWin && mustBeat) ? 'add'
+        : addPoints ? 'add' : 'avoid');
 
   const remaining = myPairs.slice();
   const chosen: Card[][] = [];

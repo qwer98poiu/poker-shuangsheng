@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-20 17:56
+
+### 统一 add/full 加分模式判定并清理死分支
+
+**问题**：加分选牌模式（闲家接近 40 台阶 → full，否则 add）的阈值判断在 `fillMode`、短门分支、`selectFollowPairs`、`matchTrumpPattern`、`discardNonTrump` 与 `third-pair-add.ts` 中重复实现；void 分支的第三家对子/拖拉机特判里还保留一段 add/full 三元，但能走到该处时 `canAddPointsWithProvenUnbeatable` 恒为假，实际恒走 open。
+
+**修复**：在 `third-pair-add.ts` 抽出 `addFillMode(ctx, visiblePoints = 0)` 作为唯一阈值判定，上述入口与 `thirdPairAddMode` 统一调用；`index.ts` 该特判删除不可达的 add/full 分支，直接按 open 垫牌。行为不变。
+
+**验证**：
+- 行为等价：改动前后 ai-latest 在 deal 竞技场逐决策对比（seed `0x000000000000002a`，4 个庄家位，等级 2/5/10/13，15 副）：720 手、16,740 个决策，改牌 0 次。
+- 行为等价：改动前后 ai-latest 在 deal 竞技场逐决策对比（seed `0x0000000000000007`，4 个庄家位，等级 2/5/10/13，15 副）：720 手、17,416 个决策，改牌 0 次。
+
+**无新增测试**，引擎 291 项 + ai 1333 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2346 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/third-pair-add.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/index.ts`
+
 ## 2026-12-20 17:39
 
 ### 提取 ai-1219 基线并归档 ai-1108

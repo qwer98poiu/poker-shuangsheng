@@ -20,7 +20,7 @@ import { planAddCards, pickAddTractor } from './add-planner.js';
 import { selectAvoid } from './avoid-ladder.js';
 import { annotateReason } from './reason.js';
 import {
-  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, thirdPairAddModeFromLegacy,
+  addFillMode, isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, thirdPairAddModeFromLegacy,
 } from './third-pair-add.js';
 
 // ---- Sorting helpers ----
@@ -322,7 +322,7 @@ export function discardNonTrump(
     && hand.some(c => isPointRank(c.rank));
   const legacyAdd = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
   const addPt = legacyAdd || p1Active;
-  const legacyMode: 'add' | 'full' = (ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add';
+  const legacyMode: 'add' | 'full' = addFillMode(ctx);
   const addMode = p1Active
     ? (legacyAdd ? thirdPairAddModeFromLegacy(ctx, combo, legacyMode) : thirdPairAddMode(ctx, combo))
     : legacyMode;
