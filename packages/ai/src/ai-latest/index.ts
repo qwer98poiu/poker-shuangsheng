@@ -34,15 +34,13 @@ import { probeDeclineKill } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import { followOffSuit, followOffSuitThrow } from './follow-offsuit.js';
 import {
-  pickDiscards, selectFillers, shouldBreakPairForPoints,
+  pickDiscards, selectFillers, selectAddOrFullFillers, shouldBreakPairForPoints,
   pickBestAddCards, pickFlushFollowCards, visibleTrickPoints,
   isCleanAvoidLead, type DiscardMode,
 } from './position-policy.js';
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
-import {
-  addFillMode, isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddModeFromLegacy,
-} from './third-pair-add.js';
+import { isThirdPairAddLead } from './third-pair-add.js';
 
 // ---- Public API ----
 
@@ -309,15 +307,26 @@ function _aiFollowPlayRaw(
       && other.some(c => isPointRank(c.rank));
     const oldAdd = canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx);
     const addOk = oldAdd || p1Active;
-    const legacyMode: 'add' | 'full' = addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards));
-    const mode: DiscardMode = position === 'second'
-      ? ((secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid) ? 'avoid' : 'open')
-      : addOk
-        ? (p1Active ? thirdPairAddModeFromLegacy(ctx, leadCombo, legacyMode) : legacyMode)
-        : 'avoid';
-    const fill = selectFillers(other, needed, ctx, mode,
-      { allowBreakPair: p1Active ? mode === 'full' : shouldBreakPairForPoints(ctx, leadCombo), hand,
-        visiblePoints: visibleTrickPoints(ctx, leadCombo.cards) });
+    const visiblePoints = visibleTrickPoints(ctx, leadCombo.cards);
+    let mode: DiscardMode;
+    let fill: Card[];
+    if (position === 'second') {
+      mode = (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid) ? 'avoid' : 'open';
+      fill = selectFillers(other, needed, ctx, mode, {
+        allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo), hand, visiblePoints,
+      });
+    } else if (addOk) {
+      const picked = selectAddOrFullFillers(other, needed, ctx, leadCombo, {
+        hand, visiblePoints, fixedCards: leadSuitCards,
+      });
+      mode = picked.mode;
+      fill = picked.cards;
+    } else {
+      mode = 'avoid';
+      fill = selectFillers(other, needed, ctx, mode, {
+        allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo), hand, visiblePoints,
+      });
+    }
     const cards = [...leadSuitCards, ...fill];
     const baseReason = fill.some(c => isTrump(c, ctx))
       ? '同花色不够，垫主牌'
@@ -355,14 +364,7 @@ function _aiFollowPlayRaw(
     const p1Active = isThirdPairAddLead(tmWin, position, leadCombo)
       && hand.some(c => isPointRank(c.rank));
     if (tmWin && (canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx) || p1Active)) {
-      const forced = p1Active ? forcedThirdPairAddMode() : null;
-      const cards = forced
-        ? selectFillers(hand, leadLen, ctx, forced, {
-            allowBreakPair: forced === 'full',
-            visiblePoints: visibleTrickPoints(ctx, leadCards),
-            hand,
-          })
-        : pickBestAddCards(hand, leadLen, leadCombo, ctx);
+      const cards = pickBestAddCards(hand, leadLen, leadCombo, ctx);
       return finishTeammateWin(cards, leadCards, leadCombo, leadLen, ctx, position, tmWin, trumpCards);
     }
     // 第三家第3条特判：领出大（队友）且自己能毙——只有领出一对 J 以下（不含）

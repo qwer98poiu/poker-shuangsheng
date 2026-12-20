@@ -14,7 +14,7 @@ const cfg2: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level
 
 function c(s: CardSuit, r: number, i: number): Card { return createCard(s, r, i); }
 
-function thirdWin(lead: Card[]): AIContext {
+function thirdWin(lead: Card[], over: Partial<AIContext> = {}): AIContext {
   return {
     declarerIndex: 0, trumpSuit: cfg2.trumpSuit, level: cfg2.level,
     myIndex: 2, isDeclarer: false, isDeclarerPartner: false,
@@ -23,6 +23,7 @@ function thirdWin(lead: Card[]): AIContext {
     playCount: 2, leadPlayerIndex: 0, trickPlays: [],
     bestSoFar: { cards: lead, playerIndex: 0 },
     ntState: null, bottomCards: [], debug: false,
+    ...over,
   };
 }
 
@@ -80,5 +81,53 @@ describe('P1 第三家领出含对加分', () => {
       c('S', 3, 4), c('S', 4, 5),
     ];
     expect(play(hand, lead).map(x => x.id).sort()).toEqual(['D-10-0', 'D-5-1']);
+  });
+});
+
+describe('阶段C：P1 对子/填充分支按 add/full 候选实际跨档选择', () => {
+  const pairLead = [c('H', 12, 200), c('H', 12, 201), c('H', 6, 202), c('H', 6, 203)];
+  const pairHand = [
+    c('H', 13, 0), c('H', 13, 1),   // K 分对
+    c('H', 11, 2), c('H', 11, 3),   // J 独立非分对（add）
+    c('H', 3, 4), c('H', 3, 5), c('H', 4, 6), c('H', 4, 7), // 3-4 拖拉机（full）
+  ];
+
+  it('对子槽：近 40 台阶但 full 同分不跨档 → 保持 add 独立对（K + J）', () => {
+    const ctx = thirdWin(pairLead, { isAttacker: true, attackerPoints: 35 });
+    const r = aiFollowPlay(pairHand, pairLead, Suit.Hearts, ctx);
+    const vr = validateFollow(r.cards, pairHand, pairLead, classify(pairLead, cfg2), Suit.Hearts, cfg2);
+    expect(vr.valid).toBe(true);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['H-11-2', 'H-11-3', 'H-13-0', 'H-13-1']);
+  });
+
+  it('对子槽：庄家方只用 add，不因近台阶选 full 结构', () => {
+    const ctx = thirdWin(pairLead, { isAttacker: false, attackerPoints: 35 });
+    const r = aiFollowPlay(pairHand, pairLead, Suit.Hearts, ctx);
+    const vr = validateFollow(r.cards, pairHand, pairLead, classify(pairLead, cfg2), Suit.Hearts, cfg2);
+    expect(vr.valid).toBe(true);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['H-11-2', 'H-11-3', 'H-13-0', 'H-13-1']);
+  });
+
+  const trumpLead = [c('S', 3, 200), c('S', 3, 201), c('S', 4, 202)];
+  const trumpHand = [
+    c('S', 10, 0), c('S', 10, 1),   // 对子槽固定 10 对（20 分）
+    c('S', 5, 2), c('S', 5, 3),     // full 拆 5 对补 5 分
+    c('S', 6, 4),                   // add 非分单张
+  ];
+
+  it('主牌含对甩牌填充：远离 40 台阶但 full 拆 5 对补分实际跨档 → 出 ♠5', () => {
+    const ctx = thirdWin(trumpLead, { isAttacker: true, attackerPoints: 15 });
+    const r = aiFollowPlay(trumpHand, trumpLead, null, ctx);
+    const vr = validateFollow(r.cards, trumpHand, trumpLead, classify(trumpLead, cfg2), null, cfg2);
+    expect(vr.valid).toBe(true);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['S-10-0', 'S-10-1', 'S-5-2']);
+  });
+
+  it('主牌含对甩牌填充：近 40 台阶但 full 只补到同档 → 保持 add 非分单张', () => {
+    const ctx = thirdWin(trumpLead, { isAttacker: true, attackerPoints: 30 });
+    const r = aiFollowPlay(trumpHand, trumpLead, null, ctx);
+    const vr = validateFollow(r.cards, trumpHand, trumpLead, classify(trumpLead, cfg2), null, cfg2);
+    expect(vr.valid).toBe(true);
+    expect(r.cards.map(x => x.id).sort()).toEqual(['S-10-0', 'S-10-1', 'S-6-4']);
   });
 });

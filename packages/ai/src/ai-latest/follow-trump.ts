@@ -26,12 +26,12 @@ import {
 import {
   hasStrongFollowUp, visibleTrickPoints, leadHasPoints, defense80,
   pickDiscards, secondShouldAvoid, minEff, maxEff,
-  selectFillers,
+  selectAddOrFullFillers, fullAddCrossesTier,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
 import { planAddCards, planAddTrump } from './add-planner.js';
 import {
-  addFillMode, isThirdPairAddLead, thirdPairAddMode, pickThirdPairAddPairs,
+  isThirdPairAddLead, selectThirdPairAddPairs,
 } from './third-pair-add.js';
 
 // ---- Kill mode ----
@@ -502,6 +502,8 @@ function pickTrumpSplitPairs(
   hand: Card[],
   thirdNoSeize: boolean,
   original: Card[],
+  /** 只生成该模式的候选（调用方自行与另一候选比较时使用）。 */
+  onlyMode?: 'add' | 'full',
 ): Card[][] | null {
   const count = leadCombo.pairCount;
   if (count <= 0 || original.length !== count * 2) return null;
@@ -549,14 +551,66 @@ function pickTrumpSplitPairs(
     return chosen;
   };
 
-  const addFill = addPoints && (position === 'third' || position === 'fourth')
-    ? addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards))
-    : null;
-  const mode: PairSplitMode = thirdNoSeize ? 'open'
-    : addFill ?? ((position === 'second' && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
-      : addPoints ? 'add' : 'avoid');
+  if (onlyMode) return splitWithMode(onlyMode);
+  // thirdNoSeize / second 的 open、avoid 顺序保持原样。
+  if (thirdNoSeize) return splitWithMode('open');
+  if (addPoints && (position === 'third' || position === 'fourth')) {
+    const addCand = splitWithMode('add');
+    if (!addCand) return null;
+    if (!ctx.isAttacker) return addCand;
+    const fullCand = splitWithMode('full');
+    if (!fullCand) return addCand;
+    return fullAddCrossesTier(ctx, leadCombo, addCand.flat(), fullCand.flat())
+      ? fullCand : addCand;
+  }
+  const mode: PairSplitMode = (position === 'second'
+      && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
+    : addPoints ? 'add' : 'avoid';
 
   return splitWithMode(mode);
+}
+
+/**
+ * 第三/四家跟主牌/NT 多张对子领出的加分选对（add/full 排序）：
+ * 分对优先（10 > K > 5）→ 第三家不盖队友优先 → add 独立对优先/保拖拉机结构，
+ * full 忽略拖拉机结构 → 最小有效点数。无点对时仍按最小非分对。
+ * 只在加分（addPoints）路径调用；avoid/open 路径保持原逻辑。
+ */
+function pickTrumpAddPairs(
+  myPairs: Card[][],
+  count: number,
+  ctx: AIContext,
+  myTrump: Card[],
+  leadCards: Card[],
+  position: string,
+  mode: 'add' | 'full',
+): Card[][] {
+  if (count <= 0 || myPairs.length === 0) return [];
+  const tractorIds = mode === 'add'
+    ? new Set(detectTractors(myTrump, ctx).flat().map(c => c.id))
+    : new Set<string>();
+  const best = ctx.bestSoFar;
+  const rows = myPairs.map((pair, idx) => {
+    const points = pairPoints(pair);
+    return {
+      pair,
+      idx,
+      hasPoints: points > 0,
+      pointRank: fourthPointOrder(pair),
+      safe: position !== 'third' || !best || !canBeat(pair, best, leadCards, ctx),
+      inTractor: tractorIds.has(pair[0].id) || tractorIds.has(pair[1].id),
+      rank: getEffectiveRank(pair[0], ctx),
+    };
+  });
+  rows.sort((a, b) => {
+    if (a.hasPoints !== b.hasPoints) return a.hasPoints ? -1 : 1;
+    if (a.hasPoints && a.pointRank !== b.pointRank) return a.pointRank - b.pointRank;
+    if (a.safe !== b.safe) return a.safe ? -1 : 1;
+    if (a.inTractor !== b.inTractor) return a.inTractor ? 1 : -1;
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.idx - b.idx;
+  });
+  return rows.slice(0, Math.min(count, rows.length)).map(r => r.pair);
 }
 
 /** P1：第三家跟主牌含对（不含拖拉机）且第二家没盖过时的加分选牌。 */
@@ -567,20 +621,22 @@ function pickThirdPairAddTrumpFollow(
   leadLen: number,
   ctx: AIContext,
 ): { cards: Card[]; reason: string } {
-  const mode = thirdPairAddMode(ctx, leadCombo);
   const myPairs = findAllPairs(myTrump);
   const pairCount = Math.min(myPairs.length, leadCombo.pairCount);
-  let cards = pickThirdPairAddPairs(
-    myPairs, pairCount, ctx, leadCombo.cards, mode, myTrump,
-  ).flat();
+  let cards = selectThirdPairAddPairs(
+    myPairs, pairCount, ctx, leadCombo, myTrump,
+  ).pairs.flat();
   if (cards.length < leadLen) {
     const used = new Set(cards.map(c => c.id));
     const rest = myTrump.filter(c => !used.has(c.id));
-    cards = [...cards, ...selectFillers(rest, leadLen - cards.length, ctx, mode, {
-      allowBreakPair: mode === 'full',
-      visiblePoints: visibleTrickPoints(ctx, leadCards),
+    const visiblePoints = visibleTrickPoints(ctx, leadCards);
+    const need = leadLen - cards.length;
+    const fill = selectAddOrFullFillers(rest, need, ctx, leadCombo, {
       hand: myTrump,
-    })].slice(0, leadLen);
+      visiblePoints,
+      fixedCards: cards,
+    }).cards;
+    cards = [...cards, ...fill].slice(0, leadLen);
   }
   const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
   const formsPair = findAllPairs(cards).length >= leadCombo.pairCount;
@@ -709,6 +765,7 @@ export function matchTrumpPattern(
       && leadCombo.type === 'pair' && leadCombo.pairCount === 1
       ? chooseFourthTrumpPair(myPairs, myTrump, leadCombo, ctx, tmWin)
       : null;
+    let fourthFull = false;
     // Has points in trick → use biggest pair to beat
     const hasPoints = (ctx.bestSoFar && ctx.bestSoFar.cards.some(c => isPointRank(c.rank)))
       || leadCards.some(c => isPointRank(c.rank));
@@ -772,12 +829,29 @@ export function matchTrumpPattern(
     }
     if (fourthPair) {
       chosen = fourthPair.cards;
+      fourthFull = fourthPair.full;
     } else if (avoidCandidate && !canBeat(chosen, ctx.bestSoFar, leadCards, ctx)) {
       // 避分对子槽：独立对走 2.5 梯子，需拆拖拉机时保留 2.4 结构规则。
       chosen = selectAvoidPairSlots(
         myPairs, leadCombo.pairCount, ctx, myTrump,
         visibleTrickPoints(ctx, leadCards),
       ).flat();
+    } else if (position === 'fourth' && addPt && ctx.isAttacker) {
+      // 第四家闲家加分：add（沿用分对/独立对优先 + 保拖拉机结构）与 full
+      // （忽略拖拉机结构）两套最终对子候选，按实际 40 台阶比较。
+      const addSplit = pickTrumpSplitPairs(myPairs, myTrump, leadCombo, ctx,
+        position, tmWin, hand, thirdNoSeize, chosen, 'add');
+      const addPairs = addSplit ? addSplit.flat() : chosen.slice();
+      const fullPairs = pickTrumpAddPairs(
+        myPairs, leadCombo.pairCount, ctx, myTrump, leadCards, position, 'full',
+      ).flat();
+      if (fullPairs.length > 0
+          && fullAddCrossesTier(ctx, leadCombo, addPairs, fullPairs)) {
+        chosen = fullPairs;
+        fourthFull = true;
+      } else {
+        chosen = addPairs;
+      }
     } else {
       // 2.4 拆拖拉机：主牌对子槽与副牌同一套选对规则。
       const splitPairs = pickTrumpSplitPairs(myPairs, myTrump, leadCombo, ctx,
@@ -828,7 +902,7 @@ export function matchTrumpPattern(
     const intent = addPt ? 'add' : (shouldAvoid ? 'avoid' : 'none');
     let reason = annotateReason(baseReason, cards, myTrump, myTrump,
       leadCombo, leadLen, ctx, position, tmWin, false, intent);
-    if (fourthPair?.full) reason += '（全力加分：跨 40 台阶）';
+    if (fourthFull) reason += '（全力加分：跨 40 台阶）';
     return { cards, reason };
   }
 
@@ -1416,8 +1490,25 @@ export function followNTTrumpLead(
             visiblePoints: trickPts,
           })].slice(0, leadLen);
         } else {
-          pairKillSort(myPairs, myTrump, ctx);
-          const used = myPairs.slice(0, neededPairs).flat();
+          let usedPairs: Card[][];
+          if (addPoints && (position === 'third' || position === 'fourth')) {
+            usedPairs = pickTrumpAddPairs(
+              myPairs, neededPairs, ctx, myTrump, leadCards, position, 'add',
+            );
+            if (ctx.isAttacker) {
+              const fullPairs = pickTrumpAddPairs(
+                myPairs, neededPairs, ctx, myTrump, leadCards, position, 'full',
+              );
+              if (fullPairs.length > 0
+                  && fullAddCrossesTier(ctx, leadCombo, usedPairs.flat(), fullPairs.flat())) {
+                usedPairs = fullPairs;
+              }
+            }
+          } else {
+            pairKillSort(myPairs, myTrump, ctx);
+            usedPairs = myPairs.slice(0, neededPairs);
+          }
+          const used = usedPairs.flat();
           const usedIds = new Set(used.map(c => c.id));
           const rest = myTrump.filter(c => !usedIds.has(c.id));
           rest.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))

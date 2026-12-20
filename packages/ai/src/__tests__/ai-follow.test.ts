@@ -2707,7 +2707,7 @@ describe('trump kill point-aware selection (hearts trump, level=5)', () => {
       expect(r.cards.filter(c => c.rank === 5 && c.suit === 'H').length).toBe(0); // ♥55 not played
     });
 
-    it('scenario 1: ♣6 + ♠1010 + ♠4, score=55', () => {
+    it('scenario 1: ♣6 + ♠1010 + ♥5（拆 ♥55 跨 80）, score=55', () => {
       const hand = [
         crd('C', 6, 0),
         crd('S', 10, 0), crd('S', 10, 1),
@@ -2719,11 +2719,12 @@ describe('trump kill point-aware selection (hearts trump, level=5)', () => {
       const r = aiFollowPlay(hand, lead, Suit.Clubs, ctx);
       checkFollow(r.cards, hand, lead, 'C', ctx);
       expect(r.cards.length).toBe(4);
-      // 同 score=50：非分副 ♠4 先于主牌分对 ♥55（55+20+5=80 不触发拆对——♠4 无分）。
+      // add 候选：♣6 + ♠10♠10 + ♠4 = 20 分，55+20=75（档 1）。
+      // full 候选拆 ♥55 取一张主 5：♠10♠10 + ♥5 = 25 分，55+25=80（档 2）→ 跨档选 full。
       expect(r.cards.some(c => c.rank === 6 && c.suit === 'C')).toBe(true);  // ♣6
       expect(r.cards.filter(c => c.rank === 10 && c.suit === 'S').length).toBe(2); // ♠10♠10
-      expect(r.cards.some(c => c.rank === 4 && c.suit === 'S')).toBe(true);  // ♠4
-      expect(r.cards.filter(c => c.rank === 5 && c.suit === 'H').length).toBe(0); // ♥55 not played
+      expect(r.cards.some(c => c.rank === 4 && c.suit === 'S')).toBe(false);  // ♠4 not played
+      expect(r.cards.filter(c => c.rank === 5 && c.suit === 'H').length).toBe(1); // 一张 ♥5 拆对跨档
     });
 
     it('scenario 2: void clubs, ♦nonpts+♦5+♠K+♥5544 → mixed discard', () => {

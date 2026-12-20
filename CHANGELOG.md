@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-20 22:27
+
+### 统一 add/full 加分选牌：按 add/full 候选实际 40 分台阶比较
+
+**问题**：`ai-latest` 的加分模式（闲家接近 40 台阶 → full，否则 add）此前在多条入口不一致：短门填充（标准跟牌与甩牌短门）按“距下一个 40 台阶不超过 10 分”预判 add/full，不看两套候选的实际分数；`fillMode`、`discardNonTrump`、`padWithDiscards` 等垫牌/填充入口仍用阈值或只有普通加分；副牌 `selectFollowPairs`、主牌 `pickTrumpSplitPairs`、第四家主牌多对/含对甩牌与无主多张对子的第三/四家加分缺乏统一的 add/full 候选比较，第三家 `tmWin && add` 时加分与 `mustBeat` 的优先级也未显式化；P1（第三家跟队友含对非拖拉机领出且第二家没盖过）的对子槽、无对填充与 `pickThirdPairAddTrumpFollow` 填充也复用 `addFillMode` 阈值，而 `thirdPairAddModeFromLegacy` 已无调用方。
+
+**修复**：`position-policy.ts` 新增 `fullAddCrossesTier`、`selectAddOrFullFillers`、`pickAddOrFullPairs`、`pickAddOrFullDiscards`：分别生成 add 与 full 候选（full 允许拆对，由 full 自身排序决定），把本墩可见分与本次已固定的牌（如短门已跟的同花色牌、已打出的主牌/对子）分数计入本队 40 分台阶；只有闲家且 full 的台阶严格更高才采用 full，庄家方只用 add；`pickBestAddCards` 复用 `fullAddCrossesTier`。短门分支（`index.ts` 与 `followOffSuitThrow`）改用 `selectAddOrFullFillers`。`follow-offsuit.ts` 的 `fillMode` 只返回 `avoid/open/add`，多张副牌填充、含对领出剩余槽、无法匹配牌型垫牌及甩牌短门 fallback 改走候选比较；`helpers.ts` 的 `discardNonTrump` 计入本墩可见分，`padWithDiscards` 第三/四家加分比较 add 与 full（已打固定主牌计入跨档），第二家 open/avoid 不变。对子路径：`selectFollowPairs` 第三/四家加分改用 `pickAddOrFullPairs`（加分优先于 `mustBeat`；add 保持分对优先、独立对优先/保拖拉机结构与第三家安全对优先，full 忽略拖拉机结构），`legacySelectPairSet` 支持忽略拖拉机；`pickTrumpSplitPairs` 分别比较 `splitWithMode('add' | 'full')`，保留 `thirdNoSeize`/第二家 open 与 avoid 顺序；新增 `pickTrumpAddPairs` 统一主牌/无主多张对子排序，用于第四家主牌多对/含对甩牌最终候选与无主多张对子非 P1 加分，无主记牌器避分与 P1 早返回保持原样。P1：`third-pair-add.ts` 新增 `selectThirdPairAddPairs`（分别生成 add/full 对子候选并用 `pickAddOrFullPairs` 比较），`follow-offsuit.ts` P1 对子槽与无对填充、`follow-trump.ts` 的 `pickThirdPairAddTrumpFollow` 对子槽与填充改用同一比较（已选对子计入固定牌）；删除 `addFillMode`、`thirdPairAddMode`、`thirdPairAddModeFromLegacy`。同步更新 STRATEGY.md、README 中英现行刻度说明（ai-latest 维持待重测）与策略指纹注释（镜像 187、扣底调用 7、client 种子局 135 分 / 18 墩）。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x0000202612202300`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为跟牌中闲家且队友当前最大或领出含多张牌；`--probe-check 600` 假阴性 0、影子校验 7081 次不一致 0；实际发牌 300000 副，probe 正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 受影响发牌 50788 副（16.93%）：A/B/平 = 5839/5022/39927，p̂=0.5080，序贯判定显著（zc=3.134，K=55，decisionLower=0.5011），单侧 99% 下界（名义）0.5029。
+- 受影响发牌得分差均值 +0.049（单侧名义 99% 下界 +0.024，显著）。
+- 全场景同口径：A/B/平 = 5839/5022/289139，p̂=0.5014，单侧 99% 下界（名义）0.4992；序贯判定（zc=2.728，K=21）。
+- 受影响三元组 59735 个：A/B/平 = 6221/5353/48161，胜率 0.5073。
+- 受影响三元组均值：净升级 +0.014、得分差 +0.249。
+- 改牌 60696 个决策。
+
+**新增 34 项测试、修改 4 项测试**（ai-position-policy.test.ts：新增 21 项；ai-position-follow.test.ts：新增 2 项；ai-tractor-split.test.ts：新增 7 项；ai-third-pair-add.test.ts：新增 4 项；ai-follow.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1367 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2380 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/third-pair-add.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-position-policy.test.ts`、`packages/ai/src/__tests__/ai-position-follow.test.ts`、`packages/ai/src/__tests__/ai-tractor-split.test.ts`、`packages/ai/src/__tests__/ai-third-pair-add.test.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-20 17:56
 
 ### 统一 add/full 加分模式判定并清理死分支

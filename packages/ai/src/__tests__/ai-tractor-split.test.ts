@@ -623,3 +623,130 @@ describe('拆拖拉机：有主局吊主对（主牌对子）', () => {
     expect(r.cards.filter(c => c.rank === 5).length).toBe(2);
   });
 });
+
+
+describe('阶段B：对子 add/full 候选按实际 40 台阶选择', () => {
+  function expectValid(
+    play: Card[], hand: Card[], lead: Card[], cfg: TrumpDeclaration, suit: CardSuit | null,
+  ): void {
+    expect(validateFollow(play, hand, lead, classify(lead, cfg), suit, cfg).valid).toBe(true);
+  }
+  const clubs = (n: number): Card[] =>
+    Array.from({ length: n }, (_, i) => cc('C', (i % 6) + 3, 900 + i));
+
+  it('副牌对子第四家：ap30 full 忽略结构拆 10-11 拖拉取 ♠…♥10 对跨 40', () => {
+    const lead = [cc('H', 3, 200), cc('H', 3, 201)];
+    const partner = [cc('H', 4, 300), cc('H', 4, 301)];
+    const hand = [
+      cc('H', 9, 0), cc('H', 9, 1),       // 独立非分对（add）
+      cc('H', 10, 2), cc('H', 10, 3),     // 10 分对（在 10-J 拖拉机内）
+      cc('H', 11, 4), cc('H', 11, 5),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: true, attackerPoints: 30 });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    expectValid(r.cards, hand, lead, cfg2, Suit.Hearts);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-10-2', 'H-10-3']);
+  });
+
+  it('副牌对子第四家：ap10 full 不跨 40 → 保持 add 独立非分对 ♥9', () => {
+    const lead = [cc('H', 3, 200), cc('H', 3, 201)];
+    const partner = [cc('H', 4, 300), cc('H', 4, 301)];
+    const hand = [
+      cc('H', 9, 0), cc('H', 9, 1),
+      cc('H', 10, 2), cc('H', 10, 3),
+      cc('H', 11, 4), cc('H', 11, 5),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: true, attackerPoints: 10 });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    expectValid(r.cards, hand, lead, cfg2, Suit.Hearts);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-9-0', 'H-9-1']);
+  });
+
+  it('副牌对子第四家：近 40 台阶但 full 不跨档 → 保持 add（♥5 对 vs ♥10 对）', () => {
+    // 领出 ♥10 对可见 20 分，ap10 → 基础 30；add=♥5 对(10) → 40(档1)，
+    // full=♥10 对(20) → 50(档1) 同档 → 保持 add。
+    const lead = [cc('H', 10, 200), cc('H', 10, 201)];
+    const partner = [cc('H', 12, 300), cc('H', 12, 301)];
+    const hand = [
+      cc('H', 5, 0), cc('H', 5, 1),       // 独立 5 分对（add）
+      cc('H', 10, 2), cc('H', 10, 3),     // 10 分对（在 10-J 拖拉机内）
+      cc('H', 11, 4), cc('H', 11, 5),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: true, attackerPoints: 10 });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    expectValid(r.cards, hand, lead, cfg2, Suit.Hearts);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-5-0', 'H-5-1']);
+  });
+
+  it('副牌对子第四家：庄家方只用 add，不选 full 拆拖拉机', () => {
+    const lead = [cc('H', 3, 200), cc('H', 3, 201)];
+    const partner = [cc('H', 4, 300), cc('H', 4, 301)];
+    const hand = [
+      cc('H', 9, 0), cc('H', 9, 1),
+      cc('H', 10, 2), cc('H', 10, 3),
+      cc('H', 11, 4), cc('H', 11, 5),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: false, attackerPoints: 30 });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    expectValid(r.cards, hand, lead, cfg2, Suit.Hearts);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-9-0', 'H-9-1']);
+  });
+
+  it('主牌甩牌对子槽第四家：ap20 full 忽略结构取 ♠10 对跨 40', () => {
+    const lead = [cc('S', 3, 200), cc('S', 3, 201), cc('S', 5, 202)];
+    const partner = [cc('S', 4, 300), cc('S', 4, 301), cc('S', 6, 302)];
+    const hand = [
+      cc('S', 8, 0), cc('S', 8, 1),
+      cc('S', 9, 2), cc('S', 9, 3),
+      cc('S', 10, 4), cc('S', 10, 5),
+      cc('S', 11, 6), cc('S', 11, 7),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: true, attackerPoints: 20 });
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    expectValid(r.cards, hand, lead, cfg2, null);
+    expect(r.cards.length).toBe(3);
+    expect(r.cards.filter(c => c.rank === 10).length).toBe(2);
+    expect(r.cards.filter(c => c.rank === 8).length).toBe(1);
+    expect(r.reason).toContain('全力加分');
+  });
+
+  it('主牌甩牌对子槽第四家：ap0 full 不跨 40 → add 保结构出 ♠8 对 + 填充 ♠10', () => {
+    const lead = [cc('S', 3, 200), cc('S', 3, 201), cc('S', 5, 202)];
+    const partner = [cc('S', 4, 300), cc('S', 4, 301), cc('S', 6, 302)];
+    const hand = [
+      cc('S', 8, 0), cc('S', 8, 1),
+      cc('S', 9, 2), cc('S', 9, 3),
+      cc('S', 10, 4), cc('S', 10, 5),
+      cc('S', 11, 6), cc('S', 11, 7),
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfg2, partner, { isAttacker: true, attackerPoints: 0 });
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    expectValid(r.cards, hand, lead, cfg2, null);
+    expect(r.cards.length).toBe(3);
+    expect(r.cards.filter(c => c.rank === 8).length).toBe(2);
+    expect(r.cards.filter(c => c.rank === 10).length).toBe(1);
+    expect(r.reason).not.toContain('全力加分');
+  });
+
+  it('NT 多张对子第四家加分：分对优先，出级牌 10 对而非大王对', () => {
+    const cfgNT10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: null, level: 10 };
+    const lead = [cc('H', 10, 200), cc('H', 10, 201)];
+    const partner = [cc('J', 15, 300), cc('J', 15, 301)];
+    const hand = [
+      cc('C', 10, 0), cc('C', 10, 1),     // 级牌 10 对（20 分）
+      cc('J', 16, 2), cc('J', 16, 3),     // 大王对（非分）
+      ...clubs(8),
+    ];
+    const ctx = fourthWin(cfgNT10, partner, { isAttacker: true });
+    const r = aiFollowPlay(hand, lead, null, ctx);
+    expectValid(r.cards, hand, lead, cfgNT10, null);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-10-0', 'C-10-1']);
+    expect(r.reason).toContain('加分');
+  });
+});

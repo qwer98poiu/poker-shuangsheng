@@ -78,8 +78,12 @@ describe('AI 策略指纹', () => {
     // 2026-12-19 取消 70/75 禁分后仍为 183
     // 2026-12-19 取消庄家方 40 门后为 185
     // 2026-12-20 第三家领出含对 P1 加分后为 183
-    expect(statsA.matches.oppLevel).toEqual({ n: 183, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 183, d: 20 });
+    // 2026-12-20 短门加分改按 add/full 候选实际跨档选择后为 184
+    // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后为 187
+    // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 187
+    // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 187
+    expect(statsA.matches.oppLevel).toEqual({ n: 187, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 187, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -118,6 +122,10 @@ describe('AI 策略指纹', () => {
     // 2026-12-19 取消 70/75 禁分后仍为 7
     // 2026-12-19 取消庄家方 40 门后仍为 7
     // 2026-12-20 第三家领出含对 P1 加分后仍为 7
+    // 2026-12-20 短门加分改按 add/full 候选实际跨档选择后仍为 7
+    // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后仍为 7
+    // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 7
+    // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
@@ -157,6 +165,10 @@ describe('AI 策略指纹', () => {
     // 2026-12-19 取消 70/75 禁分后仍为 140 分 / 18 墩
     // 2026-12-19 取消庄家方 40 门后仍为 140 分 / 18 墩
     // 2026-12-20 第三家领出含对 P1 加分后为 135 分 / 18 墩
+    // 2026-12-20 短门加分改按 add/full 候选实际跨档选择后仍为 135 分 / 18 墩
+    // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
+    // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
+    // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
     expect(ev.finalPts - ev.kouDiAdd).toBe(135);
     expect(ev.tricksPlayed).toBe(18);
   });

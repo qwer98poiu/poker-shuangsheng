@@ -1,8 +1,7 @@
 /**
  * 第三家「领出含对（不含拖拉机）且第二家没盖过」加分规则（P1）。
  *
- * 独立模块避免 helpers / position-policy 之间的循环依赖；临时竞技场快照只改
- * `THIRD_PAIR_ADD_POLICY` 一行即可切换 add/full 消融口径。
+ * 独立模块避免 helpers / position-policy 之间的循环依赖。
  */
 import type { Card, ComboClass } from '../types.js';
 import { cardPointsFromRank } from '../types.js';
@@ -11,19 +10,7 @@ import { detectTractors } from '../pattern/index.js';
 import type { AIContext } from './types.js';
 import { canBeat } from './utils.js';
 import { pointOrder } from './add-score.js';
-import { visibleTrickPoints } from './position-policy.js';
-
-/** 加分选牌模式：闲家接近 40 台阶用 full（全力加分），其余用 add。 */
-export function addFillMode(ctx: AIContext, visiblePoints = 0): 'add' | 'full' {
-  if (!ctx.isAttacker) return 'add';
-  const pts = ctx.attackerPoints + visiblePoints;
-  const next = Math.floor(pts / 40) * 40 + 40;
-  return next - pts <= 10 ? 'full' : 'add';
-}
-
-/** mixed = 既有 add/full 阈值规则；add/full = 消融：新增加分一律用该模式。 */
-export type ThirdPairAddPolicy = 'mixed' | 'add' | 'full';
-export const THIRD_PAIR_ADD_POLICY: ThirdPairAddPolicy = 'mixed';
+import { pickAddOrFullPairs } from './position-policy.js';
 
 export function isThirdPairAddLead(
   tmWin: boolean, position: string, leadCombo: ComboClass,
@@ -32,24 +19,25 @@ export function isThirdPairAddLead(
     && leadCombo.pairCount > 0 && !leadCombo.hasTractor;
 }
 
-export function forcedThirdPairAddMode(): 'add' | 'full' | null {
-  return THIRD_PAIR_ADD_POLICY === 'mixed' ? null : THIRD_PAIR_ADD_POLICY;
-}
-
-/** 本分支给 P1 新增加分选牌用的模式：mixed 沿用既有阈值口径。 */
-export function thirdPairAddMode(
-  ctx: AIContext, leadCombo: ComboClass,
-): 'add' | 'full' {
-  const forced = forcedThirdPairAddMode();
-  if (forced) return forced;
-  return addFillMode(ctx, visibleTrickPoints(ctx, leadCombo.cards));
-}
-
-/** 既有加分分支（mixed 下保留旧阈值，消融时强制 add/full）。 */
-export function thirdPairAddModeFromLegacy(
-  ctx: AIContext, leadCombo: ComboClass, legacy: 'add' | 'full',
-): 'add' | 'full' {
-  return forcedThirdPairAddMode() ?? legacy;
+/**
+ * P1 对子槽 add/full 选择：分别生成 add 与 full 两套对子候选，按对子牌分 +
+ * 本墩可见分 + 已定牌计入本队 40 分台阶，只有闲家且 full 的台阶严格更高才采用
+ * full；庄家方只用 add。
+ */
+export function selectThirdPairAddPairs(
+  pairs: readonly Card[][],
+  count: number,
+  ctx: AIContext,
+  leadCombo: ComboClass,
+  poolCards?: readonly Card[],
+  opts?: { fixedCards?: readonly Card[] },
+): { pairs: Card[][]; mode: 'add' | 'full' } {
+  const picked = pickAddOrFullPairs(
+    ctx, leadCombo,
+    mode => pickThirdPairAddPairs(pairs, count, ctx, leadCombo.cards, mode, poolCards),
+    { fixedCards: opts?.fixedCards },
+  );
+  return { pairs: picked.pairs, mode: picked.full ? 'full' : 'add' };
 }
 
 /**

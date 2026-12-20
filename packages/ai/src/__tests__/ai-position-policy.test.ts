@@ -1,13 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { Suit } from '../types.js';
 import { createCard, isTrump } from '../model.js';
+import { classify } from '../pattern/index.js';
 import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
 import type { AIContext } from '../ai-latest/types.js';
 import {
-  sortDiscards, pickDiscards, selectFillers,
-  hasStrongFollowUp, visibleTrickPoints, secondShouldAvoid, defense80, leadHasPoints,
-  pickTrumpByTier, pickNoSeizeDiscards,
+  sortDiscards, pickDiscards, selectFillers, selectAddOrFullFillers, pickAddOrFullDiscards,
+  pickAddOrFullPairs,
+  fullAddCrossesTier, hasStrongFollowUp, visibleTrickPoints, secondShouldAvoid, defense80,
+  leadHasPoints, pickTrumpByTier, pickNoSeizeDiscards,
 } from '../ai-latest/position-policy.js';
+import { discardNonTrump, padWithDiscards } from '../ai-latest/helpers.js';
 
 const cfg2: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 };
 const cfg5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 5 };
@@ -592,5 +595,196 @@ describe('pickNoSeizeDiscards（第四家不抢无分墩的垫牌）', () => {
     // 副牌够 → 照常取，且不碰常主
     expect(pickNoSeizeDiscards([c('S', 2, 0), c('C', 4, 1), c('D', 6, 2)], 2, ctxOf(nt2))!
       .map(x => x.id)).toEqual(['C-4-1', 'D-6-2']);
+  });
+});
+
+describe('selectAddOrFullFillers（add/full 候选按 40 台阶比较）', () => {
+  // cfg2：♠ 主、级 2；副牌 ♥/♣/♦。领出 ♥ 对子无分，visible=0。
+  const leadPair = classify([c('H', 3, 200), c('H', 3, 201)], cfg2);
+
+  it('近台阶但 full 只拆对拿同分不跨档 → 仍取 add', () => {
+    // ap=30（距 40 台阶 10）：add = ♦K（10 分，不拆 ♣10 对）→ 40 档 1；
+    // full = 拆 ♣10 对取一张 ♣10（10 分）→ 同为档 1 → 不跨档，取 add。
+    const hand = [c('C', 10, 1), c('C', 10, 2), c('C', 5, 3), c('D', 13, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30 });
+    const r = selectAddOrFullFillers(hand, 1, ctx, leadPair, { hand });
+    expect(r.mode).toBe('add');
+    expect(r.cards.map(x => x.id)).toEqual(['D-13-4']);
+  });
+
+  it('远离台阶但 full 实际跨 40 → 取 full', () => {
+    // ap=20（距 40 台阶 20）：add = ♣10+♣5（15 分）→ 35 档 0；
+    // full = ♣10+♠10（20 分，主 10）→ 40 档 1 → 跨档取 full。
+    const hand = [c('C', 10, 1), c('C', 5, 2), c('C', 5, 3), c('S', 10, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20 });
+    const r = selectAddOrFullFillers(hand, 2, ctx, leadPair, { hand });
+    expect(r.mode).toBe('full');
+    expect(r.cards.map(x => x.id).sort()).toEqual(['C-10-1', 'S-10-4']);
+  });
+
+  it('庄家方只取 add，不比较 full', () => {
+    const hand = [c('C', 10, 1), c('C', 5, 2), c('C', 5, 3), c('S', 10, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20 });
+    const r = selectAddOrFullFillers(hand, 2, ctx, leadPair, { hand });
+    expect(r.mode).toBe('add');
+    expect(r.cards.map(x => x.id)).toEqual(['C-10-1', 'C-5-2']);
+  });
+
+  it('fixedCards 已定牌计入跨档：25+5=30(档0) vs 25+5+10=40(档1)', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 25 });
+    expect(fullAddCrossesTier(ctx, leadPair, [c('C', 5, 1)], [c('D', 10, 2)])).toBe(false);
+    expect(fullAddCrossesTier(ctx, leadPair, [c('C', 5, 1)], [c('D', 10, 2)], [c('H', 5, 3)])).toBe(true);
+  });
+});
+
+describe('pickAddOrFullDiscards（pickDiscards 语义 add/full 候选按 40 台阶比较）', () => {
+  // cfg2：♠ 主、级 2。手牌：♣10 对 + ♦5（need=1：add 选 ♦5，拆对 full 选 ♣10）。
+  const hand = [c('C', 10, 1), c('C', 10, 2), c('D', 5, 3)];
+  const lead3 = classify([c('H', 3, 200)], cfg2);
+  const lead10 = classify([c('H', 10, 200)], cfg2);
+
+  it('本墩可见分计入跨档：ap20+可见10 → add 的 5 分不跨档、full 的 10 分跨 40 选 full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, bestSoFar: null });
+    const r = pickAddOrFullDiscards(hand, 1, ctx, lead10);
+    expect(r.mode).toBe('full');
+    expect(r.cards.map(x => x.id)).toEqual(['C-10-1']);
+  });
+
+  it('无可见分 ap20：add 与 full 同为档 0 → 保持 add（不拆 ♣10 对）', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, bestSoFar: null });
+    const r = pickAddOrFullDiscards(hand, 1, ctx, lead3);
+    expect(r.mode).toBe('add');
+    expect(r.cards.map(x => x.id)).toEqual(['D-5-3']);
+  });
+
+  it('近台阶但 full 不跨档：ap30+可见10 → 同为档 1 保持 add', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30, bestSoFar: null });
+    const r = pickAddOrFullDiscards(hand, 1, ctx, lead10);
+    expect(r.mode).toBe('add');
+    expect(r.cards.map(x => x.id)).toEqual(['D-5-3']);
+  });
+
+  it('庄家方只取 add，不比较 full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20, bestSoFar: null });
+    const r = pickAddOrFullDiscards(hand, 1, ctx, lead10);
+    expect(r.mode).toBe('add');
+    expect(r.cards.map(x => x.id)).toEqual(['D-5-3']);
+  });
+
+  it('fixedCards 已定牌计入跨档：ap20 + 固定 10 分 → full 跨 40', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, bestSoFar: null });
+    expect(pickAddOrFullDiscards(hand, 1, ctx, lead3)).toEqual({ cards: [c('D', 5, 3)], mode: 'add' });
+    const r = pickAddOrFullDiscards(hand, 1, ctx, lead3, { fixedCards: [c('H', 10, 0)] });
+    expect(r.mode).toBe('full');
+    expect(r.cards.map(x => x.id)).toEqual(['C-10-1']);
+  });
+});
+
+describe('discardNonTrump / padWithDiscards（垫牌 add/full 候选按 40 台阶比较）', () => {
+  const lead3 = classify([c('H', 3, 200)], cfg2);
+  const lead10 = classify([c('H', 10, 200)], cfg2);
+
+  it('discardNonTrump：无可见分保持 add（♦5），本墩可见 10 分使 full（♣10）跨档', () => {
+    const hand = [c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4), c('S', 2, 5), c('S', 5, 6)];
+    const ctx0 = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, myIndex: 3, playCount: 3, bestSoFar: null });
+    expect(discardNonTrump(hand, 1, ctx0, 'fourth', true, lead3).cards.map(x => x.id))
+      .toEqual(['D-5-3']);
+    expect(discardNonTrump(hand, 1, ctx0, 'fourth', true, lead10).cards.map(x => x.id))
+      .toEqual(['C-10-1']);
+  });
+
+  it('discardNonTrump：近台阶但 full 不跨档（ap30+可见10）保持 add', () => {
+    const hand = [c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4), c('S', 2, 5), c('S', 5, 6)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30, myIndex: 3, playCount: 3, bestSoFar: null });
+    expect(discardNonTrump(hand, 1, ctx, 'fourth', true, lead10).cards.map(x => x.id))
+      .toEqual(['D-5-3']);
+  });
+
+  it('discardNonTrump：庄家方只取 add，不选 full 拆对', () => {
+    const hand = [c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4), c('S', 2, 5), c('S', 5, 6)];
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20, myIndex: 3, playCount: 3, bestSoFar: null });
+    expect(discardNonTrump(hand, 1, ctx, 'fourth', true, lead10).cards.map(x => x.id))
+      .toEqual(['D-5-3']);
+  });
+
+  it('padWithDiscards：已打的固定主牌分计入跨档，ap20+♠10=30 → full 拆 ♣10', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const myTrump = [c('S', 10, 0)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, myIndex: 2, playCount: 2, bestSoFar: null });
+    const r = padWithDiscards(hand, myTrump, 2, ctx, true, 'third', lead3);
+    expect(r.cards.map(x => x.id)).toEqual(['S-10-0', 'C-10-1']);
+    expect(r.reason).toContain('加分');
+  });
+
+  it('padWithDiscards：近台阶但 full 不跨档（ap30+固定10=40）保持 add', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30, myIndex: 2, playCount: 2, bestSoFar: null });
+    expect(padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'third', lead3).cards.map(x => x.id))
+      .toEqual(['S-10-0', 'D-5-3']);
+  });
+
+  it('padWithDiscards：庄家方只取 add，不选 full 拆对', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20, myIndex: 2, playCount: 2, bestSoFar: null });
+    expect(padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'third', lead3).cards.map(x => x.id))
+      .toEqual(['S-10-0', 'D-5-3']);
+  });
+});
+
+
+describe('pickAddOrFullPairs（对子 add/full 候选按 40 台阶比较）', () => {
+  const lead3 = classify([c('H', 3, 200)], cfg2);
+  const lead10 = classify([c('H', 10, 200)], cfg2);
+  const zeroPair = [c('C', 3, 1), c('C', 3, 2)];         // 0 分对
+  const tenPair = [c('D', 5, 3), c('D', 5, 4)];          // 10 分对
+  const twentyPair = [c('C', 10, 5), c('C', 10, 6)];     // 20 分对
+
+  it('本墩可见分计入跨档：ap20+可见10 → add 0 分不跨、full 20 分跨 40 选 full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20 });
+    const r = pickAddOrFullPairs(ctx, lead10, m => [m === 'full' ? twentyPair : zeroPair]);
+    expect(r.full).toBe(true);
+    expect(r.pairs).toEqual([twentyPair]);
+  });
+
+  it('无可见分 ap20：add 0 分与 full 10 分同为档 0 → 保持 add', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20 });
+    const r = pickAddOrFullPairs(ctx, lead3, m => [m === 'full' ? tenPair : zeroPair]);
+    expect(r.full).toBe(false);
+    expect(r.pairs).toEqual([zeroPair]);
+  });
+
+  it('近台阶仍不跨档：ap30+可见10 → add 10 分与 full 20 分同为档 1 保持 add', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30 });
+    const r = pickAddOrFullPairs(ctx, lead10, m => [m === 'full' ? twentyPair : tenPair]);
+    expect(r.full).toBe(false);
+    expect(r.pairs).toEqual([tenPair]);
+  });
+
+  it('庄家方只用 add，不调用 full 选择器', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20 });
+    const modes: string[] = [];
+    const r = pickAddOrFullPairs(ctx, lead10, m => {
+      modes.push(m);
+      return [m === 'full' ? twentyPair : zeroPair];
+    });
+    expect(modes).toEqual(['add']);
+    expect(r.full).toBe(false);
+    expect(r.pairs).toEqual([zeroPair]);
+  });
+
+  it('fixedCards 已定牌计入跨档：ap20 + 固定 10 分 → full 跨 40', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20 });
+    const r = pickAddOrFullPairs(ctx, lead3,
+      m => [m === 'full' ? twentyPair : zeroPair],
+      { fixedCards: [c('H', 10, 0)] });
+    expect(r.full).toBe(true);
+    expect(r.pairs).toEqual([twentyPair]);
+  });
+
+  it('full 候选为空时退回 add', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30 });
+    const r = pickAddOrFullPairs(ctx, lead10, m => (m === 'full' ? [] : [zeroPair]));
+    expect(r.full).toBe(false);
+    expect(r.pairs).toEqual([zeroPair]);
   });
 });

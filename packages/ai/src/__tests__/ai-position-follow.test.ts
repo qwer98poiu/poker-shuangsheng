@@ -1938,3 +1938,46 @@ describe('第四家：不抢无分墩', () => {
     expect(r.reason).toBe('垫牌（无分墩，不抢）');
   });
 });
+
+// ================================================================
+// 短门加分：分别计算 add/full 候选，按实际 40 分台阶选择
+// ================================================================
+
+describe('短门加分：add/full 候选按实际 40 台阶选择', () => {
+  it('近 40 台阶但 full 只拆对拿同分不跨档 → 保持 add（不拆 ♣10 对）', () => {
+    // 主 ♠、级 2；P0 领出 ♥3 对子，P1 跟 ♥4 对子（P3 队友大）。P3 只有一张 ♥6 → 短门 1 张。
+    // ap=30：add = ♦K（10 分）→ 40 档 1；full = 拆 ♣10 对取一张 ♣10（10 分）→ 也档 1 → 取 add。
+    const cfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 };
+    const lead: Card[] = [cc('H', 3, 200), cc('H', 3, 201)];
+    const hand = [cc('H', 6, 0), cc('C', 10, 1), cc('C', 10, 2), cc('C', 5, 3), cc('D', 13, 4)];
+    const ctx = ctxOf(cfg, {
+      myIndex: 3, playCount: 3, leadPlayerIndex: 0,
+      bestSoFar: { cards: [cc('H', 4, 100), cc('H', 4, 101)], playerIndex: 1 },
+      isAttacker: true, attackerPoints: 30,
+    });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfg);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['D-13-4', 'H-6-0']);
+  });
+
+  it('甩牌短门：远离 40 台阶但 full 实际跨 40 → 取 full（出主 10）', () => {
+    // 主 ♠、级 7，declarerIndex=1（P0/P2 闲家）；P0 甩 ♥ 4 张（含 K 10 分可见）。
+    // ap=10 + 可见 10 + add 15 = 35（档 0）；full 25 分 → 45（档 1）→ 取 full。
+    const cfg: TrumpDeclaration = { declarerIndex: 1, trumpSuit: Suit.Spades, level: 7 };
+    const lead: Card[] = [cc('H', 14, 200), cc('H', 14, 201), cc('H', 13, 200), cc('H', 12, 200)];
+    const hand = [
+      cc('H', 3, 0),
+      cc('C', 10, 1), cc('C', 5, 2), cc('S', 10, 3), cc('S', 5, 4), cc('C', 3, 5),
+    ];
+    const ctx = ctxOf(cfg, {
+      declarerIndex: 1,
+      myIndex: 2, playCount: 2, leadPlayerIndex: 0,
+      bestSoFar: { cards: lead, playerIndex: 0 },
+      isAttacker: true, attackerPoints: 10,
+    });
+    const r = aiFollowPlay(hand, lead, Suit.Hearts, ctx);
+    checkFollow(r.cards, hand, lead, 'H', cfg);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['C-10-1', 'C-5-2', 'H-3-0', 'S-10-3']);
+    expect(r.reason).toContain('加分');
+  });
+});

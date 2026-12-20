@@ -32,7 +32,7 @@ export function hasStrongFollowUp(hand: Card[], ctx: TrumpDeclaration): boolean 
   return (throwable?.cards.length ?? 0) > 0;
 }
 
-function pointsOf(cards: Card[]): number {
+function pointsOf(cards: readonly Card[]): number {
   return cards.reduce(
     (s, c) => s + (isPointRank(c.rank) ? (c.rank === Rank.Five ? 5 : 10) : 0), 0);
 }
@@ -403,6 +403,64 @@ export function pickFlushFollowCards(
 }
 
 /**
+ * 闲家把 add 候选换成 full 候选是否让本队 40 分台阶严格升高。
+ * `fixedCards` 为本次出牌中两候选共有的已定牌（如短门已跟的同花色牌），计入跨档判定。
+ */
+export function fullAddCrossesTier(
+  ctx: AIContext, leadCombo: ComboClass,
+  addCards: readonly Card[], fullCards: readonly Card[],
+  fixedCards: readonly Card[] = [],
+): boolean {
+  if (!ctx.isAttacker) return false;
+  const vis = visibleTrickPoints(ctx, leadCombo.cards);
+  const base = ctx.attackerPoints + vis + pointsOf(fixedCards);
+  const tier = (p: number): number => Math.floor((base + p) / 40);
+  return tier(pointsOf(fullCards)) > tier(pointsOf(addCards));
+}
+
+/**
+ * 对子版 add/full 候选比较：分别调用 `select('add')` 与 `select('full')` 生成
+ * 对子集，只有闲家且 full 让本队 40 分台阶严格升高时才采用 full；庄家方只用 add。
+ */
+export function pickAddOrFullPairs(
+  ctx: AIContext, leadCombo: ComboClass,
+  select: (mode: 'add' | 'full') => Card[][],
+  opts?: { fixedCards?: readonly Card[] },
+): { pairs: Card[][]; full: boolean } {
+  const add = select('add');
+  if (!ctx.isAttacker) return { pairs: add, full: false };
+  const full = select('full');
+  if (full.length > 0
+      && fullAddCrossesTier(ctx, leadCombo, add.flat(), full.flat(), opts?.fixedCards)) {
+    return { pairs: full, full: true };
+  }
+  return { pairs: add, full: false };
+}
+
+/**
+ * 垫牌版 add/full 候选比较（`pickDiscards` 语义）：分别生成 add 与 full 候选，
+ * full 允许拆对，只有闲家且 full 让本队 40 分台阶严格升高时才采用 full；
+ * 庄家方只用 add。`fixedCards` 为两候选共有的已定牌，计入跨档判定。
+ */
+export function pickAddOrFullDiscards(
+  hand: Card[], need: number, ctx: AIContext, leadCombo: ComboClass,
+  opts?: {
+    visiblePoints?: number;
+    wholeUnitsOnly?: boolean;
+    fixedCards?: readonly Card[];
+  },
+): { cards: Card[]; mode: 'add' | 'full' } {
+  const { fixedCards = [], ...discardOpts } = opts ?? {};
+  const add = pickDiscards(hand, need, ctx, 'add', discardOpts);
+  if (!ctx.isAttacker) return { cards: add, mode: 'add' };
+  const full = pickDiscards(hand, need, ctx, 'full', { ...discardOpts, allowBreakPair: true });
+  if (fullAddCrossesTier(ctx, leadCombo, add, full, fixedCards)) {
+    return { cards: full, mode: 'full' };
+  }
+  return { cards: add, mode: 'add' };
+}
+
+/**
  * 加分选牌：优先含分花色整门垫出（断门，第三/四家加分场景）；
  * 闲家时与"全力加分"（full + 允许拆对）比较，后者跨入更高 40 台阶时采用（闲家全力冲分）。
  */
@@ -413,14 +471,7 @@ export function pickBestAddCards(
     ?? planAddCards(hand, leadLen, ctx, { hand });
   if (!ctx.isAttacker) return base;
   const fullCards = pickDiscards(hand, leadLen, ctx, 'full', { allowBreakPair: true });
-  const vis = visibleTrickPoints(ctx, leadCombo.cards);
-  const ptsOf = (cs: Card[]) => cs.reduce(
-    (s, c) => s + (isPointRank(c.rank) ? (c.rank === Rank.Five ? 5 : 10) : 0), 0);
-  const tier = (p: number) => Math.floor((ctx.attackerPoints + vis + p) / 40);
-  if (ptsOf(fullCards) > ptsOf(base) && tier(ptsOf(fullCards)) > tier(ptsOf(base))) {
-    return fullCards;
-  }
-  return base;
+  return fullAddCrossesTier(ctx, leadCombo, base, fullCards) ? fullCards : base;
 }
 
 /**
@@ -473,4 +524,29 @@ export function selectFillers(
     chosen.push(...pickDiscards(trumps, need - chosen.length, ctx, mode, opts));
   }
   return sortDiscards(chosen, ctx, mode).slice(0, need);
+}
+
+/**
+ * 闲家加分填充选牌：分别计算 add 与 full 候选，只有 full 让本队 40 分台阶
+ * 严格升高时才采用 full；庄家方只用 add。full 候选允许拆对，由 full 排序自身
+ * 决定是否拆对。
+ */
+export function selectAddOrFullFillers(
+  hand: Card[], need: number, ctx: AIContext, leadCombo: ComboClass,
+  opts?: {
+    hand?: readonly Card[];
+    visiblePoints?: number;
+    padMode?: boolean;
+    /** 本次出牌中已固定、两候选共有的牌（如短门已跟的同花色牌），计入跨档判定。 */
+    fixedCards?: readonly Card[];
+  },
+): { cards: Card[]; mode: 'add' | 'full' } {
+  const { fixedCards = [], ...fillOpts } = opts ?? {};
+  const add = selectFillers(hand, need, ctx, 'add', fillOpts);
+  if (!ctx.isAttacker) return { cards: add, mode: 'add' };
+  const full = selectFillers(hand, need, ctx, 'full', { ...fillOpts, allowBreakPair: true });
+  if (fullAddCrossesTier(ctx, leadCombo, add, full, fixedCards)) {
+    return { cards: full, mode: 'full' };
+  }
+  return { cards: add, mode: 'add' };
 }

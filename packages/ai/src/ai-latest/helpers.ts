@@ -13,15 +13,13 @@ import { isBigOffSuitCard, discardSort, pairSortAsc, isTeammateWinning } from '.
 import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
-  visibleTrickPoints, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
-  pickDiscards, type DiscardMode,
+  visibleTrickPoints, selectFillers, selectAddOrFullFillers, secondShouldAvoid,
+  shouldBreakPairForPoints, pickDiscards, type DiscardMode,
 } from './position-policy.js';
-import { planAddCards, pickAddTractor } from './add-planner.js';
+import { pickAddTractor } from './add-planner.js';
 import { selectAvoid } from './avoid-ladder.js';
 import { annotateReason } from './reason.js';
-import {
-  addFillMode, isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, thirdPairAddModeFromLegacy,
-} from './third-pair-add.js';
+import { isThirdPairAddLead } from './third-pair-add.js';
 
 // ---- Sorting helpers ----
 
@@ -322,21 +320,28 @@ export function discardNonTrump(
     && hand.some(c => isPointRank(c.rank));
   const legacyAdd = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
   const addPt = legacyAdd || p1Active;
-  const legacyMode: 'add' | 'full' = addFillMode(ctx);
-  const addMode = p1Active
-    ? (legacyAdd ? thirdPairAddModeFromLegacy(ctx, combo, legacyMode) : thirdPairAddMode(ctx, combo))
-    : legacyMode;
-  const mode: DiscardMode = position === 'second'
-    ? ((secondShouldAvoidFollowing(hand, combo, ctx) || forceAvoid) ? 'avoid' : 'open')
-    : addPt ? addMode : 'avoid';
-  const cards = selectFillers(hand, leadLen, ctx, mode, {
-    allowBreakPair: p1Active
-      ? (mode === 'full')
-      : shouldBreakPairForPoints(ctx, combo),
-    visiblePoints: visibleTrickPoints(ctx, combo.cards),
-  });
+  const visiblePoints = visibleTrickPoints(ctx, combo.cards);
+  let mode: DiscardMode;
+  let cards: Card[];
+  if (position === 'second') {
+    mode = (secondShouldAvoidFollowing(hand, combo, ctx) || forceAvoid) ? 'avoid' : 'open';
+    cards = selectFillers(hand, leadLen, ctx, mode, {
+      allowBreakPair: shouldBreakPairForPoints(ctx, combo),
+      visiblePoints,
+    });
+  } else if (addPt) {
+    const picked = selectAddOrFullFillers(hand, leadLen, ctx, combo, { visiblePoints });
+    mode = picked.mode;
+    cards = picked.cards;
+  } else {
+    mode = 'avoid';
+    cards = selectFillers(hand, leadLen, ctx, mode, {
+      allowBreakPair: shouldBreakPairForPoints(ctx, combo),
+      visiblePoints,
+    });
+  }
   // 第四家恒标注：不加分时（avoid）标注避分；第二/三家保持原样。
-  // 本函数内 mode 仅来自上方三元（avoid/open/add/full），不产生 forbid。
+  // 本函数内 mode 仅来自上方分支（avoid/open/add/full），不产生 forbid。
   const intent = addPt ? 'add'
     : (position === 'fourth' && mode === 'avoid') ? 'avoid' : 'none';
   // 垫出的全是主牌（缺门不能毙、手牌全主）→ 垫主牌（与 finishTeammateWin 一致）
@@ -365,20 +370,18 @@ export function padWithDiscards(
   // 第三/四家走新规划器（padMode：第三/四家加分垫牌用 NT 风格）；第二家保持旧行为。
   // “已证明不可盖”只增加第三家的加分判定，不收紧这里的既有加分：队友大仍按加分垫牌。
   const addPts = !shouldAvoid && tmWin;
-  const p1Forced = addPts && isThirdPairAddLead(tmWin, position, leadCombo)
-    && nonTrump.some(c => isPointRank(c.rank))
-    ? forcedThirdPairAddMode() : null;
+  const visiblePoints = visibleTrickPoints(ctx, leadCombo.cards);
   const fillers = addPts
     ? ((position === 'third' || position === 'fourth')
-        ? (p1Forced === 'full'
-            ? pickDiscards(nonTrump, need, ctx, 'full', {
-                allowBreakPair: true,
-                visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
-              })
-            : planAddCards(nonTrump, need, ctx, { hand, padMode: true }))
+        ? selectAddOrFullFillers(nonTrump, need, ctx, leadCombo, {
+            hand,
+            padMode: true,
+            visiblePoints,
+            fixedCards: myTrump.slice(0, leadLen),
+          }).cards
         : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
     : pickDiscards(nonTrump, need, ctx, 'avoid', {
-      visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
+      visiblePoints,
     });
   const cards = [...myTrump, ...fillers].slice(0, leadLen);
   const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');
