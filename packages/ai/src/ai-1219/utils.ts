@@ -5,6 +5,8 @@ import type { Card, CardSuit } from '../types.js';
 import { Rank, Suit, isPointRank } from '../types.js';
 import type { TrumpDeclaration } from '../types.js';
 import { isTrump, getEffectiveRank } from '../model.js';
+import { compareTwo } from '../comparing/index.js';
+import { classify } from '../pattern/index.js';
 import type { AIContext, PlayPosition } from './types.js';
 
 // ---- Position helpers ----
@@ -23,13 +25,26 @@ export function isTeammateWinning(ctx: AIContext): boolean {
   return best.playerIndex === (ctx.myIndex + 2) % 4;
 }
 
-/** Whether the given cards can beat the current best in the trick. */
+/**
+ * Whether the given cards can beat the current best in the trick.
+ *
+ * 甩牌领出且三家都完整跟牌时，引擎按「最长子牌型 / 对子成分」比较
+ * （`compareTwo`），不是整手最大点数：主牌毙副牌甩牌时两手最大牌
+ * 可能都在不受比较的子牌型里。其余情况（单张/对子/拖拉机、槽位
+ * 子集比较）仍用最大有效点数，与既有选牌分支一致。
+ */
 export function canBeat(
   cards: Card[],
   best: { cards: Card[]; playerIndex: number } | null | undefined,
+  leadCards: Card[],
   config: TrumpDeclaration,
 ): boolean {
   if (!best || best.cards.length === 0) return true;
+  if (leadCards.length === cards.length
+      && leadCards.length === best.cards.length
+      && classify(leadCards, config).type === 'throw') {
+    return compareTwo(best.cards, cards, leadCards, config) === 'second';
+  }
   const myMax = Math.max(...cards.map(c => getEffectiveRank(c, config)));
   const bestMax = Math.max(...best.cards.map(c => getEffectiveRank(c, config)));
   return myMax > bestMax;
@@ -66,6 +81,19 @@ export function getTopOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
     if (r !== config.level) return r;
   }
   return Rank.Ten; // fallback
+}
+
+/**
+ * Get the second-highest non-trump rank for a given off-suit.
+ * Level rank cards are trump and skipped: level 2 -> A, K; level=A -> K, Q;
+ * level=K -> A, Q; level=Q -> A, K.
+ */
+export function getSecondOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
+  const top = getTopOffSuitRank(suit, config);
+  for (const r of [Rank.Ace, Rank.King, Rank.Queen, Rank.Jack, Rank.Ten]) {
+    if (r !== config.level && r !== top) return r;
+  }
+  return Rank.Nine; // fallback
 }
 
 /** Whether a card is a "big card" (大牌) in its off-suit. */
@@ -108,6 +136,37 @@ function shouldAvoidBreakingPair(card: Card, hand: Card[], ctx: AIContext): bool
   const projTier = Math.floor(projected / 40);
   return projTier === currTier;
 }
+
+/** `cards` 中与 `card` 同花色同点数的张数 ≥ 2（这张牌属于对子）。 */
+export function breaksPairIn(cards: Card[], card: Card): boolean {
+  return cards.filter(c => c.suit === card.suit && c.rank === card.rank).length >= 2;
+}
+
+/**
+ * 同有效点数、同为级牌时：不成对的单张先于对子成员（零代价保对）。
+ *
+ * 有主局的副级牌（各门同级、eff 700）与无主局的所有级牌（eff 800）会在排序/
+ * 取最小最大时撞成平局；此时拆对没有任何收益。非级牌或点数不同返回 0，
+ * 由调用方保留原比较结果。`pool` 传当前可判断对子的牌池（通常为主牌全集）。
+ */
+export function levelSingleTiebreak(
+  a: Card, b: Card, pool: Card[], config: TrumpDeclaration,
+): number {
+  if (a.rank !== config.level || b.rank !== config.level) return 0;
+  if (getEffectiveRank(a, config) !== getEffectiveRank(b, config)) return 0;
+  const ap = breaksPairIn(pool, a) ? 1 : 0;
+  const bp = breaksPairIn(pool, b) ? 1 : 0;
+  return ap - bp;
+}
+
+/** 稳定排序：只把同为级牌且同有效点数的单张挪到对子成员之前，其余顺序不变。 */
+export function sortPreferLevelSingle(cards: Card[], config: TrumpDeclaration): Card[] {
+  return [...cards].sort((a, b) => levelSingleTiebreak(a, b, cards, config));
+}
+
+/**
+ * 盖不过 / 必输墩垫牌已统一由 `avoid-ladder.ts` 的 `selectAvoid` 选牌。
+ */
 
 // ---- Sort helpers ----
 
@@ -166,7 +225,13 @@ export function discardSort(
     }
     // When adding points: 10 > K > 5 (dump low-rank 10 first, keep K).
     if (teammateWinning && isPointRank(a.rank) && isPointRank(b.rank)) {
-      return pointDumpPriority(a.rank) - pointDumpPriority(b.rank);
+      const pd = pointDumpPriority(a.rank) - pointDumpPriority(b.rank);
+      if (pd !== 0) return pd;
+    }
+    // 同为级牌且同有效点数（副级牌跨门）：不拆对的单张先出。
+    if (hand && config) {
+      const lv = levelSingleTiebreak(a, b, hand, config);
+      if (lv !== 0) return lv;
     }
     return a.rank - b.rank;
   };
@@ -196,7 +261,8 @@ export function fillerSort(
     }
     // When adding points: 10 > K > 5 (dump low-rank 10 first, keep K).
     if (teammateWinning && isPointRank(a.rank) && isPointRank(b.rank)) {
-      return pointDumpPriority(a.rank) - pointDumpPriority(b.rank);
+      const pd = pointDumpPriority(a.rank) - pointDumpPriority(b.rank);
+      if (pd !== 0) return pd;
     }
     // Prefer non-trump over trump as fillers
     const aTr = isTrump(a, config) ? 100 : 0;
@@ -206,6 +272,11 @@ export function fillerSort(
     const aLvl = a.rank === config.level ? 100 : 0;
     const bLvl = b.rank === config.level ? 100 : 0;
     if (aLvl !== bLvl) return aLvl - bLvl;
+    // 同为级牌且同有效点数：不拆对的单张先出。
+    if (hand) {
+      const lv = levelSingleTiebreak(a, b, hand, config);
+      if (lv !== 0) return lv;
+    }
     return a.rank - b.rank;
   };
 }

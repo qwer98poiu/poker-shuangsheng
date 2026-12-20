@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20 17:39
+
+### 提取 ai-1219 基线并归档 ai-1108
+
+**问题**：`ai-latest` 在 2026-12-19 之后新增 P1 加分规则，2026-12-19 的「统一避分梯子（含取消 70/75 禁分与单张 5 档位庄家方 40 门）」状态没有冻结基线，无法单独对照；`ai-1108` 已归档要求移除。
+
+**修复**：用 `git archive` 提取 2026-12-19 15:21 的 `ai-latest` 为 `ai-1219`（26 个文件，逐字节保持快照），在 `@poker/ai` 注册 `ai1219` 命名空间，加入竞技场策略与合法性测试（pair 42/43）。其 Elo 为 2026-12-19 实测的 1424：`elo-matches.json` 中三条 ai-latest 边改归 ai-1219；ai-latest 此后有 P1 改动，维持待重测。归档 `ai-1108`：删除快照、导出、适配器、合法性用例与全部 Elo 边，README 中英移入已归档列表；整体竞技场与 deal 竞技场的 `--strategy-b` 默认改为 `ai-1219`，record 可选策略列表同步更新；引用 ai-1108 的测试改用仍存的基线。
+
+**新增 1 项测试、删除 1 项测试、修改 1 项测试**（historical-strategies.test.ts：新增 1 项、删除 1 项；record-e2e.test.ts：修改 1 项），引擎 291 项 + ai 1333 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2346 项通过。
+
+- **影响文件**：`packages/ai/src/ai-1219/`、`packages/ai/src/ai-1108/`（删除）、`packages/ai/src/index.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/record.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`、`packages/arena/src/__tests__/deal-arena.test.ts`、`packages/arena/src/__tests__/leg-skip.test.ts`、`packages/arena/src/__tests__/record-e2e.test.ts`、`packages/arena/scripts/elo-matches.json`、`README.md`
+
 ## 2026-12-20 17:26
 
 ### 第三家领出含对且第二家没盖过时加分（P1）

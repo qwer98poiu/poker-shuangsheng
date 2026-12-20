@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { engineStrategy, ai0929Strategy, ai1031Strategy, ai1108Strategy, ai1122Strategy, ai1128Strategy } from '../strategies.js';
+import { engineStrategy, ai0929Strategy, ai1031Strategy, ai1122Strategy, ai1128Strategy, ai1219Strategy } from '../strategies.js';
 import { playMatch } from '../match.js';
 
 /**
@@ -32,9 +32,9 @@ describe('historical strategies legality', () => {
     }
   });
 
-  it('ai-1108（086ac7d, 11-08 第四家盖不过时不加分）：无中止、无验牌回退', () => {
-    for (const pair of [34, 35]) {
-      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1108Strategy, engineStrategy], captureEvents: true });
+  it('ai-1219（287f32, 12-19 取消避分梯子第 3 档庄家方 40 门）：无中止、无验牌回退', () => {
+    for (const pair of [42, 43]) {
+      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1219Strategy, engineStrategy], captureEvents: true });
       expect(m.abortedHands).toBe(0);
       for (const ev of m.events) expect(ev.errors).toBe(0);
     }

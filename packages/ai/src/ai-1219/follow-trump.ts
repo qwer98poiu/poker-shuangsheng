@@ -8,15 +8,19 @@ import { isTrump, getEffectiveRank } from '../model.js';
 import { findAllPairs, detectTractors } from '../pattern/index.js';
 import { compareTwo, matchPattern } from '../comparing/index.js';
 import type { AIContext } from './types.js';
-import { canBeat, maxCardT, discardSort } from './utils.js';
+import {
+  canBeat, maxCardT, discardSort,
+  levelSingleTiebreak, sortPreferLevelSingle,
+} from './utils.js';
+import { selectAvoid } from './avoid-ladder.js';
 import { isOnlyLegalPlay } from '../following/index.js';
 import { findThrowableOffSuitCombos } from './throw-detector.js';
 import { annotateReason } from './reason.js';
 import {
   pairKillSort, discardNonTrump, padWithDiscards,
-  canAddPoints, isMaxPattern, tryMatchTractorSlots,
+  canAddPointsWithProvenUnbeatable, secondShouldAvoidFollowing, secondTrickIsProvenUnbeatable, isMaxPattern, tryMatchTractorSlots,
   attackerNearThreshold, attackerScoreAfterTrick, attackerTier,
-  analyzePairStructure, pickTractorSplitPair,
+  analyzePairStructure, pickTractorSplitPair, selectAvoidPairSlots,
   type PairSplitMode,
 } from './helpers.js';
 import {
@@ -24,6 +28,7 @@ import {
   pickDiscards, secondShouldAvoid, minEff, maxEff,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
+import { planAddCards, planAddTrump } from './add-planner.js';
 
 // ---- Kill mode ----
 
@@ -31,14 +36,43 @@ import {
  *  max=最大主牌毙；a-or-max=不小于A的最小主牌毙（没有则最大）。 */
 export type KillMode = 'auto' | 'max' | 'a-or-max';
 
-/** 避分时主牌的垫出优先级键（越小越先垫，对应规格第二家第 5 条主牌部分）：
- *  非分单(0) < 分单(1，级牌归保底类) < 非分对成员(2) < 分对成员(3) < A/级牌/王保底(4)。
- *  垫分牌损失分，垫 A/级牌/王损失控制力——宁垫分牌保 A/级牌/王；不拆对先于拆对。 */
-function trumpDumpKey(c: Card, pool: Card[], ctx: AIContext): number {
-  if (getEffectiveRank(c, ctx) >= aceEff(ctx)) return 4; // 主A、级牌、王保底
-  const inPair = pool.some(x => x.id !== c.id && x.suit === c.suit && x.rank === c.rank);
-  if (isPointRank(c.rank)) return inPair ? 3 : 1;
-  return inPair ? 2 : 0;
+/** 同花色同点数的另一张牌（对子成员判定，与 open 保结构档位一致）。 */
+function hasPairPartner(pool: Card[], c: Card): boolean {
+  return pool.some(x => x.id !== c.id && x.suit === c.suit && x.rank === c.rank);
+}
+
+/**
+ * 第二家 <=15 张、单张吊主盖不过且未触发避分（open 路径，非避分场景）：
+ * 按计划 0.1「open 保持原样」保留原有保结构选牌，不套用避分梯子：
+ * A 以下单张 → A 以下独立对 → A 以下拖拉机 → A 及以上，同档取最小。
+ */
+function pickSecondOpenTrumpSingle(pool: Card[], ctx: AIContext): Card {
+  const tractorIds = new Set(detectTractors(pool, ctx).flat().map(c => c.id));
+  const tier = (c: Card): number => {
+    if (getEffectiveRank(c, ctx) >= aceEff(ctx)) return 4;
+    if (tractorIds.has(c.id)) return 3;
+    return hasPairPartner(pool, c) ? 2 : 1;
+  };
+  const sorted = [...pool].sort((a, b) =>
+    (tier(a) - tier(b))
+    || (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+    || levelSingleTiebreak(a, b, pool, ctx));
+  return sorted[0];
+}
+
+/** 同有效点数平局时的取牌方向：单张先于对子/拖拉机成员（不拆结构）。
+ *  `singles` 必须由**整手主牌** unitize 得到——对过滤后的能盖池判定，
+ *  会把「拖拉机里只有一张能盖」的牌误当单张。 */
+function pickMinEffPreferSingle(cards: Card[], ctx: AIContext, singles: Set<string>): Card {
+  const best = minEff(cards, ctx);
+  return cards.find(c => getEffectiveRank(c, ctx) === getEffectiveRank(best, ctx)
+    && singles.has(c.id)) ?? best;
+}
+
+function pickMaxEffPreferSingle(cards: Card[], ctx: AIContext, singles: Set<string>): Card {
+  const best = maxEff(cards, ctx);
+  return cards.find(c => getEffectiveRank(c, ctx) === getEffectiveRank(best, ctx)
+    && singles.has(c.id)) ?? best;
 }
 
 
@@ -82,6 +116,7 @@ export function followTrumpLead(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const leadLen = leadCards.length;
   const myTrump = hand.filter(c => isTrump(c, ctx));
@@ -105,7 +140,7 @@ export function followTrumpLead(
 
   // NT special handling for trump follow
   if (ctx.trumpSuit === null && ctx.ntState) {
-    return followNTTrumpLead(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin);
+    return followNTTrumpLead(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin, forceAvoid);
   }
 
   // Use bestSoFar's max rank (not leadMax) — someone may have already beaten the lead.
@@ -120,23 +155,26 @@ export function followTrumpLead(
       const canBeatCards = myTrump.filter(c => getEffectiveRank(c, ctx) > currentMax);
 
       if (position === 'second') {
-        // 第3条：出最小主牌（不一定盖过）；有拖拉机或可甩副牌 → 出最大主牌；
-        // 避分（>15 张）：非分小牌优先，级牌次之，分牌再次，主 A/王保底
-        if (hasStrongFollowUp(hand, ctx)) {
-          myTrump.sort((a, b) => getEffectiveRank(b, ctx) - getEffectiveRank(a, ctx));
-          const cards = [myTrump[0]];
+        // 第3条：出最小主牌（不一定盖过）；能盖过且有拖拉机或可甩副牌 → 出最大主牌；
+        // 「能盖过」是前提：盖不过时本墩必输，出最大主牌只会白送大牌（还可能拆对/拆拖拉机），
+        // 没有抢权收益。
+        if (canBeatCards.length > 0 && hasStrongFollowUp(hand, ctx)) {
+          canBeatCards.sort((a, b) => (getEffectiveRank(b, ctx) - getEffectiveRank(a, ctx))
+            || levelSingleTiebreak(a, b, myTrump, ctx));
+          const cards = [canBeatCards[0]];
           const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
             leadCombo, 1, ctx, position, tmWin, false, 'none');
           return { cards, reason };
         }
-        if (secondShouldAvoid(hand)) {
-          myTrump.sort((a, b) => (trumpDumpKey(a, myTrump, ctx) - trumpDumpKey(b, myTrump, ctx))
-            || (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)));
-        } else {
-          myTrump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
-        }
-        const cards = [myTrump[0]];
-        const intent = secondShouldAvoid(hand) ? 'avoid' : 'none';
+        // 盖不过：触发避分走 2.5 梯子（主牌 5–10 档）；<=15 未触发避分为 open 路径保持原样。
+        const trickPts = visibleTrickPoints(ctx, leadCards);
+        const handAvoid = secondShouldAvoid(hand);
+        const provenAvoid = !handAvoid && secondTrickIsProvenUnbeatable(leadCombo, ctx);
+        const chosen = (hand.length <= 15 && !handAvoid && !provenAvoid)
+          ? pickSecondOpenTrumpSingle(myTrump, ctx)
+          : (selectAvoid(myTrump, 1, ctx, { visiblePoints: trickPts })[0] ?? myTrump[0]);
+        const cards = [chosen];
+        const intent = (handAvoid || provenAvoid) ? 'avoid' : 'none';
         const reason = annotateReason('同花色出小', cards, myTrump, myTrump,
           leadCombo, 1, ctx, position, tmWin, false, intent);
         return { cards, reason };
@@ -146,30 +184,42 @@ export function followTrumpLead(
         // 第4条：出A或更大且盖过前两家；有强牌 → 最大能盖；
         // 有分 → 主级牌或更大；盖不过 → 最小主牌且不加分
         if (canBeatCards.length > 0) {
+          // 同有效点数平局时单张先于对子/拖拉机成员（仅打破平局，不改点数选择）。
+          // 结构按整手主牌判定，见 pickMinEffPreferSingle 注释。
+          const singles = new Set(
+            unitize(myTrump, ctx).filter(u => u.kind === 'single')
+              .flatMap(u => u.cards.map(c => c.id)),
+          );
           let chosen: Card;
           if (hasStrongFollowUp(hand, ctx)) {
-            chosen = maxEff(canBeatCards, ctx);
+            chosen = pickMaxEffPreferSingle(canBeatCards, ctx, singles);
           } else if (visibleTrickPoints(ctx, leadCards) > 0) {
             const lvlEff = getEffectiveRank(
               { suit: ctx.trumpSuit ?? Suit.Spades, rank: ctx.level as Rank, isJoker: false, id: '' } as Card, ctx);
             const lvlOrBigger = canBeatCards.filter(c => getEffectiveRank(c, ctx) >= lvlEff);
-            chosen = lvlOrBigger.length > 0 ? minEff(lvlOrBigger, ctx) : maxEff(canBeatCards, ctx);
+            chosen = lvlOrBigger.length > 0
+              ? pickMinEffPreferSingle(lvlOrBigger, ctx, singles)
+              : pickMaxEffPreferSingle(canBeatCards, ctx, singles);
           } else {
             const big = canBeatCards.filter(c => getEffectiveRank(c, ctx) >= aceEff(ctx));
-            chosen = big.length > 0 ? minEff(big, ctx) : maxEff(canBeatCards, ctx);
+            chosen = big.length > 0
+              ? pickMinEffPreferSingle(big, ctx, singles)
+              : pickMaxEffPreferSingle(canBeatCards, ctx, singles);
           }
           const cards = [chosen];
           const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
             leadCombo, 1, ctx, position, tmWin, false, 'none');
           return { cards, reason };
         }
-        // 盖不过前两家 → 最小主牌且不加分（垫牌原则与第二家相同：
-        // 非分单 < 分单(级牌归保底) < 非分对 < 分对 < A/级牌/王，从小到大）
-        myTrump.sort((a, b) => (trumpDumpKey(a, myTrump, ctx) - trumpDumpKey(b, myTrump, ctx))
-          || (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)));
-        const cards = [myTrump[0]];
+        // 盖不过前两家：避分选牌统一走 2.5 梯子；队友大且可加分走加分规划器。
+        const trickPts = visibleTrickPoints(ctx, leadCards);
+        const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+        const chosen = addPoints
+          ? (planAddTrump(myTrump, 1, ctx)[0] ?? myTrump[0])
+          : (selectAvoid(myTrump, 1, ctx, { visiblePoints: trickPts })[0] ?? myTrump[0]);
+        const cards = [chosen];
         const reason = annotateReason('同花色出小', cards, myTrump, myTrump,
-          leadCombo, 1, ctx, position, tmWin, false, 'avoid');
+          leadCombo, 1, ctx, position, tmWin, false, addPoints ? 'add' : 'avoid');
         return { cards, reason };
       }
 
@@ -239,13 +289,15 @@ export function followTrumpLead(
         // lead fallback（无位置信息）：最小 A 以上，否则最大（既有行为）
         const bigBeaters = canBeatCards.filter(c => getEffectiveRank(c, ctx) >= aceEff(ctx));
         if (bigBeaters.length > 0) {
-          bigBeaters.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+          bigBeaters.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+            || levelSingleTiebreak(a, b, myTrump, ctx));
           const cards = [bigBeaters[0]];
           const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
             leadCombo, 1, ctx, position, tmWin, false, 'none');
           return { cards, reason };
         }
-        canBeatCards.sort((a, b) => getEffectiveRank(b, ctx) - getEffectiveRank(a, ctx));
+        canBeatCards.sort((a, b) => (getEffectiveRank(b, ctx) - getEffectiveRank(a, ctx))
+          || levelSingleTiebreak(a, b, myTrump, ctx));
         const cards = [canBeatCards[0]];
         const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
           leadCombo, 1, ctx, position, tmWin, false, 'none');
@@ -253,13 +305,21 @@ export function followTrumpLead(
       }
       // 盖不过：第四家（对手大，不加分）/lead fallback
       const shouldAvoid = position === 'fourth' && !tmWin && !attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCards));
-      const addPoints = !shouldAvoid && canAddPoints(tmWin, position, leadCombo, ctx);
+      const addPoints = !shouldAvoid && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       if (addPoints) {
         myTrump.sort(discardSort(true, ctx, myTrump, ctx));
-      } else if (shouldAvoid) {
-        myTrump.sort(discardSort(false, ctx));
+      } else if (position === 'fourth') {
+        // 必输墩垫主牌：统一避分梯子。
+        const cards = [selectAvoid(myTrump, 1, ctx, {
+          visiblePoints: visibleTrickPoints(ctx, leadCards),
+        })[0] ?? myTrump[0]];
+        const reason = annotateReason('同花色出小', cards, myTrump, myTrump,
+          leadCombo, 1, ctx, position, tmWin, false,
+          shouldAvoid ? 'avoid' : (addPoints ? 'add' : 'none'));
+        return { cards, reason };
       } else {
-        myTrump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+        myTrump.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+          || levelSingleTiebreak(a, b, myTrump, ctx));
       }
       const cards = [myTrump[0]];
       const intent = shouldAvoid ? 'avoid' : (addPoints ? 'add' : 'none');
@@ -271,8 +331,18 @@ export function followTrumpLead(
     // 只有 canAddPoints 允许时才加分：主牌单张/对子领出须 isTrumpMax，
     // 否则队友只是“暂时大”，第四家随时可盖过（如低主单张领出）。
     const nonTrump = hand.filter(c => !isTrump(c, ctx));
-    nonTrump.sort(discardSort(canAddPoints(tmWin, position, leadCombo, ctx), ctx, nonTrump, ctx));
-    const forced = [nonTrump[0] || hand[0]];
+    const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+    let forced: Card[];
+    if (addPoints) {
+      const picked = planAddCards(nonTrump, 1, ctx, { hand, padMode: true });
+      forced = picked.length > 0 ? picked : [hand[0]];
+    } else {
+      // 必输墩垫副牌：统一避分梯子
+      const pool = nonTrump.length > 0 ? nonTrump : hand;
+      forced = [selectAvoid(pool, 1, ctx, {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      })[0] ?? pool[0]];
+    }
     const reason = annotateReason('垫牌', forced, [], [],
       leadCombo, leadLen, ctx, position, tmWin, false, 'none');
     return { cards: forced, reason };
@@ -280,11 +350,11 @@ export function followTrumpLead(
 
   // Multi-card trump lead - match pattern
   if (myTrump.length >= leadLen) {
-    return matchTrumpPattern(hand, myTrump, leadCards, leadCombo, leadLen, ctx, position, tmWin);
+    return matchTrumpPattern(hand, myTrump, leadCards, leadCombo, leadLen, ctx, position, tmWin, forceAvoid);
   }
 
   // Not enough trump - pad with discards
-  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }
 
 /** 对子总分（10/K=10 分、5=5 分；级牌为 5/10/K 时同样按分牌计）。 */
@@ -344,7 +414,7 @@ function chooseFourthTrumpPair(
   if (myPairs.length === 0) return null;
 
   const best = ctx.bestSoFar;
-  const canWin = (pair: Card[]): boolean => tmWin || canBeat(pair, best, ctx);
+  const canWin = (pair: Card[]): boolean => tmWin || canBeat(pair, best, leadCombo.cards, ctx);
   const winners = myPairs.filter(canWin);
   if (winners.length === 0) return null;
 
@@ -435,9 +505,9 @@ function pickTrumpSplitPairs(
   if (structure.standalone.length >= count) return null;
 
   const best = ctx.bestSoFar;
-  const anyBeat = (pair: Card[]): boolean => canBeat(pair, best, ctx);
-  const mustBeat = canBeat(original, best, ctx);
-  const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+  const anyBeat = (pair: Card[]): boolean => canBeat(pair, best, leadCombo.cards, ctx);
+  const mustBeat = canBeat(original, best, leadCombo.cards, ctx);
+  const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
 
   const splitWithMode = (mode: PairSplitMode): Card[][] | null => {
     const remaining = myPairs.slice();
@@ -471,7 +541,7 @@ function pickTrumpSplitPairs(
     }
 
     if (!replaced) return null;
-    if (mustBeat && !canBeat(chosen.flat(), best, ctx)) return null;
+    if (mustBeat && !canBeat(chosen.flat(), best, leadCombo.cards, ctx)) return null;
     return chosen;
   };
 
@@ -481,7 +551,7 @@ function pickTrumpSplitPairs(
     && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards));
   const mode: PairSplitMode = thirdNoSeize ? 'open'
     : fullAdd ? 'full'
-      : (position === 'second' && !secondShouldAvoid(hand)) ? 'open'
+      : (position === 'second' && !secondShouldAvoidFollowing(hand, leadCombo, ctx)) ? 'open'
         : addPoints ? 'add' : 'avoid';
 
   return splitWithMode(mode);
@@ -496,6 +566,7 @@ export function matchTrumpPattern(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   // 第三家第5条：领出（队友）更大时，只有手里有拖拉机或可甩副牌才盖过抢权；
   // 无强牌不盖（出最小）。第二家大时能盖就盖。
@@ -503,14 +574,14 @@ export function matchTrumpPattern(
 
   // Already fully covered: try to use smallest matching pattern
   if (leadCombo.hasTractor) {
-    const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+    const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     const shouldAvoidT = !addPoints
       && ((position === 'fourth' && !tmWin)
-        || (position === 'second' && secondShouldAvoid(hand))
+        || (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
         || (position === 'third' && !tmWin));
     const myTractors = detectTractors(myTrump, ctx);
     if (myTractors.length > 0) {
-      const ptsStrat = addPoints ? 'add' : (shouldAvoidT ? 'avoid' : undefined);
+      const ptsStrat = addPoints ? 'add-most-points' : (shouldAvoidT ? 'avoid' : undefined);
 
       // 含最多分且能盖过的优先（第四家能盖过对手）；同分取最小能盖过
       const tractorPoints = (t: Card[]) =>
@@ -523,7 +594,7 @@ export function matchTrumpPattern(
         return aMax - bMax;
       });
       let picked = tryMatchTractorSlots(leadCombo, myTractors, myTrump, leadLen, ctx, ptsStrat);
-      if (picked && !canBeat(picked, ctx.bestSoFar, ctx) && !thirdNoSeize
+      if (picked && !canBeat(picked, ctx.bestSoFar, leadCards, ctx) && !thirdNoSeize
           && !(position === 'fourth' && tmWin)) {
         // Sort points-first, biggest-last to try finding a beating tractor
         myTractors.sort((a, b) => {
@@ -534,12 +605,12 @@ export function matchTrumpPattern(
           return bMax - aMax;
         });
         const alt = tryMatchTractorSlots(leadCombo, myTractors, myTrump, leadLen, ctx, ptsStrat);
-        if (alt && canBeat(alt, ctx.bestSoFar, ctx)) picked = alt;
+        if (alt && canBeat(alt, ctx.bestSoFar, leadCards, ctx)) picked = alt;
       }
       if (picked) {
         // 第四家 !addPoints（对手大）垫牌恒标注不加分
         const intent = addPoints ? 'add' : (shouldAvoidT ? 'avoid' : 'none');
-        const beating = canBeat(picked, ctx.bestSoFar, ctx);
+        const beating = canBeat(picked, ctx.bestSoFar, leadCards, ctx);
         const isThrow = leadCombo.type === 'throw';
         const baseReason = isThrow ? '垫同花色' : (beating ? '同花色出大' : '同花色出小');
         const reason = annotateReason(baseReason, picked, [], myTrump,
@@ -547,34 +618,37 @@ export function matchTrumpPattern(
         return { cards: picked, reason };
       }
     }
-    // No tractor - fill with pairs then singles. 加分时先出分对
-    // （pairKillSort 本身是“非分对优先”，只在 addPoints 时反转为分对优先）。
+    // No tractor - fill with pairs then singles. 避分时对子槽与剩余单张分别走 2.5 梯子；
+    // 加分时先出分对；其余保持按大小升序（保留大牌）。
     const pairs = findAllPairs(myTrump);
-    pairKillSort(pairs, myTrump, ctx);
-    if (addPoints) {
-      pairs.sort((a, b) =>
-        (pairPoints(b) - pairPoints(a))
-        || (getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx)));
-    }
-    const chosen = pairs.flat();
-    const used = new Set(chosen.map(c => c.id));
-    const rest = myTrump.filter(c => !used.has(c.id));
-    // 避分（第二家 >15 张、第三/四家盖不过等）：非分单 < 分单 < 非分对 < 分对 < A/级牌/王；
-    // 加分时先垫分牌、非分牌取最小；否则按大小升序（保留大牌）
+    let chosen: Card[];
     let fillers: Card[];
-    if (addPoints) {
-      // 主牌跟牌必须出主：加分时主分牌（含常主分牌）先垫，非分牌取最小；
-      // 不按 catOf('add') 的“常主分单最后”排序（那条用于缺门垫牌保底，见 C 实验）。
+    if (shouldAvoidT) {
+      const trickPts = visibleTrickPoints(ctx, leadCards);
+      const pairSlots = Math.min(pairs.length, Math.floor(leadLen / 2));
+      chosen = selectAvoidPairSlots(pairs, pairSlots, ctx, myTrump, trickPts).flat();
+      const used = new Set(chosen.map(c => c.id));
+      const rest = myTrump.filter(c => !used.has(c.id));
       const need = Math.max(0, leadLen - chosen.length);
-      fillers = [...rest].sort(discardSort(true, ctx, rest, ctx, need)).slice(0, need);
+      fillers = selectAvoid(rest, need, ctx, { visiblePoints: trickPts });
     } else {
-      if (shouldAvoidT) {
-        rest.sort((a, b) => (trumpDumpKey(a, rest, ctx) - trumpDumpKey(b, rest, ctx))
-          || (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)));
+      pairKillSort(pairs, myTrump, ctx);
+      if (addPoints) {
+        pairs.sort((a, b) =>
+          (pairPoints(b) - pairPoints(a))
+          || (getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx)));
+      }
+      chosen = pairs.flat();
+      const used = new Set(chosen.map(c => c.id));
+      const rest = myTrump.filter(c => !used.has(c.id));
+      if (addPoints) {
+        // 主牌跟牌必须出主：加分时按 P6–P11 规划器整对选牌，再保底拆对。
+        const need = Math.max(0, leadLen - chosen.length);
+        fillers = planAddTrump(rest, need, ctx);
       } else {
         rest.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+        fillers = rest;
       }
-      fillers = rest;
     }
     const cards = [...chosen, ...fillers].slice(0, leadLen);
     const intent = addPoints ? 'add' : (shouldAvoidT ? 'avoid' : 'none');
@@ -585,6 +659,12 @@ export function matchTrumpPattern(
 
   if (leadCombo.pairCount > 0) {
     const myPairs = findAllPairs(myTrump); pairKillSort(myPairs, myTrump, ctx);
+    const addPt = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+    const avoidCandidate = !addPt && (
+      (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
+      || (position === 'third' && !tmWin)
+      || (position === 'fourth' && !tmWin)
+    );
     // 第四家闲家、纯主牌对、本队能赢：add/full 两套最终候选，按实际台阶比较。
     const fourthPair = position === 'fourth' && ctx.isAttacker
       && leadCombo.type === 'pair' && leadCombo.pairCount === 1
@@ -600,10 +680,10 @@ export function matchTrumpPattern(
     // If pair(s) cannot beat, try finding a pair that can.
     // For fourth position that can beat, prefer point-card pairs.
     // Third position with 领出大 and no strong follow-up: do not seize (keep smallest).
-    const pairBeating = canBeat(chosen, ctx.bestSoFar, ctx);
+    const pairBeating = canBeat(chosen, ctx.bestSoFar, leadCards, ctx);
     // 第四家队友已大：不需要找能盖的对子盖队友
     if (!pairBeating && !thirdNoSeize && !(position === 'fourth' && tmWin)) {
-      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, ctx));
+      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, leadCards, ctx));
       if (beatingPairs.length >= leadCombo.pairCount) {
         if (position === 'fourth') {
           // 第四家能盖过对手：优先含最多分且能盖过的，然后最小能盖过的；尽量不拆拖拉机
@@ -622,13 +702,13 @@ export function matchTrumpPattern(
       }
     } else if (position === 'fourth' && !tmWin) {
       // Fourth can beat — prefer most points first, then smallest beating
-      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, ctx));
+      const beatingPairs = myPairs.filter(p => canBeat(p, ctx.bestSoFar, leadCards, ctx));
       if (beatingPairs.length >= leadCombo.pairCount) {
         chosen = pickBeatingPairsForFourth(beatingPairs, myTrump, leadCombo.pairCount, ctx).flat();
       }
     } else if (position === 'fourth') {
       // 第四家队友已大：分对不盖队友也要出（加分优先），独立对优先于拆拖拉机。
-      const add = canAddPoints(tmWin, position, leadCombo, ctx);
+      const add = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       if (add) {
         const tractors = detectTractors(myTrump, ctx);
         const inTractor = (p: Card[]) => tractors.some(t => t.some(c => c.id === p[0].id));
@@ -643,7 +723,7 @@ export function matchTrumpPattern(
         }
       } else {
         const pointBeating = myPairs.filter(p =>
-          isPointRank(p[0].rank) && canBeat(p, ctx.bestSoFar, ctx));
+          isPointRank(p[0].rank) && canBeat(p, ctx.bestSoFar, leadCards, ctx));
         if (pointBeating.length >= leadCombo.pairCount) {
           pointBeating.sort((a, b) =>
             getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx));
@@ -653,14 +733,18 @@ export function matchTrumpPattern(
     }
     if (fourthPair) {
       chosen = fourthPair.cards;
+    } else if (avoidCandidate && !canBeat(chosen, ctx.bestSoFar, leadCards, ctx)) {
+      // 避分对子槽：独立对走 2.5 梯子，需拆拖拉机时保留 2.4 结构规则。
+      chosen = selectAvoidPairSlots(
+        myPairs, leadCombo.pairCount, ctx, myTrump,
+        visibleTrickPoints(ctx, leadCards),
+      ).flat();
     } else {
       // 2.4 拆拖拉机：主牌对子槽与副牌同一套选对规则。
       const splitPairs = pickTrumpSplitPairs(myPairs, myTrump, leadCombo, ctx,
         position, tmWin, hand, thirdNoSeize, chosen);
       if (splitPairs) chosen = splitPairs.flat();
     }
-
-    const addPt = tmWin && canAddPoints(tmWin, position, leadCombo, ctx);
     if (chosen.length < leadLen) {
       const used = new Set(chosen.map(c => c.id));
       const rest = myTrump.filter(c => !used.has(c.id));
@@ -669,28 +753,30 @@ export function matchTrumpPattern(
       // 第四家盖不过时避分。加分时先垫分牌，非分牌取最小（不拆对）。
       const avoidRest = !addPt
         && ((position === 'fourth' && !tmWin)
-          || (position === 'second' && secondShouldAvoid(hand))
+          || (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
           || (position === 'third' && !tmWin));
       if (addPt) {
         const need = leadLen - chosen.length;
         chosen.push(...[...rest].sort(discardSort(true, ctx, rest, ctx, need)).slice(0, need));
       } else {
         if (avoidRest) {
-          rest.sort((a, b) => (trumpDumpKey(a, rest, ctx) - trumpDumpKey(b, rest, ctx))
-            || (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx)));
+          const need = leadLen - chosen.length;
+          chosen.push(...selectAvoid(rest, need, ctx, {
+            visiblePoints: visibleTrickPoints(ctx, leadCards),
+          }));
         } else {
           rest.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+          chosen.push(...rest.slice(0, leadLen - chosen.length));
         }
-        chosen.push(...rest.slice(0, leadLen - chosen.length));
       }
     }
     const cards = chosen.slice(0, leadLen);
     const formsPair = findAllPairs(cards).length >= leadCombo.pairCount;
-    const beating = canBeat(cards, ctx.bestSoFar, ctx);
+    const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
     // 4th position should only avoid if we CANNOT beat (otherwise we're winning)
     // second: avoid by hand size (>15); third: avoid when cannot beat.
     const shouldAvoid = ((position === 'fourth' && !tmWin && !beating)
-      || (position === 'second' && secondShouldAvoid(hand))
+      || (position === 'second' && secondShouldAvoidFollowing(hand, leadCombo, ctx))
       || (position === 'third' && !tmWin && !beating)) && !attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCards));
     let baseReason: string;
     if (leadCombo.type === 'throw') {
@@ -708,26 +794,30 @@ export function matchTrumpPattern(
   }
 
   // Pure singles: play smallest trump
-  // 第二家甩主牌：垫牌（按手牌数避分）；第三家甩主牌：垫牌优先加分；
-  // 第四家：队友大加分，否则避分（恒标注）
+  // 第二家甩主牌：垫牌（按手牌数避分，已证明不可盖时避分）；第三家甩主牌：垫牌优先加分；
+  // 第四家：队友大加分，否则避分（恒标注）。
   let cards2: Card[];
   let intent2: 'add' | 'avoid' | 'none' = 'none';
   if (position === 'second') {
-    cards2 = pickDiscards(myTrump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open');
-    intent2 = secondShouldAvoid(hand) ? 'avoid' : 'none';
+    const avoid2 = secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid;
+    cards2 = pickDiscards(myTrump, leadLen, ctx, avoid2 ? 'avoid' : 'open', {
+      visiblePoints: visibleTrickPoints(ctx, leadCards),
+    });
+    intent2 = avoid2 ? 'avoid' : 'none';
   } else if (position === 'third') {
-    cards2 = pickDiscards(myTrump, leadLen, ctx, 'add');
+    cards2 = planAddTrump(myTrump, leadLen, ctx);
     intent2 = 'add';
   } else {
-    const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+    const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     if (addPoints) {
-      myTrump.sort(discardSort(true, ctx, myTrump, ctx));
+      cards2 = planAddTrump(myTrump, leadLen, ctx);
       intent2 = 'add';
     } else {
-      myTrump.sort(discardSort(false, ctx));
+      cards2 = selectAvoid(myTrump, leadLen, ctx, {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      });
       intent2 = position === 'fourth' ? 'avoid' : 'none';
     }
-    cards2 = myTrump.slice(0, leadLen);
   }
   const reason2 = annotateReason('垫同花色', cards2, [], myTrump,
     leadCombo, leadLen, ctx, position, tmWin, false, intent2);
@@ -795,24 +885,29 @@ function trumpKillSingle(
     const bestRank = Math.max(...ctx.bestSoFar!.cards.map(c => getEffectiveRank(c, ctx)));
     const canBeatCards = trumpCards.filter(c => getEffectiveRank(c, ctx) > bestRank);
     if (canBeatCards.length > 0) {
-      const chosen = killMode === 'max' ? maxEff(canBeatCards, ctx)
+      const chosen = killMode === 'max' ? maxEff(canBeatCards, ctx, trumpCards)
         : killMode === 'a-or-max'
           ? (canBeatCards.some(c => getEffectiveRank(c, ctx) >= aceEff(ctx))
-              ? minEff(canBeatCards.filter(c => getEffectiveRank(c, ctx) >= aceEff(ctx)), ctx)
-              : maxEff(canBeatCards, ctx))
+              ? minEff(canBeatCards.filter(c => getEffectiveRank(c, ctx) >= aceEff(ctx)), ctx, trumpCards)
+              : maxEff(canBeatCards, ctx, trumpCards))
           // 盖毙 auto：在能盖过的牌里按档位取（第四家=分牌档优先，第二/三家=保对/保拖拉机）
           : pickTrumpByTier(canBeatCards, isFourth ? 'fourth' : 'mid', ctx) ?? canBeatCards[0];
       return { cards: [chosen], reason: killReason([chosen], '盖毙') };
     }
     // 盖不过恒标注不加分（第四家）
     if (nonTrump.length > 0) {
-      nonTrump.sort(discardSort(!!tmWin, ctx, nonTrump, ctx));
-      const cards = [nonTrump[0]];
+      const chosen = tmWin
+        ? (nonTrump.sort(discardSort(true, ctx, nonTrump, ctx)), nonTrump[0])
+        : (selectAvoid(nonTrump, 1, ctx, {
+            visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
+          })[0] ?? nonTrump[0]);
+      const cards = [chosen];
       const reason = annotateReason('盖不过，垫副牌', cards, [], trumpCards,
         leadCombo, 1, ctx, position, tmWin, true, 'avoid');
       return { cards, reason };
     }
-    const cards = [trumpCards[0]];
+    // 垫主牌：同点数级牌优先不成对的单张（不拆对）。
+    const cards = [sortPreferLevelSingle(trumpCards, ctx)[0]];
     const reason = annotateReason('盖不过，垫主牌', cards, [], trumpCards,
       leadCombo, 1, ctx, position, tmWin, true, 'avoid');
     return { cards, reason };
@@ -821,10 +916,10 @@ function trumpKillSingle(
   // First kill (bestSoFar is off-suit or none)
   let chosen: Card;
   if (killMode === 'max') {
-    chosen = maxEff(trumpCards, ctx);
+    chosen = maxEff(trumpCards, ctx, trumpCards);
   } else if (killMode === 'a-or-max') {
     const big = trumpCards.filter(c => getEffectiveRank(c, ctx) >= aceEff(ctx));
-    chosen = big.length > 0 ? minEff(big, ctx) : maxEff(trumpCards, ctx);
+    chosen = big.length > 0 ? minEff(big, ctx, trumpCards) : maxEff(trumpCards, ctx, trumpCards);
   } else {
     // auto：第四家按档位取（分牌单张 > 拆分牌散对 > A以下非分单张 > A以下非分散对
     // > 含分拖拉机 > 不含分拖拉机 > A和常主），本墩有无分一律先看分牌档；
@@ -843,9 +938,10 @@ export function trumpKill(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
-  opts?: { killMode?: KillMode },
+  opts?: { killMode?: KillMode; forceAvoid?: boolean },
 ): { cards: Card[]; reason: string } {
   const killMode = opts?.killMode ?? 'auto';
+  const forceAvoid = opts?.forceAvoid === true;
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   // 第四家身后无人可盖毙，加分安全：毙牌/盖毙优先选分牌；第二/三家保持最小
   const isFourth = position === 'fourth';
@@ -896,7 +992,7 @@ export function trumpKill(
         return { cards: picked, reason };
       }
     }
-    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
   }
 
   if (leadCombo.pairCount > 0) {
@@ -963,7 +1059,7 @@ export function trumpKill(
         }
       }
       if (!canTrumpKillBeat(chosen, leadCards, ctx)) {
-        return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+        return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
       }
       if (chosen.length === leadLen) {
         const reason = killReason(chosen, overkill ? '盖毙' : '用主牌毙');
@@ -979,9 +1075,9 @@ export function trumpKill(
         const reason = killReason(result, overkill ? '盖毙' : '用主牌毙');
         return { cards: result, reason };
       }
-      return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+      return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
     }
-    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+    return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
   }
 
   // Pure singles
@@ -1078,7 +1174,7 @@ export function trumpKill(
     const reason = killReason(kill, overkill ? '盖毙' : '用主牌毙');
     return { cards: kill, reason };
   }
-  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
 }
 
 // ---- Follow trump throw ----
@@ -1091,27 +1187,38 @@ export function followTrumpThrow(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const trump = hand.filter(c => isTrump(c, ctx));
   if (trump.length >= leadLen) {
     // 第6条（第二家）/第7条（第三家）：不可能盖过，只能垫牌。
-    // 第二家按手牌数避分；第三家/第四家队友大时优先加分。
+    // 第二家按手牌数避分；第三家甩主牌垫牌优先加分；第四家队友大时加分。
     let cards: Card[];
+    let intent: 'add' | 'avoid' | 'none' = 'none';
     if (position === 'second') {
-      cards = pickDiscards(trump, leadLen, ctx, secondShouldAvoid(hand) ? 'avoid' : 'open');
+      const avoid = secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid;
+      cards = pickDiscards(trump, leadLen, ctx, avoid ? 'avoid' : 'open', {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      });
+      intent = avoid ? 'avoid' : 'none';
     } else if (position === 'third') {
-      cards = pickDiscards(trump, leadLen, ctx, 'add');
+      cards = planAddTrump(trump, leadLen, ctx);
+      intent = 'add';
     } else if (position === 'fourth') {
-      cards = pickDiscards(trump, leadLen, ctx, tmWin ? 'add' : 'avoid');
+      cards = tmWin ? planAddTrump(trump, leadLen, ctx)
+        : pickDiscards(trump, leadLen, ctx, 'avoid', {
+          visiblePoints: visibleTrickPoints(ctx, leadCards),
+        });
+      intent = tmWin ? 'add' : 'avoid';
     } else {
       trump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
       cards = trump.slice(0, leadLen);
     }
     const reason = annotateReason('同花色出小', cards, [], trump,
-      leadCombo, leadLen, ctx, position, tmWin, false, 'none');
+      leadCombo, leadLen, ctx, position, tmWin, false, intent);
     return { cards, reason };
   }
-  return padWithDiscards(hand, trump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, trump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }
 
 // ---- NT trump follow ----
@@ -1124,6 +1231,7 @@ export function followNTTrumpLead(
   ctx: AIContext,
   position: string,
   tmWin: boolean,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const myTrump = hand.filter(c => isTrump(c, ctx));
   const bs = ctx.bestSoFar;
@@ -1141,7 +1249,8 @@ export function followNTTrumpLead(
           const throwResult = findThrowableOffSuitCombos(hand, ctx);
           const hasThrow = (throwResult?.cards.length ?? 0) > 0;
           if (!hasTractor && !hasThrow) {
-            myTrump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+            myTrump.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+              || levelSingleTiebreak(a, b, myTrump, ctx));
             const cards = [myTrump[0]];
             const reason = annotateReason('同花色出小', cards, myTrump, myTrump,
               leadCombo, 1, ctx, position, tmWin, false, 'none');
@@ -1188,32 +1297,49 @@ export function followNTTrumpLead(
         }
         canBeatCards.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
         const cards = [canBeatCards[0]];
-        const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+        const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
         const intent = addPoints ? 'add' : 'none';
         const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
           leadCombo, 1, ctx, position, tmWin, false, intent);
         return { cards, reason };
       }
+      const secondMaxAvoid = position === 'second' && !tmWin && isMaxPattern(leadCombo, ctx);
+      const secondProvenAvoid = position === 'second' && secondTrickIsProvenUnbeatable(leadCombo, ctx);
       const shouldAvoid = ((position === 'fourth' && !tmWin)
-        || (position === 'second' && !tmWin && isMaxPattern(leadCombo, ctx))
+        || (position === 'second' && !tmWin && (secondMaxAvoid || secondProvenAvoid))
         || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCards));
-      const addPts = !shouldAvoid && tmWin && canAddPoints(tmWin, position, leadCombo, ctx);
+      const addPts = !shouldAvoid && tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+      let cards: Card[];
       if (addPts) {
         myTrump.sort(discardSort(true, ctx, myTrump, ctx));
+        cards = [myTrump[0]];
       } else if (shouldAvoid) {
-        myTrump.sort(discardSort(false, ctx));
+        cards = selectAvoid(myTrump, 1, ctx, {
+          visiblePoints: visibleTrickPoints(ctx, leadCards),
+        });
       } else {
-        myTrump.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
+        myTrump.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+          || levelSingleTiebreak(a, b, myTrump, ctx));
+        cards = [myTrump[0]];
       }
-      const cards = [myTrump[0]];
       const intent = shouldAvoid ? 'avoid' : (addPts ? 'add' : 'none');
       const reason = annotateReason('同花色出小', cards, myTrump, myTrump,
         leadCombo, 1, ctx, position, tmWin, false, intent);
       return { cards, reason };
     }
     const nonTrump = hand.filter(c => !isTrump(c, ctx));
-    nonTrump.sort(discardSort(!!tmWin, ctx, nonTrump, ctx));
-    const forced = [nonTrump[0] || hand[0]];
+    let chosen: Card;
+    if (nonTrump.length === 0) {
+      chosen = hand[0];
+    } else if (tmWin) {
+      nonTrump.sort(discardSort(true, ctx, nonTrump, ctx));
+      chosen = nonTrump[0];
+    } else {
+      chosen = selectAvoid(nonTrump, 1, ctx, {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      })[0] ?? nonTrump[0];
+    }
+    const forced = [chosen];
     const reason = annotateReason('垫牌', forced, [], [],
       leadCombo, leadLen, ctx, position, tmWin, false, 'none');
     return { cards: forced, reason };
@@ -1224,19 +1350,39 @@ export function followNTTrumpLead(
     if (leadCombo.pairCount > 0 || leadCombo.hasTractor) {
       const myPairs = findAllPairs(myTrump);
       if (myPairs.length > 0) {
-        pairKillSort(myPairs, myTrump, ctx);
         // 对子需求 = 独立对子 + 拖拉机包含的对子（纯拖拉机领出 pairCount=0，
         // 若只看 pairCount 会一个对子都不出 → 拆对出非法跟牌）
         const tractorPairs = leadCombo.tractors.reduce((s, t) => s + t.pairCount, 0);
         const neededPairs = Math.min(myPairs.length, leadCombo.pairCount + tractorPairs);
-        const used = myPairs.slice(0, neededPairs).flat();
-        const usedIds = new Set(used.map(c => c.id));
-        const rest = myTrump.filter(c => !usedIds.has(c.id));
-        rest.sort((a, b) => getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx));
-        const cards = [...used, ...rest].slice(0, leadLen);
-        const beating = canBeat(cards, ctx.bestSoFar, ctx);
+        const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+        const avoidLead = !addPoints && (
+          (position === 'fourth' && !tmWin)
+          || (position === 'second' && (secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid))
+          || (position === 'third' && !tmWin)
+        );
+        const trickPts = visibleTrickPoints(ctx, leadCards);
+        let cards: Card[];
+        if (avoidLead) {
+          const usePairs = selectAvoidPairSlots(
+            myPairs, neededPairs, ctx, myTrump, trickPts,
+          ).flat();
+          const usedIds = new Set(usePairs.map(c => c.id));
+          const rest = myTrump.filter(c => !usedIds.has(c.id));
+          const need = leadLen - usePairs.length;
+          cards = [...usePairs, ...selectAvoid(rest, need, ctx, {
+            visiblePoints: trickPts,
+          })].slice(0, leadLen);
+        } else {
+          pairKillSort(myPairs, myTrump, ctx);
+          const used = myPairs.slice(0, neededPairs).flat();
+          const usedIds = new Set(used.map(c => c.id));
+          const rest = myTrump.filter(c => !usedIds.has(c.id));
+          rest.sort((a, b) => (getEffectiveRank(a, ctx) - getEffectiveRank(b, ctx))
+            || levelSingleTiebreak(a, b, myTrump, ctx));
+          cards = [...used, ...rest].slice(0, leadLen);
+        }
+        const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
         const baseReason = beating ? '同花色出大' : '同花色出小';
-        const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
         // 第四家恒标注：不加分（对手大）时标注避分
         const intent = addPoints ? 'add' : (position === 'fourth' && !tmWin) ? 'avoid' : 'none';
         const reason = annotateReason(baseReason, cards, [], myTrump,
@@ -1245,12 +1391,14 @@ export function followNTTrumpLead(
       }
     }
     // No pattern to match — smallest N trump
-    const addPoints = canAddPoints(tmWin, position, leadCombo, ctx);
+    const addPoints = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     const sorted = [...myTrump];
     if (addPoints) {
       sorted.sort(discardSort(true, ctx, sorted, ctx));
     } else {
-      sorted.sort(discardSort(false, ctx));
+      sorted.splice(0, sorted.length, ...selectAvoid(myTrump, leadLen, ctx, {
+        visiblePoints: visibleTrickPoints(ctx, leadCards),
+      }));
     }
     const cards = sorted.slice(0, leadLen);
     const intent = addPoints ? 'add' : (position === 'fourth' && !tmWin) ? 'avoid' : 'none';
@@ -1259,5 +1407,5 @@ export function followNTTrumpLead(
     return { cards, reason };
   }
 
-  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo);
+  return padWithDiscards(hand, myTrump, leadLen, ctx, tmWin, position, leadCombo, forceAvoid);
 }

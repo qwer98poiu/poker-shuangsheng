@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { deckForHand, normalizeSeed } from '../rng.js';
 import { naturalDeclaration } from '../match.js';
-import { engineStrategy, ai1108Strategy } from '../strategies.js';
+import { engineStrategy, ai1122Strategy } from '../strategies.js';
 import { dealStatsFromJSON, dealStatsToJSON, runDealDeals, runDealSweep } from '../deal-arena.js';
 import type { DealStats } from '../deal-arena.js';
 import { emptyProbeCheckStats } from '../probe.js';
@@ -67,8 +67,8 @@ describe('probe 短路：A==B 时只打 BB', () => {
 
 describe('probe 短路：条件覆盖每个决策时与全量跑一致', () => {
   it('A≠B + always：影子逐决策比较，跳过与真打的统计逐项相等', () => {
-    const full = runDealDeals(seed, 0, 2, [2], engineStrategy, ai1108Strategy, [0], always, true, false);
-    const skipped = runDealDeals(seed, 0, 2, [2], engineStrategy, ai1108Strategy, [0], always, true, true);
+    const full = runDealDeals(seed, 0, 2, [2], engineStrategy, ai1122Strategy, [0], always, true, false);
+    const skipped = runDealDeals(seed, 0, 2, [2], engineStrategy, ai1122Strategy, [0], always, true, true);
 
     // always 覆盖每个决策，clean 的腿必然与 BB 等价，任何统计差异都说明短路错了。
     expect(statsSnapshot(skipped)).toEqual(statsSnapshot(full));

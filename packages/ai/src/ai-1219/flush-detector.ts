@@ -18,16 +18,18 @@
  *     "不得盖过队友"约束兜底），故豁免。
  *   - 知识只取**上一墩**（策略基于不记牌，不做跨墩累积，也不用记牌器）。
  */
-import type { Card, CardSuit } from '../types.js';
+import type { Card, CardSuit, Suit } from '../types.js';
 import { Rank, cardPointsFromRank, isPointRank } from '../types.js';
 import { getEffectiveRank, isTrump } from '../model.js';
 import { classify, findAllPairs, detectTractors } from '../pattern/index.js';
 import { compareTwo } from '../comparing/index.js';
-import { suitGroup } from '../leading/index.js';
+import { suitGroup, validateThrow } from '../leading/index.js';
 import type { ComboClass } from '../types.js';
 import type { AIContext } from './types.js';
 import { suitLabelCn } from './utils.js';
 import { visibleTrickPoints } from './position-policy.js';
+import { worstCaseSuitHand } from './throw-detector.js';
+import { knownOutOfPlay } from './suit-memory.js';
 
 /** 上一墩留下的"该门对子已绝"证据。 */
 export interface FlushEvidence {
@@ -311,6 +313,137 @@ export function tryLeadDrainedSuitThrow(
   return decision?.kind === 'throw'
     ? { cards: decision.cards, reason: decision.reason }
     : null;
+}
+
+/** 上一墩留下的"三家已无主"证据。 */
+export interface TrumpDrainEvidence {
+  /** 上一墩领出的主牌张数。 */
+  readonly leadLen: number;
+}
+
+/**
+ * 从上一墩推断三家是否都已无主牌：上一墩由 hero 领出**全主牌**牌型并赢下，
+ * 三家各自实出的主牌张数 < 领出张数。
+ *
+ * 跟牌强制出尽：手上主牌不够领出张数时必须把这门（主牌组）全部打出，故
+ * "实出 < 领出"⇒ 该家此刻已无主。`leadLen === 1` 时即"三家一张主都没出"。
+ * 与 `detectDrainedSuit` 同口径，只认**上一墩**（不做跨墩累积）。
+ */
+export function detectTrumpDrain(ctx: AIContext, heroIndex: number): TrumpDrainEvidence | null {
+  if (heroIndex < 0 || ctx.myIndex < 0) return null;
+  const history = ctx.trickHistory;
+  if (history.length === 0) return null;
+  const last = history[history.length - 1];
+  if (last.leadPlayerIndex !== heroIndex || last.winnerIndex !== heroIndex) return null;
+
+  const leadCards = last.plays[0].cards;
+  if (leadCards.length === 0) return null;
+  if (!leadCards.every(c => isTrump(c, ctx))) return null;
+
+  for (let i = 1; i <= 3; i++) {
+    const playedTrumps = last.plays[i].cards.filter(c => isTrump(c, ctx)).length;
+    if (playedTrumps >= leadCards.length) return null; // 跟满 ⇒ 该家手上可能还有主牌
+  }
+  return { leadLen: leadCards.length };
+}
+
+/** 无主局：NT 记牌器能否证明除自己外的三家都没有主牌。 */
+function ntTrackerFindsNoOpponentTrump(ctx: AIContext): boolean {
+  const nt = ctx.ntState;
+  if (nt === null || ctx.myIndex < 0) return false;
+  for (let p = 0; p < 4; p++) {
+    if (p !== ctx.myIndex && nt.maxTrumpCounts[p] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * 领出优先级 0c：手牌全主且三家已无主 → 整手一次领出，一墩结束本局。
+ *
+ * 两条证据来源：
+ *   - 有主/无主通用：上一墩由自己领主牌并赢下、三家实出主牌数 < 领出张数
+ *     （`detectTrumpDrain`，只认上一墩）；
+ *   - 无主额外允许：NT 记牌器推出三家最大可能主牌数均为 0（跨墩累积）。
+ *
+ * 三家都没有主牌 ⇒ 整手主牌作为甩牌必然合法（`validateThrow` 只看同组阻断），
+ * 且引擎对主牌甩牌恒判赢；四家手牌数相同，整手打完四家同时清空，本局立即结束。
+ * 只有 1 张时没有加速空间，交给原有单张档。
+ */
+export function tryLeadTrumpDump(
+  hand: Card[], ctx: AIContext,
+): { cards: Card[]; reason: string } | null {
+  if (ctx.playCount !== 0) return null; // 只在领出时
+  if (hand.length < 2) return null;
+  if (!hand.every(c => isTrump(c, ctx))) return null;
+
+  if (!ntTrackerFindsNoOpponentTrump(ctx) && detectTrumpDrain(ctx, ctx.myIndex) === null) {
+    return null;
+  }
+
+  const type = classify(hand, ctx).type;
+  if (type === 'throw') {
+    return { cards: hand, reason: `甩主牌(三家已无主，${hand.length}张)` };
+  }
+  if (type === 'tractor') {
+    return { cards: hand, reason: `出主拖拉机(${hand.length / 2}对，三家已无主)` };
+  }
+  return { cards: hand, reason: '出主对(三家已无主)' };
+}
+
+/**
+ * 0c 增补：整手是**同一门副牌**，且已证明这一手可以直接打完 → 整手一次领出，
+ * 一墩结束本局。两支证据：
+ *
+ *   - 上一墩（有主/无主通用）：自己领该门并赢下、三家都跟不满领出张数
+ *     （`detectDrainedSuit`）⇒ 三家该门已绝，剩余全在我手上；
+ *   - 长花色记忆（仅无主）：扣掉 `knownOutOfPlay`（已出牌 + 庄家底牌）后，
+ *     最坏手 `worstCaseSuitHand` 盖不过整手（`validateThrow`）⇒ 未见牌盖不过自己
+ *     手牌。只认调用方传入的 active long suit；有主局不用长花色证据，只认上一墩。
+ *     有主局被主牌毙的风险不在这条判据里拦截。
+ *
+ * **不套 0a 的 0 对/1 对门槛**（与 `evaluateDrainedSuitLead` 的区别）：整手都是
+ * 这一门时，0a 门槛决定的也只是同一批牌何时打出，这里直接一墩打完。
+ *
+ * 四家手牌数相同，整手打完四家同时清空，本局立即结束；底牌倍率只在闲家赢下末墩
+ * 时受影响（整手按最大子牌型计，与 0c 主牌整手甩相同）。
+ */
+export function tryLeadWholeSuitDump(
+  hand: Card[], ctx: AIContext, longSuit: Suit | null,
+): { cards: Card[]; reason: string } | null {
+  if (ctx.playCount !== 0) return null; // 只在领出时
+  if (hand.length < 2) return null; // 1 张没有加速空间，交给原有单张档
+  const group = suitGroup(hand[0], ctx);
+  if (group === '_TRUMP_') return null; // 全主由 tryLeadTrumpDump 处理
+  if (!hand.every(c => suitGroup(c, ctx) === group)) return null;
+
+  // group !== '_TRUMP_' ⇒ 首张不是王/主花色，suit 必为四门之一
+  const suit = hand[0].suit as Suit;
+  const drained = detectDrainedSuit(ctx, ctx.myIndex);
+  const fromLastTrick = drained !== null && String(drained.suit) === group;
+
+  let fromLongSuit = false;
+  if (!fromLastTrick && ctx.trumpSuit === null) {
+    // 长花色层只服务无主：有主局不维护长花色，也不把它当作整手甩的准入证据。
+    fromLongSuit = longSuit !== null
+      && String(longSuit) === group
+      && validateThrow(
+        hand, hand,
+        [worstCaseSuitHand(hand, suit, ctx, knownOutOfPlay(ctx, suit))],
+        ctx,
+      ).valid;
+  }
+
+  if (!fromLastTrick && !fromLongSuit) return null;
+
+  const tag = fromLastTrick ? '三家已绝' : '未见牌盖不过';
+  const type = classify(hand, ctx).type;
+  if (type === 'tractor') {
+    return { cards: hand, reason: `出${suitLabelCn(suit)}拖拉机(${hand.length / 2}对，${tag})` };
+  }
+  if (type === 'pair') {
+    return { cards: hand, reason: `出${suitLabelCn(suit)}对子(${tag})` };
+  }
+  return { cards: hand, reason: `甩${suitLabelCn(suit)}副牌(${tag}，${hand.length}张)` };
 }
 
 /** 领出是否全是对（每个 rank 恰好出现两次；拖拉机与多对甩牌都满足）。 */
