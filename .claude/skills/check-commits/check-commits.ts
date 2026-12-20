@@ -352,7 +352,7 @@ function report(
 }
 
 // ────────────────────────────────────────────────────────────
-// 结构类检查 S1–S18
+// 结构类检查 S1–S19
 // ────────────────────────────────────────────────────────────
 
 function checkS1Dates(commits: CommitInfo[]): void {
@@ -1002,6 +1002,119 @@ function checkS18NoBullets(c: CommitInfo): void {
         `提交信息第 ${i + 1} 行使用了列表符号「${m[1]}」`,
         '提交信息不用 bullet；需要枚举时用数字序号（1. 2. 3.）',
       );
+    }
+  }
+}
+
+/**
+ * S19：deal 竞技场结果数据须分条列出。
+ *
+ * 数据没有固定格式，不能按语法解析；按「常见种类词 + 数值证据」识别结果数据，
+ * 再查布局：
+ *   1. 结果数据不能写在 `**验证（发牌竞技场…）**` 标题行或普通段落里，必须写成
+ *      `- ` 列表项（标题行只放 seed / 等级 / 庄位 / probe 条件 / 实际发牌数等复现参数）。
+ *   2. 同一条列表项里不能混写两类结果（受影响发牌 / 三元组 / 均值 / 全场景），
+ *      也不能把多次 seed 的结果挤在一条里。
+ * `**问题**`/`**修复**` 叙述里提到指标名或旧数据不算（它们不是结果列表）。
+ * 与 S16/S17/T8 相同按自描述门禁生效，只查本提交新增的 Changelog 小节，不追溯。
+ */
+const DEAL_ARENA_MARKER_RE = /发牌竞技场|deal\s*竞技场|arena:deal/i;
+
+/** 结果统计的数值证据（按形状识别，不绑定固定句式）。 */
+const DEAL_RESULT_EVIDENCE_RE = /A\/B\/平\s*=|p[̂^]\s*=|pA\s*=|胜率\s*[=:]?\s*0?\.\d|下界[^。；\n]{0,16}\d|Wilson[^。；\n]{0,12}\d|(?:净升级|得分差)[^。；，\n]{0,10}[+−-]\s*\d|zc\s*=\s*\d|K\s*=\s*\d/;
+
+/** 常见结果种类（`三元组均值` 先归一为 `均值`，避免同时命中两类）。 */
+function dealDataKindsOf(text: string): string[] {
+  const t = text.replace(/(?:受影响)?三元组均值/g, '均值');
+  const kinds: string[] = [];
+  if (/均值|净升级|得分差/.test(t)) kinds.push('均值');
+  if (/三元组/.test(t)) kinds.push('三元组');
+  if (/受影响发牌|改判发牌/.test(t)) kinds.push('受影响发牌');
+  if (/全场景|全局|同口径/.test(t)) kinds.push('全场景');
+  return kinds;
+}
+
+function hasS19Rule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkS19DealArenaBullets');
+}
+
+const NARRATIVE_LEAD_RE = /^\*\*(?:问题|修复)\*\*[:：]/;
+const BOLD_LEAD_RE = /^\*\*/;
+
+function checkS19DealArenaBullets(c: CommitInfo): void {
+  if (c.isMerge || !hasS19Rule(c.sha) || c.addedSections.length === 0) return;
+  const clAt = readFileAt(c.sha, 'CHANGELOG.md');
+  if (clAt === null) return;
+  const sections = parseChangelogSections(clAt)
+    .filter((s) => c.addedSections.some((a) => a.time === s.time));
+  for (const sec of sections) {
+    let inDealBlock = false;
+    for (const raw of sec.text.split('\n')) {
+      const line = raw.trimEnd();
+      if (line.trim() === '') continue;
+      if (/^#{2,3}\s/.test(line)) {
+        inDealBlock = false;
+        continue;
+      }
+      if (BOLD_LEAD_RE.test(line)) {
+        if (NARRATIVE_LEAD_RE.test(line)) {
+          inDealBlock = false;
+          continue;
+        }
+        inDealBlock = DEAL_ARENA_MARKER_RE.test(line);
+        if (inDealBlock && DEAL_RESULT_EVIDENCE_RE.test(line)) {
+          report(
+            'S19',
+            MODE.ERROR,
+            c.short,
+            `小节 \`## ${sec.time}\` 的 deal 竞技场结果数据写在了标题/段落行里`,
+            `结果统计须逐项写成「- 」列表项；标题行只放复现参数\n实际：${line.slice(0, 160)}`,
+          );
+        }
+        continue;
+      }
+      const isBullet = /^- /.test(line);
+      if (!isBullet) {
+        if ((inDealBlock || DEAL_ARENA_MARKER_RE.test(line)) && DEAL_RESULT_EVIDENCE_RE.test(line)) {
+          report(
+            'S19',
+            MODE.ERROR,
+            c.short,
+            `小节 \`## ${sec.time}\` 的 deal 竞技场结果数据未分条列出`,
+            `结果统计须逐项写成「- 」列表项\n实际：${line.slice(0, 160)}`,
+          );
+        }
+        continue;
+      }
+      if (!inDealBlock && !DEAL_ARENA_MARKER_RE.test(line)) continue;
+      const body = line.slice(2);
+      const kinds = new Set<string>();
+      for (const seg of body.split(/[；。]/)) {
+        if (DEAL_RESULT_EVIDENCE_RE.test(seg)) {
+          for (const k of dealDataKindsOf(seg)) kinds.add(k);
+        }
+      }
+      if (kinds.size >= 2) {
+        report(
+          'S19',
+          MODE.ERROR,
+          c.short,
+          `小节 \`## ${sec.time}\` 的一条 deal 竞技场数据混写了 ${kinds.size} 类结果`,
+          `不同种类（${[...kinds].join(' / ')}）须各占一条「- 」列表项\n实际：${line.slice(0, 160)}`,
+        );
+      }
+      const seeds = new Set([...body.matchAll(/0x[0-9a-f]{4,}/gi)].map((m) => m[0].toLowerCase()));
+      const hasDealCount = /受影响发牌\s*\d|改判发牌\s*\d|发牌\s*\d[\d ]*\s*副/.test(body);
+      if (seeds.size >= 2 && (DEAL_RESULT_EVIDENCE_RE.test(body) || hasDealCount)) {
+        report(
+          'S19',
+          MODE.ERROR,
+          c.short,
+          `小节 \`## ${sec.time}\` 的一条 deal 竞技场数据合并了 ${seeds.size} 个 seed 的结果`,
+          `每个 seed 的结果须各占一条「- 」列表项\n实际：${line.slice(0, 160)}`,
+        );
+      }
     }
   }
 }
@@ -2231,6 +2344,7 @@ async function main(): Promise<number> {
     checkS16MeasuredData(c);
     checkS17CommitLineWidth(c);
     checkS18NoBullets(c);
+    checkS19DealArenaBullets(c);
     checkS6(c, readFileAt(c.sha, 'CHANGELOG.md'));
     checkT8ModifiedTests(c);
     checkStrictTestLines(c);
