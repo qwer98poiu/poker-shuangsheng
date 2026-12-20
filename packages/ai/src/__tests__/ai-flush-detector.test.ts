@@ -882,7 +882,7 @@ describe('端到端 — aiLeadPlay / aiFollowPlay', () => {
     expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['H3', 'H13']);
   });
 
-  it('跟牌（一对领出）：第三家有对可跟时出最小对，不盖队友', () => {
+  it('跟牌（一对领出）：第三家P1有分对时优先出分对，允许盖过队友', () => {
     const leadCards = [c(Suit.Spades, 9), c(Suit.Spades, 9)];
     const hand = [
       c(Suit.Spades, 5), c(Suit.Spades, 5),
@@ -899,8 +899,8 @@ describe('端到端 — aiLeadPlay / aiFollowPlay', () => {
       bestSoFar: { cards: leadCards, playerIndex: 0 },
     });
     const r = aiFollowPlay(hand, leadCards, Suit.Spades, ctx);
-    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S5', 'S5']);
-    expect(compareTwo(leadCards, r.cards, leadCards, CFG)).toBe('first');
+    expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S10', 'S10']);
+    expect(compareTwo(leadCards, r.cards, leadCards, CFG)).toBe('second');
   });
 
   it('跟牌（一对领出）：第三家缺门、有副分牌 → 加副分，不毙队友', () => {

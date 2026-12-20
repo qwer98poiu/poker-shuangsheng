@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-20 17:26
+
+### 第三家领出含对且第二家没盖过时加分（P1）
+
+**问题**：第三家跟队友含对（不含拖拉机）领出时，旧规则只在副牌顶张、主牌最大或已证明不可盖等条件下加分；非顶副牌对子、普通主牌对子、缺门/短门以及手牌可证顶张等大量场景即使能保墩也会不加分或放弃带分出法。
+
+**修复**：新增 P1：第三家、队友当前最大（第二家没盖过）且领出 `pairCount > 0 && !hasTractor` 时视为应加分，覆盖副牌对子/含对甩牌的同花色、缺门、短门及主牌/无主对子与含对甩牌路径。分对优先（10 > K > 5），同分先不盖队友，必要时允许用更大的分对盖过队友；没有合法带分出法时保持原规则。消融比较统一 add 与统一 full 后保留现有 mixed 阈值口径，未采纳强制模式。同步更新 STRATEGY.md、README 中英现行刻度（ai-latest 改待重测）与策略指纹（镜像 oppLevel 185 → 183、client 种子局 140 → 135 分 / 18 墩、扣底调用 7 不变）。
+
+**验证（发牌竞技场，全场景确认）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x202612201002`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 2500 副，正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 发牌 A/B/平 = 929/392/1179（改判 1321 副，52.84%），p̂=0.6074，**序贯判定显著（zc=2.955，K=19）**，单侧 99% 下界（名义）0.5845。
+- 发牌得分差均值 +2.123（单侧名义 99% 下界 +1.864，显著）。
+- 离线录像复核：5,200 手录像中 P1 改牌 5,172 帧，`validateFollow` 非法 0 次。
+
+**新增 5 项测试、修改 10 项测试**（ai-third-pair-add.test.ts：新增 5 项；ai-flush-detector.test.ts：修改 1 项；ai-follow.test.ts：修改 1 项；ai-tractor-split.test.ts：修改 5 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1333 项 + arena 379 项 + CLI 87 项 + client 256 项 = 2346 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/third-pair-add.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-third-pair-add.test.ts`、`packages/ai/src/__tests__/ai-flush-detector.test.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-tractor-split.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-20 00:16
 
 ### 删除跟牌中的两处防御性分支

@@ -26,9 +26,13 @@ import {
 import {
   hasStrongFollowUp, visibleTrickPoints, leadHasPoints, defense80,
   pickDiscards, secondShouldAvoid, minEff, maxEff,
+  selectFillers,
   unitize, catOf, aceEff, pickTrumpByTier,
 } from './position-policy.js';
 import { planAddCards, planAddTrump } from './add-planner.js';
+import {
+  isThirdPairAddLead, thirdPairAddMode, pickThirdPairAddPairs,
+} from './third-pair-add.js';
 
 // ---- Kill mode ----
 
@@ -557,6 +561,39 @@ function pickTrumpSplitPairs(
   return splitWithMode(mode);
 }
 
+/** P1：第三家跟主牌含对（不含拖拉机）且第二家没盖过时的加分选牌。 */
+function pickThirdPairAddTrumpFollow(
+  myTrump: Card[],
+  leadCards: Card[],
+  leadCombo: ComboClass,
+  leadLen: number,
+  ctx: AIContext,
+): { cards: Card[]; reason: string } {
+  const mode = thirdPairAddMode(ctx, leadCombo);
+  const myPairs = findAllPairs(myTrump);
+  const pairCount = Math.min(myPairs.length, leadCombo.pairCount);
+  let cards = pickThirdPairAddPairs(
+    myPairs, pairCount, ctx, leadCombo.cards, mode, myTrump,
+  ).flat();
+  if (cards.length < leadLen) {
+    const used = new Set(cards.map(c => c.id));
+    const rest = myTrump.filter(c => !used.has(c.id));
+    cards = [...cards, ...selectFillers(rest, leadLen - cards.length, ctx, mode, {
+      allowBreakPair: mode === 'full',
+      visiblePoints: visibleTrickPoints(ctx, leadCards),
+      hand: myTrump,
+    })].slice(0, leadLen);
+  }
+  const beating = canBeat(cards, ctx.bestSoFar, leadCards, ctx);
+  const formsPair = findAllPairs(cards).length >= leadCombo.pairCount;
+  const baseReason = leadCombo.type === 'throw' || (!formsPair && leadCombo.pairCount > 0)
+    ? '垫同花色'
+    : (beating ? '同花色出大' : '同花色出小');
+  const reason = annotateReason(baseReason, cards, [], myTrump,
+    leadCombo, leadLen, ctx, 'third', true, false, 'add');
+  return { cards, reason };
+}
+
 export function matchTrumpPattern(
   hand: Card[],
   myTrump: Card[],
@@ -658,6 +695,10 @@ export function matchTrumpPattern(
   }
 
   if (leadCombo.pairCount > 0) {
+    if (isThirdPairAddLead(tmWin, position, leadCombo)
+        && myTrump.some(c => isPointRank(c.rank))) {
+      return pickThirdPairAddTrumpFollow(myTrump, leadCards, leadCombo, leadLen, ctx);
+    }
     const myPairs = findAllPairs(myTrump); pairKillSort(myPairs, myTrump, ctx);
     const addPt = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
     const avoidCandidate = !addPt && (
@@ -1347,6 +1388,10 @@ export function followNTTrumpLead(
 
   // Multi-card NT trump lead
   if (myTrump.length >= leadLen) {
+    if (isThirdPairAddLead(tmWin, position, leadCombo)
+        && myTrump.some(c => isPointRank(c.rank))) {
+      return pickThirdPairAddTrumpFollow(myTrump, leadCards, leadCombo, leadLen, ctx);
+    }
     if (leadCombo.pairCount > 0 || leadCombo.hasTractor) {
       const myPairs = findAllPairs(myTrump);
       if (myPairs.length > 0) {

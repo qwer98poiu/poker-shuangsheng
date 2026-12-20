@@ -19,6 +19,9 @@ import {
 import { planAddCards, pickAddTractor } from './add-planner.js';
 import { selectAvoid } from './avoid-ladder.js';
 import { annotateReason } from './reason.js';
+import {
+  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, thirdPairAddModeFromLegacy,
+} from './third-pair-add.js';
 
 // ---- Sorting helpers ----
 
@@ -315,16 +318,23 @@ export function discardNonTrump(
 ): { cards: Card[]; reason: string } {
   const combo = leadCombo || { type: 'single' as const, cards: [], length: leadLen, pairCount: 0, tractors: [], hasTractor: false };
   // 垫牌类别：第二家按手牌数避分；第三/四家队友大加分，否则避分
+  const p1Active = isThirdPairAddLead(tmWin, position, combo)
+    && hand.some(c => isPointRank(c.rank));
+  const legacyAdd = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
+  const addPt = legacyAdd || p1Active;
+  const legacyMode: 'add' | 'full' = (ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add';
+  const addMode = p1Active
+    ? (legacyAdd ? thirdPairAddModeFromLegacy(ctx, combo, legacyMode) : thirdPairAddMode(ctx, combo))
+    : legacyMode;
   const mode: DiscardMode = position === 'second'
     ? ((secondShouldAvoidFollowing(hand, combo, ctx) || forceAvoid) ? 'avoid' : 'open')
-    : (tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx))
-      ? ((ctx.isAttacker && attackerNearThreshold(ctx)) ? 'full' : 'add')
-      : 'avoid';
+    : addPt ? addMode : 'avoid';
   const cards = selectFillers(hand, leadLen, ctx, mode, {
-    allowBreakPair: shouldBreakPairForPoints(ctx, combo),
+    allowBreakPair: p1Active
+      ? (mode === 'full')
+      : shouldBreakPairForPoints(ctx, combo),
     visiblePoints: visibleTrickPoints(ctx, combo.cards),
   });
-  const addPt = tmWin && canAddPointsWithProvenUnbeatable(tmWin, position, combo, ctx);
   // 第四家恒标注：不加分时（avoid）标注避分；第二/三家保持原样。
   // 本函数内 mode 仅来自上方三元（avoid/open/add/full），不产生 forbid。
   const intent = addPt ? 'add'
@@ -355,9 +365,17 @@ export function padWithDiscards(
   // 第三/四家走新规划器（padMode：第三/四家加分垫牌用 NT 风格）；第二家保持旧行为。
   // “已证明不可盖”只增加第三家的加分判定，不收紧这里的既有加分：队友大仍按加分垫牌。
   const addPts = !shouldAvoid && tmWin;
+  const p1Forced = addPts && isThirdPairAddLead(tmWin, position, leadCombo)
+    && nonTrump.some(c => isPointRank(c.rank))
+    ? forcedThirdPairAddMode() : null;
   const fillers = addPts
     ? ((position === 'third' || position === 'fourth')
-        ? planAddCards(nonTrump, need, ctx, { hand, padMode: true })
+        ? (p1Forced === 'full'
+            ? pickDiscards(nonTrump, need, ctx, 'full', {
+                allowBreakPair: true,
+                visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
+              })
+            : planAddCards(nonTrump, need, ctx, { hand, padMode: true }))
         : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
     : pickDiscards(nonTrump, need, ctx, 'avoid', {
       visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),

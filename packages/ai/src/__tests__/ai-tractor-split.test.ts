@@ -136,7 +136,7 @@ describe('拆拖拉机：canAddPoints = true（第三家队友大，优先加分
     expect(r.cards.map(c => c.id).sort()).toEqual(['H-5-0', 'H-5-1']);
   });
 
-  it('长拖无分边 + 2 对 K-Q：结构优先，拆长拖最小边缘 7，不拆 2 对的 K', () => {
+  it('长拖无分边 + 2 对 K-Q：P1 优先出 K 分对', () => {
     const hand = [
       cc('H', 9, 0), cc('H', 9, 1), cc('H', 8, 2), cc('H', 8, 3),
       cc('H', 7, 4), cc('H', 7, 5), cc('H', 13, 6), cc('H', 13, 7),
@@ -145,10 +145,10 @@ describe('拆拖拉机：canAddPoints = true（第三家队友大，优先加分
     const ctx = thirdWin(cfg2, leadA);
     const r = aiFollowPlay(hand, leadA, Suit.Hearts, ctx);
     checkFollow(r.cards, hand, leadA, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['H-7-4', 'H-7-5']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-13-6', 'H-13-7']);
   });
 
-  it('长拖有 K 分边 + 2 对 10-9：长拖结构优先，拆 K', () => {
+  it('长拖有 K 分边 + 2 对 10-9：P1 分对 10 > K，出 10 对', () => {
     const hand = [
       cc('H', 13, 0), cc('H', 13, 1), cc('H', 12, 2), cc('H', 12, 3),
       cc('H', 11, 4), cc('H', 11, 5), cc('H', 10, 6), cc('H', 10, 7),
@@ -157,10 +157,10 @@ describe('拆拖拉机：canAddPoints = true（第三家队友大，优先加分
     const ctx = thirdWin(cfg2, leadA);
     const r = aiFollowPlay(hand, leadA, Suit.Hearts, ctx);
     checkFollow(r.cards, hand, leadA, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['H-13-0', 'H-13-1']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-10-6', 'H-10-7']);
   });
 
-  it('有独立 J-J 对时先出独立对，不拆 5-4 拖拉机', () => {
+  it('有独立 J-J 对时 P1 优先出 5 分对', () => {
     const hand = [
       cc('H', 11, 0), cc('H', 11, 1), cc('H', 5, 2), cc('H', 5, 3),
       cc('H', 4, 4), cc('H', 4, 5), cc('H', 3, 6), cc('H', 6, 7),
@@ -168,7 +168,7 @@ describe('拆拖拉机：canAddPoints = true（第三家队友大，优先加分
     const ctx = thirdWin(cfg2, leadA);
     const r = aiFollowPlay(hand, leadA, Suit.Hearts, ctx);
     checkFollow(r.cards, hand, leadA, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['H-11-0', 'H-11-1']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['H-5-2', 'H-5-3']);
   });
 
   it('两个 2 对拖拉机 K-Q 与 10-9：全局 10 > K，拆 10', () => {
@@ -569,7 +569,7 @@ describe('第四家吊主对：add/full 候选与级牌/王对', () => {
 describe('拆拖拉机：有主局吊主对（主牌对子）', () => {
   const leadA2 = [cc('S', 14, 200), cc('S', 14, 201)];
 
-  it('无独立主对、避免加分：拆长拖 5-6-7 的非分边缘 7，而非最小对 6', () => {
+  it('无独立主对、P1 加分：优先出 K 分对', () => {
     const hand = [
       cc('S', 5, 0), cc('S', 5, 1), cc('S', 6, 2), cc('S', 6, 3),
       cc('S', 7, 4), cc('S', 7, 5), cc('S', 13, 6), cc('S', 13, 7),
@@ -578,7 +578,7 @@ describe('拆拖拉机：有主局吊主对（主牌对子）', () => {
     const ctx = thirdWin(cfg2, leadA2);
     const r = aiFollowPlay(hand, leadA2, null, ctx);
     checkFollow(r.cards, hand, leadA2, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['S-7-4', 'S-7-5']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['S-13-6', 'S-13-7']);
   });
 
   it('第四家队友大、加分：拆长拖的 5 分边，而非最小对 6', () => {
@@ -594,7 +594,7 @@ describe('拆拖拉机：有主局吊主对（主牌对子）', () => {
     expect(r.cards.map(c => c.id).sort()).toEqual(['S-5-0', 'S-5-1']);
   });
 
-  it('有独立主对时保持原选择，不套用拆对规则', () => {
+  it('有独立主对时 P1 仍优先出 5 分对', () => {
     const hand = [
       cc('S', 5, 0), cc('S', 5, 1), cc('S', 6, 2), cc('S', 6, 3),
       cc('S', 7, 4), cc('S', 7, 5), cc('S', 9, 6), cc('S', 9, 7),
@@ -602,7 +602,7 @@ describe('拆拖拉机：有主局吊主对（主牌对子）', () => {
     const ctx = thirdWin(cfg2, leadA2);
     const r = aiFollowPlay(hand, leadA2, null, ctx);
     checkFollow(r.cards, hand, leadA2, cfg2);
-    expect(r.cards.map(c => c.id).sort()).toEqual(['S-9-6', 'S-9-7']);
+    expect(r.cards.map(c => c.id).sort()).toEqual(['S-5-0', 'S-5-1']);
   });
 
   it('甩主牌对子槽：两个短拖按加分优先级取 10 与 5', () => {

@@ -304,8 +304,8 @@ describe('AI follow play compliance', () => {
       expect(r.reason).toContain('垫同花色');
     });
 
-    it('third, cannot beat trump pair, has level-point trump -> dumps point single not level', () => {
-      // level=10：♥10 是级牌（保底类），♠5/♠K 是主牌 A 以下分单 → 先垫 ♠6♠5，保留 ♥10。
+    it('third, trump pair lead with teammate winning -> P1 adds point cards and allows beating teammate', () => {
+      // level=10：P1 下第三家领出含对且第二家没盖过 → 优先出分牌（♠K+♠5）。
       const cfg10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 10 };
       const lead: Card[] = [c('S', 3, 200), c('S', 3, 201)];
       const ctx: AIContext = {
@@ -323,8 +323,7 @@ describe('AI follow play compliance', () => {
       const r = aiFollowPlay(hand, lead, Suit.Spades, ctx);
       checkFollow(r.cards, hand, lead, null, cfg10);
       expect(r.cards.length).toBe(2);
-      // ♠6(非分单) + ♠5(分单)，不垫级牌 ♥10（保底类）
-      expect(r.cards.map(x => `${x.suit}${x.rank}`).sort()).toEqual(['S5', 'S6']);
+      expect(r.cards.map(x => `${x.suit}${x.rank}`).sort()).toEqual(['S13', 'S5']);
       expect(r.reason).toContain('垫同花色');
     });
 

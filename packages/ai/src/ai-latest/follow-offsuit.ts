@@ -36,6 +36,9 @@ import {
 import { pickAddInSuitPair } from './add-planner.js';
 import { pointOrder } from './add-score.js';
 import { selectAvoid } from './avoid-ladder.js';
+import {
+  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddMode, pickThirdPairAddPairs,
+} from './third-pair-add.js';
 
 // ---- Follow off-suit lead ----
 
@@ -452,6 +455,14 @@ function selectFollowPairs(
 ): Card[][] {
   const count = leadCombo.pairCount;
   if (count <= 0 || myPairs.length === 0) return [];
+  // P1：第三家、第二家没盖过、领出含对（不含拖拉机）且本门有可出的分对 → 分对优先。
+  if (isThirdPairAddLead(tmWin, position, leadCombo)
+      && leadSuitCards.some(c => isPointRank(c.rank))
+      && myPairs.some(p => p.some(c => isPointRank(c.rank)))) {
+    return pickThirdPairAddPairs(
+      myPairs, count, ctx, leadCombo.cards, thirdPairAddMode(ctx, leadCombo), leadSuitCards,
+    );
+  }
   const best = ctx.bestSoFar;
   const anyBeat = (pair: Card[]) => canBeat(pair, best, leadCombo.cards, ctx);
   const beatingCount = myPairs.filter(anyBeat).length;
@@ -672,9 +683,12 @@ function followOffSuitMulti(
     if (chosen.length < leadLen) {
       const used = new Set(chosen.map(c => c.id));
       const rest = leadSuitCards.filter(c => !used.has(c.id));
-      const mode = fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
+      const p1Mode = isThirdPairAddLead(tmWin, position, leadCombo)
+        && rest.some(c => isPointRank(c.rank))
+        ? thirdPairAddMode(ctx, leadCombo) : null;
+      const mode = p1Mode ?? fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
       chosen.push(...pickDiscards(rest, leadLen - chosen.length, ctx, mode, {
-        allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
+        allowBreakPair: p1Mode ? mode === 'full' : shouldBreakPairForPoints(ctx, leadCombo),
         visiblePoints: trickPts,
       }));
     }
@@ -695,6 +709,19 @@ function followOffSuitMulti(
   }
 
   // Can't match pattern - play smallest
+  // P1：领出含对但没有对子可跟（本门有分可加）时，按加/全力加分选牌。
+  if (isThirdPairAddLead(tmWin, position, leadCombo)
+      && leadSuitCards.some(c => isPointRank(c.rank))) {
+    const mode = thirdPairAddMode(ctx, leadCombo);
+    const cards = selectFillers(leadSuitCards, leadLen, ctx, mode, {
+      allowBreakPair: mode === 'full',
+      hand,
+      visiblePoints: trickPts,
+    });
+    const reason = annotateReason('垫同花色', cards, leadSuitCards, [],
+      leadCombo, leadLen, ctx, position, tmWin, false, 'add');
+    return { cards, reason };
+  }
   if (canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx)) {
     leadSuitCards.sort(discardSort(true, ctx, leadSuitCards, ctx));
     const cards = leadSuitCards.slice(0, leadLen);
@@ -740,9 +767,12 @@ export function followOffSuitThrow(
     const remaining = hand.filter(c => !leadSuitCards.includes(c));
     const needed = leadLen - leadSuitCards.length;
     const leadCombo = classifyCombo(leadCards, ctx);
-    const mode = fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
+    const p1Mode = isThirdPairAddLead(tmWin, position, leadCombo)
+      && remaining.some(c => isPointRank(c.rank))
+      ? thirdPairAddMode(ctx, leadCombo) : null;
+    const mode = p1Mode ?? fillMode(position, tmWin, hand, leadCombo, ctx, forceAvoid);
     const fill = selectFillers(remaining, needed, ctx, mode, {
-      allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
+      allowBreakPair: p1Mode ? mode === 'full' : shouldBreakPairForPoints(ctx, leadCombo),
       visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
       hand,
     });
@@ -783,15 +813,25 @@ export function followOffSuitThrow(
         throwCombo, leadLen, ctx, position, tmWin, false, added ? 'add' : 'none');
       return { cards, reason };
     }
-    const addOk = canAddPointsWithProvenUnbeatable(tmWin, position, throwCombo, ctx);
+    const p1Active = isThirdPairAddLead(tmWin, position, throwCombo)
+      && hand.some(c => isPointRank(c.rank));
+    const addOk = canAddPointsWithProvenUnbeatable(tmWin, position, throwCombo, ctx) || p1Active;
     if (tmWin && addOk) {
       // 垫分（加分）：第三家/第四家按加分优先级选牌（第三家有副牌垫副牌，
       // 全主才出主牌；第四家全手选，可含主牌=毙加分；闲家跨 40 台阶全力加分）
-      const cards = pickBestAddCards(hand, leadLen, throwCombo, ctx);
+      const forced = p1Active ? forcedThirdPairAddMode() : null;
+      const cards = forced
+        ? selectFillers(hand, leadLen, ctx, forced, {
+            allowBreakPair: forced === 'full',
+            visiblePoints: visibleTrickPoints(ctx, leadCards),
+            hand,
+          })
+        : pickBestAddCards(hand, leadLen, throwCombo, ctx);
       // 第三家垫出的牌反而盖过队友（手牌接近全主时会拿主牌）→ 放弃加分，退回下面照常毙。
+      // P1 下「为了加分允许盖过队友」，不再因盖过队友丢弃带分出法。
       // 这段兜底原先只长在「NT 第三家甩副牌加分口子」里；该口子的条件已被 canAddPoints 吸收
       // （见 helpers.canAddPoints：无顶张时改判第四家能否毙），故上提到共享路径。
-      if (!(position === 'third' && isBeatingTrumpKill(cards, leadCards, ctx))) {
+      if (p1Active || !(position === 'third' && isBeatingTrumpKill(cards, leadCards, ctx))) {
         const reason = annotateReason('垫牌', cards, [], trumpCards,
           throwCombo, leadLen, ctx, position, tmWin, false, 'add');
         return { cards, reason };
