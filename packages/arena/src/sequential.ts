@@ -107,8 +107,8 @@ export function generalArenaCheckpoints(
 /**
  * Deal 竞技场的可停检查点（发牌数）。按 deal-ladder 的真实循环模拟
  * `stopAt = min(nextSignificance, minBoundary, maxDeals)`；只计入
- * `accepted >= minDeals` 的停点。默认 min=2500, step=1000, max=10000
- * → [2500, 3000, 4000, ..., 10000]（K=9）。
+ * `accepted >= minDeals` 的停点。CLI 要求 min/max 整除 step；默认
+ * min=3000, step=1000, max=10000 → [3000, 4000, ..., 10000]（K=8）。
  */
 export function dealCheckpoints(
   minDeals: number,

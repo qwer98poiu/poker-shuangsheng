@@ -184,4 +184,88 @@ describe('序贯判定 CLI e2e', () => {
     expect(doc.outcome.sides).toBe(1);
     expect(doc.stats.acceptedDeals).toBe(25);
   }, 300_000);
+
+  it('发牌 CLI 校验：min/max 必须整除 step；已删除 probe 参数报未知；默认 min=3000', async () => {
+    const r1 = await runCli('deal-run.ts', ['--min-deals', '2500', '--no-json', '--seed', '0x1']);
+    expect(r1.code).toBe(1);
+    expect(r1.stderr).toContain('--min-deals');
+    expect(r1.stderr).toContain('整数倍');
+    const r2 = await runCli('deal-run.ts', [
+      '--min-deals', '3000', '--max-deals', '3500', '--no-json', '--seed', '0x1',
+    ]);
+    expect(r2.code).toBe(1);
+    expect(r2.stderr).toContain('--max-deals');
+    expect(r2.stderr).toContain('整数倍');
+    const r3 = await runCli('deal-run.ts', [
+      '--probe-affected-rate', '0.1', '--no-json', '--seed', '0x1',
+    ]);
+    expect(r3.code).toBe(1);
+    expect(r3.stderr).toContain('未知参数');
+    expect(r3.stderr).toContain('--probe-affected-rate');
+    const r4 = await runCli('deal-run.ts', ['--max-deals', '2000', '--no-json', '--seed', '0x1']);
+    expect(r4.code).toBe(1);
+    expect(r4.stderr).toContain('--min-deals（3000）');
+  }, 60_000);
+
+  it('发牌 probe 固定预算 e2e：min-deals 处估算单次检查、报告口径与 JSON meta', async () => {
+    const out = tmpJson();
+    const r = await runCli('deal-run.ts', [
+      '--min-deals', '25', '--step-deals', '25', '--max-deals', '25',
+      '--level', '2', '--declarer-seats', '0', '--workers', '1',
+      '--strategy-a', 'ai-latest', '--strategy-b', 'ai-1122',
+      '--probe-module', 'src/__tests__/fixtures/probe-fixture.mjs',
+      '--no-skip-legs', '--probe-check', '0', '--skip-follow-verify',
+      '--seed', '0x0000000000000001', '--out', out,
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('probe 预算: s=');
+    expect(r.stdout).toContain('min-deals 处确定');
+    expect(r.stdout).toContain('主结论（报告口径：probe·受影响发牌）');
+    expect(r.stdout).toContain('全场景数据（全样本，仅供参考）');
+    expect(r.stdout).toContain('probe 统计（判据：受影响发牌）');
+    const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
+    const b = doc.meta.probeBudget;
+    expect(b.fixedBudget).toBe(true);
+    expect(b.singleBoundaryCheck).toBe(true);
+    expect(b.inert).toBe(false);
+    expect(b.s).toBeGreaterThan(0);
+    expect(b.aPre).toBeGreaterThan(0);
+    expect(b.maxAffected).toBe(b.aPre);
+    expect(b.looks).toBe(1);
+    expect(b.checkpoints).toEqual([b.aPre]);
+    expect(b).not.toHaveProperty('affectedRate');
+    expect(b).not.toHaveProperty('stepAffectedSource');
+    expect(doc.meta.probeSignificance.looks).toBe(1);
+    expect(doc.meta.probeSignificance.zc).toBeCloseTo(2.3263, 3);
+    expect(doc.meta.probeSignificance.testedLooks).toBe(1);
+    expect(doc.outcome.reportScope).toBe('probe');
+    expect(['probe-positive', 'probe-harmful', 'probe-affected-cap'])
+      .toContain(doc.outcome.stopTrigger);
+    expect(doc.probe.dealSignificance.looks).toBe(1);
+    expect(doc.stats.acceptedDeals).toBe(25);
+  }, 180_000);
+
+  it('发牌 probe s=0 e2e：A==B 无改牌，min-deals 处立即停止（probe-inert）', async () => {
+    const out = tmpJson();
+    const r = await runCli('deal-run.ts', [
+      '--min-deals', '25', '--step-deals', '25', '--max-deals', '25',
+      '--level', '2', '--declarer-seats', '0', '--workers', '1',
+      '--strategy-a', 'ai-latest', '--strategy-b', 'ai-latest',
+      '--probe-module', 'src/__tests__/fixtures/probe-fixture.mjs',
+      '--no-skip-legs', '--probe-check', '0', '--skip-follow-verify',
+      '--seed', '0x0000000000000001', '--out', out,
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('probe 预算: s=0');
+    expect(r.stdout).toContain('主结论（报告口径：probe·受影响发牌）: s=0：前 25 副无/几乎无实际改牌，提前停止');
+    const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
+    expect(doc.meta.probeBudget.inert).toBe(true);
+    expect(doc.meta.probeBudget.s).toBe(0);
+    expect(doc.meta.probeBudget.aPre).toBe(0);
+    expect(doc.meta.probeBudget.checkpoints).toEqual([]);
+    expect(doc.outcome.stopTrigger).toBe('probe-inert');
+    expect(doc.outcome.reportScope).toBe('probe');
+    expect(doc.meta.significance.history).toEqual([]);
+    expect(doc.stats.acceptedDeals).toBe(25);
+  }, 180_000);
 });

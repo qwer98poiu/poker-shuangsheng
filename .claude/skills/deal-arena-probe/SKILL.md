@@ -2,7 +2,7 @@
 
 ## 触发场景
 
-- 任何策略/引擎改动要判断「是否更强」：先跑 2500 副全场景粗筛（第 0 节），再决定跑全场景确认还是 probe。
+- 任何策略/引擎改动要判断「是否更强」：先跑 3000 副全场景粗筛（第 0 节），再决定跑全场景确认还是 probe。
   **不要一上来就 probe。**
 - 粗筛显示改动集中在窄分支（改判发牌占比小、但改判子集方向明确）时，用 probe 以远小于全量竞技场的样本判断。
 - 需要确认「改动是否真的改牌」以及只在这批牌上算胜负。
@@ -13,10 +13,10 @@
 
 ## 0. 粗筛与路由（先跑这个）
 
-任何改动先花 2500 副全场景做一次粗筛。粗筛只用于分流，不是最终判据。
+任何改动先花 3000 副全场景做一次粗筛。粗筛只用于分流，不是最终判据。
 
 ```bash
-npm run arena:deal -- --min-deals 2500 --max-deals 2500 --seed <S1> \
+npm run arena:deal -- --min-deals 3000 --max-deals 3000 --seed <S1> \
   --strategy-a ai-latest --strategy-b <baseline> \
   --out /tmp/screen-<slug>.json
 ```
@@ -45,23 +45,23 @@ npm run arena:deal -- --min-deals 2500 --max-deals 2500 --seed <S1> \
    - `d >= 0.10`（影响面宽）→ **全场景分支**：
 
      ```bash
-     npm run arena:deal -- --min-deals 2500 --max-deals 20000 --seed <S2> \
+     npm run arena:deal -- --min-deals 3000 --max-deals 20000 --seed <S2> \
        --strategy-a ai-latest --strategy-b <baseline> \
        --out packages/arena/results/deal-arena-<slug>-confirm.json
      ```
 
      显著即停；到 20000 仍未显著 → 报告 `pA`、`n_F`、所需样本，不自动 probe。这是正式运行。
    - `d < 0.10`（集中改动）→ **probe 分支**：
-     1. probe pilot：2500 副、新 seed S2、6 级、P0、无 filter、宽条件、`--probe-check 600`。
+     1. probe pilot：3000 副、新 seed S2、6 级、P0、无 filter、宽条件、`--probe-check 600`。
         读 `probe.affectedDeals`、`affectedRate = affectedDeals / acceptedDeals`、`p̂_aff`。
         `p̂_aff <= 0.5` → 报告并停（子集内无方向性证据）。
         否则估算 `n_aff`、`total_est` 写进报告，继续第 2 步。
-     2. 正式 probe：`--min-deals 10000 --max-deals 20000`、新 seed S3、同条件、`--probe-check 600`。
-        达到 10000 副后，受影响发牌的序贯判定显著即早停（单侧每方向 99%；zc 按 K 校准，
-        正式 probe 10k..20k 的 K=11 → zc≈2.74）；到 20000 未显著 →
+     2. 正式 probe：`--min-deals 10000 --max-deals 20000`、新 seed S3、同条件、`--probe-check 600`（预算在 min-deals 处自动估算，无需旧参数）。
+        达到 10000 副后，受影响发牌的序贯判定显著即早停（单侧每方向 99%；zc 由 min-deals 处
+        估算的受影响网格独立校准）；到 20000 未显著 →
         报告并等手动授权，不扩大样本。这是正式运行。
-4. `n_sub >= 50` 且 `q_90LB <= 0.5` → 停，报告「2500 副内改判子集无方向性证据，低于 2500 分辨率」，
-   不 probe（宽而弱）。若 diff 明确指向稀有分支、2500 副没碰到，改走第 2 条的小 pilot。
+4. `n_sub >= 50` 且 `q_90LB <= 0.5` → 停，报告「3000 副内改判子集无方向性证据，低于 3000 分辨率」，
+   不 probe（宽而弱）。若 diff 明确指向稀有分支、3000 副没碰到，改走第 2 条的小 pilot。
 
 估算公式（诊断用；z 取启动头/JSON `meta.significance.zc`，是名义估算，实际以序贯判定为准）：
 
@@ -93,19 +93,43 @@ Seeds 与记录：
   `stats.skippedLegs/skippedTriples` 记合成量。合成腿与真打逐字段相同，统计口径不变。
   **代价**：跳过判定依赖条件无假阴性——条件漏掉的改牌会把非平局静默记成平局（不只是样本偏小）。
   因此短路开启时 `--probe-check 0` 会被拒绝。
-- 早停（probe 受影响时钟）：受影响发牌按固定网格 `{s, 2s, …, n_max}` 判定（`s ≥ 50`，
-  缺省 `s = max(50, round(0.9 × pilot 受影响率 × stepDeals))`；`n_max` 为 `s` 的整数倍）。
-  判定只用恰好前 `k·s` 个受影响发牌的精确前缀（由逐副 `ProbeDealRecord` 重放）；
-  某个总副检查点没攒满一个受影响 step 时不判定；跨过多个 step 时按顺序评估，保守跳过已越过的倍数。
-  零散余数不单独判定；若某计划前缀满足停止判据且还有余数，把余数加入复判，仍满足才停。
-  停止判据（全场景与 probe 共用）：
-  - 正向停止：净升级 A 显著（序贯 zc，按受影响网格 K 校准；单侧每方向 1%）**且**
-    得分差 A 正向显著（单侧名义 99%，`z=2.3263`）。
-  - 有害停止：净升级 B 显著（zc）**或** 得分差 B 显著（单侧名义 99%）；任一 B 显著早停并报有害。
-  - 两个上限任一到达即停：`--max-deals`（总副数成本上限，非网格检查点不判定，沿用最后完成的
-    计划前缀）与 `--probe-max-affected`（受影响发牌最终计划检查点）。
-  - 报告口径：probe 触发停止 → 用受影响发牌；probe 开启但全局停止 → 用全场景；
-    同一检查点两者都触发 → 全局优先。
+- 双网格与早停（probe 受影响时钟）：`--min-deals` 之前不做显著性判定，只输出总副数 step 格点
+  参考行（状态列 `参考（未判定）`）。到达 `--min-deals` 边界时运行时估算受影响网格：
+  `m = min-deals/step-deals`、`T = max-deals/step-deals`、`A_pre` 为前 min-deals 副的累计受影响数、
+  `s = round(A_pre / m)`。
+  - `s = 0`：立即停止（`probe-inert`，口径 probe，结论写明「s=0：前 min-deals 副无/几乎无
+    实际改牌，提前停止」，不判定显著）。
+  - 固定预算（`--min-deals == --max-deals`，`m = T`）：不取整、不多格点、不续跑；在边界对实际
+    受影响前缀 `A_pre` 做一次检查（`K=1`，`probeZc = calibrateZ([A_pre], 0.01)`），小样本由
+    Wilson 区间处理；非显著则到受影响上限停止（`probe-affected-cap`）。
+  - 非固定预算且 `s ≥ 50`：`stepAffected = s`、`maxAffected = T·s`，检查点
+    `{m·s, (m+1)·s, …, T·s}`（`K_probe = K_global`）；首格点若在 min-deals 前已到达则在边界补判。
+  - 非固定预算且 `1 ≤ s < 50`：`stepAffected = 50`、`maxAffected = ceil(T·s/50)·50`，跳过已越过的
+    `floor(A_pre/50)` 个格点，剩余检查点为 `{(skipped+1)·50, …, maxAffected}`；`looks` 少于
+    `K_global`，`probeZc` 按剩余检查点在 min-deals 处校准——这是近似 FPR（非严格事先固定口径），
+    已在文档写明。剩余检查点为 0 时退化为边界实际前缀单次检查（`K=1`）。
+  - 全场景与 probe 各自独立校准 `zc`（不互相借用）；判定只用恰好落在检查点上的受影响前缀
+    （由逐副 `ProbeDealRecord` 重放）；零散余数不单独判定，若某计划前缀满足停止判据且还有余数，
+    把余数加入复判，仍满足才停。
+  - min-deals 之后两套网格独立：全场景只在总副数 step 格点判定；probe 每跨过一个受影响检查点
+    即判定，未触发停止的检查点不输出；触发停止（正向/有害或 affected-cap）时先输出一行带 CI
+    的进度条（probe 侧用该前缀精确快照），再输出停止判定行并停止（同一批跨过多个按顺序判定，
+    第一个触发停止即停）。同一评估事件 probe 检查点静默时照常输出全局判定行；probe 检查点
+    停止时该行与全局判定合并为一行输出。
+  - 停止判据（全场景与 probe 共用）：
+    - 正向停止：净升级 A 显著（序贯 zc）**且** 得分差 A 正向显著（单侧名义 99%，`z=2.3263`）。
+    - 有害停止：净升级 B 显著（zc）**或** 得分差 B 显著（单侧名义 99%）；任一 B 显著早停并报有害。
+  - 达到 `--max-deals` 后全场景显著性到此为止、全局数字冻结（outcome、history、场景聚合、报告
+    数字不再变化）；probe 尚未停止（未显著且未到受影响上限）则继续发牌只算 probe，最多再发
+    `max-deals` 副（总上限 `2 × max-deals`），此后每个 probe 格点都输出带 CI 的进度条（含
+    非显著），仍未完成以 `probe-extra-cap` 停止（口径 probe，
+    结论后缀「（达到额外发牌上限，受影响上限未到）」）。
+  - 报告口径：`global-positive`/`global-harmful` → 全场景；probe 触发停止（`probe-positive`/
+    `probe-harmful`/`probe-affected-cap`/`probe-inert`/`probe-extra-cap`）→ 受影响发牌；
+    同一评估事件两者都触发 → 全局优先。
+  - 报告把主结论放在最前并标明口径（`主结论（报告口径：probe·受影响发牌）` 或
+    `主结论（报告口径：全场景）`），随后是 `全场景数据（全样本，仅供参考）:` 块（冻结时注明
+    「全场景统计冻结于 max-deals 副」），再后面是 `probe 统计（判据：受影响发牌）:` 明细。
 - `--probe-check N`：正式跑前在前 N 副对**每个决策**同时查询 A/B，统计：
   - 真阳性：改牌且命中
   - **假阴性：改牌但未命中（必须为 0）**
@@ -130,25 +154,25 @@ Seeds 与记录：
 2. **覆盖**：一个提交里有多处行为改动时，条件必须覆盖全部改动的并集；窄条件会把真实改牌漏掉（假阴性）。
    短路开启时这条是**正确性**要求：漏掉的改牌会让影子把那条腿合成平局，而不只是缩小样本。
 3. **只统计实际改牌**：A/B/平在受影响发牌/三元组上算；**显著性只对受影响发牌**（发牌是独立单位；三元组共享牌局，不独立）。全量 arena 的数字是另一个口径，别混用。
-4. **固定预算**：正式 probe 推荐用 `--probe-affected-rate <Q>`（取 pilot 的 `affectedRate`）推导预算，
-   不必手调多个参数；未显著但有趋势时报告趋势与样本，**不扩大样本**。
-   - 推导：`s = max(50, round(0.9 × Q × stepDeals))`；
-     未显式给 `--max-deals` 且给了 `--probe-max-affected` 时：
-     `maxDeals = ceil(1.1 × n_max / Q)`；未显式给 `--probe-max-affected` 时：
-     `n_max = floor(Q × maxDeals / s) × s`。显式的 `--probe-step-affected` /
-     `--probe-max-affected` / `--max-deals` 优先；`Q ∈ (0,1]`，`s ≥ 50`，
-     `n_max` 为正整数倍的 `s`。只给显式 `--probe-step-affected/--probe-max-affected` 而不给 `Q`
-     时须显式给 `--max-deals`。
-   - 两个上限任一到达即停；`--max-deals` 到上限不做事后判定（最后一个计划前缀结论为准），
-     `--probe-max-affected` 到上限做最终检查点（未达联合显著则报未显著）。
-   - 严格固定预算：`--min-deals = --max-deals = --probe-max-affected` 余数无意义时单次检查（K=1）。
+4. **预算与固定样本**：`min-deals`/`max-deals` 都必须是 `step-deals` 的整数倍（默认
+   `3000 / 1000 / 10000`，`K_global = 8`）；旧的 `--probe-affected-rate` / `--probe-step-affected` /
+   `--probe-max-affected` 已删除。受影响的网格、上限与 `probeZc` 全部在 min-deals 边界按前
+   min-deals 副的受影响密度估算（`s = round(A_pre / m)`），无需手调预算参数；未显著但有趋势时
+   报告趋势与样本，**不扩大样本**。
+   - `s = 0` 立即停止（`probe-inert`），说明条件在该密度下无改牌。
+   - 固定预算用 `--min-deals == --max-deals` 表达：边界对实际受影响前缀单次检查（`K=1`，
+     `zc = calibrateZ([A_pre], 0.01)`），不续跑；小样本由 Wilson 区间处理。
+   - `s ≥ 50` 网格 `{m·s, …, T·s}`（`K_probe = K_global`）；`1 ≤ s < 50` 用 50 步长并跳过已越过
+     格点，`looks` 变少、zc 按剩余检查点校准（FPR 近似，文档已注明）。
+   - 到 `--max-deals` 全局冻结；probe 未停则继续追加最多 `max-deals` 副，仍未完成以
+     `probe-extra-cap` 停止。`probe-affected-cap` 到上限做最终检查点（未达联合显著则报未显著）。
    - 判据：JSON `outcome.coreKind`/`outcome.adoptable`/`outcome.subScenarioBSignificant`；
      probe 口径看 `probe.dealSignificance.significant`（净升级 zc）与 `outcome.pts`
      （得分差单侧名义）；采纳要求 `adoptable=true`（联合正向显著且无 B 显著子场景）。
      控制台的单侧 99% 下界只是名义展示值。
 5. **A==B 冒烟**：先跑 `--strategy-a ai-latest --strategy-b ai-latest`，probe 的「实际改牌」必须为 0。
 6. **提速开关**：`--skip-follow-verify` 只允许出现在正式候选的大样本 run（全场景确认 / 正式 probe）；
-   粗筛（2500 副）与 pilot（1000/2500 副）**不得传**。它只跳过 `validateFollow`，领出与甩牌判据保留，
+   粗筛（3000 副）与 pilot（1000/3000 副）**不得传**。它只跳过 `validateFollow`，领出与甩牌判据保留，
    但会失去跟牌合法性的兜底；JSON 的 `meta.followVerify=false` 标明该结果。pilot 用不同 seed，
    不能替代正式 seed 的合法性检查。
 
@@ -188,7 +212,7 @@ import 路径写 `../../ai/src/ai-probe-base/index.js`。临时快照放在 `pac
 
 ### 3. 粗筛与分流
 
-按第 0 节跑 2500 副粗筛并计算 `pA / d / n_sub / q_90LB`。只有路由到 probe 分支才继续第 4 步；
+按第 0 节跑 3000 副粗筛并计算 `pA / d / n_sub / q_90LB`。只有路由到 probe 分支才继续第 4 步；
 路由到全场景或停止时，不要为了「顺手」再跑 probe。
 
 ### 4. 写临时条件模块
@@ -218,7 +242,7 @@ export function hit(d: ProbeDecision): boolean {
 ### 5. 自检
 
 ```bash
-npm run arena:deal -- --min-deals 250 --max-deals 250 --seed 0x... \
+npm run arena:deal -- --step-deals 250 --min-deals 250 --max-deals 250 --seed 0x... \
   --strategy-a ai-latest --strategy-b <baseline> \
   --probe-module /tmp/poker-probe-<slug>.ts --probe-check 600 --workers 4 --no-json
 ```
@@ -230,25 +254,29 @@ npm run arena:deal -- --min-deals 250 --max-deals 250 --seed 0x... \
 - 自检前缀没碰到稀有分支不代表覆盖：必要时加大 `--probe-check N`，或先看命中数。
 - `--probe-check 0` 只用于调试，正式测量不要跳过；短路开启时会被直接拒绝。
 
-### 6. 正式跑（推荐用 pilot 受影响率推导预算）
+### 6. 正式跑（min-deals 处自动估算双网格）
 
 ```bash
 npm run arena:deal -- --min-deals 10000 --max-deals 20000 --seed <S3> \
-  --probe-affected-rate <pilot 的 affectedRate> \
   --strategy-a ai-latest --strategy-b <baseline> \
   --probe-module /tmp/poker-probe-<slug>.ts --probe-check 600 \
   --workers 2 --out packages/arena/results/deal-arena-<slug>-probe.json
 ```
 
 - 必须显式写 `--strategy-b`（默认值通常不是你要的基线）。
-- `--probe-affected-rate Q` 让程序推导缺省的 `s / n_max`（并可按 `n_max` 推导 `--max-deals`）；
-  也可显式给 `--probe-step-affected S`（≥50）、`--probe-max-affected N`（S 的整数倍）、
-  `--max-deals` 覆盖；不要同时手动硬凑多个上限而不写 `Q`。
-- 启动头会打印 `probe 预算: affectedRate=… stepAffected=… maxAffected=… maxDeals=… K=… zc=…`，
-  核对推导值符合预期。
+- `--min-deals` / `--max-deals` 必须是 `--step-deals` 的整数倍（默认 `3000/1000/10000`）；
+  不再有 probe 预算参数：到达 min-deals 时按前 min-deals 副的受影响密度自动估算 `s`、
+  受影响检查点、`maxAffected` 与 `probeZc`。固定预算用 `--min-deals == --max-deals`
+  （如 `--min-deals 10000 --max-deals 10000`，单次检查 K=1）。
+- min-deals 前只打印 step 格点参考行（状态 `参考（未判定）`），不判定显著性；到达边界会打印
+  `probe 预算: s=… stepAffected=… maxAffected=… K=… zc=…（单侧整体 1%，min-deals 处确定）`，
+  核对估算值符合预期；`s=0` 会立即停止并报告。
 - 大样本可加 `--skip-follow-verify` 提速；粗筛与 pilot 不要加（见口径第 6 条）。
-- 达到 `--min-deals` 后，按受影响网格判定：净升级 A 显著且得分差 A 显著才正向早停；
-  任一 B 显著早停报有害；任一上限到达即停，不自行加样本。
+- 达到 `--min-deals` 后，两套网格独立判定：全场景只在总副 step 格点判定；probe 每到一个受影响
+  检查点即判定，未触发停止时不输出，触发停止（净升级 A 显著且得分差 A 显著正向早停；任一 B
+  显著早停报有害；或 affected-cap）时先输出带 CI 的进度条再停。到 `--max-deals` 全场景冻结，
+  probe 未停则最多再追加 `max-deals` 副，此后每个 probe 格点都输出（含非显著），仍未停以
+  `probe-extra-cap` 停止。不自行加样本。
 - `--workers` 可用；probe 统计跨 worker 合并（逐副 probe 记录按顺序合并，最终 JSON 不含逐副记录），
   注意 worker 数一般不超过开发机物理核数。
 - 中断会写 `"partial": true` 的 JSON，probe 统计包含已跑部分；固定预算重跑用同一 seed。
@@ -270,20 +298,25 @@ Probe: /tmp/poker-probe-xxx.ts (name)
 ```
 
 JSON 的 `probe` 字段同时含 `check`（自检计数、假阴性样例与影子校验
-`shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`。
+`shadowChecks/shadowMismatches`）与 `dealSignificance` / `tripleSignificance`；
+`dealSignificance.looks` 是 probe 自己的 looks。
 `meta.significance` 含 method/alphaOneSided/sides/nominalZ/looks/zc/checkpoints/history/approximate；
-probe 模式另有 `meta.probeBudget`（affectedRate/stepAffected/maxAffected/maxDeals 及 source 标签）与
-`meta.probeSignificance`（`informationClock:"affected-deals"`、affected 网格 checkpoints、looks、zc、
-approximate、testedLooks）。
+probe 模式另有 `meta.probeBudget`（s/aPre/fixedBudget/singleBoundaryCheck/inert/stepAffected/
+maxAffected/skipped/looks/checkpoints/zc）与 `meta.probeSignificance`
+（`informationClock:"affected-deals"`、affected 网格 checkpoints、looks、zc、approximate、testedLooks），
+以及 `meta.actualDeals` / `meta.globalFrozenAt`（实际总发牌与全场景冻结点）。
 `outcome` 含 `verdict`、`reportScope`（`"probe"`/`"global"`）、`stopTrigger`
-（`global-positive|global-harmful|probe-positive|probe-harmful|probe-affected-cap|deals-cap`）、
+（`global-positive|global-harmful|probe-positive|probe-harmful|probe-affected-cap|probe-inert|probe-extra-cap|deals-cap`）、
 `pts`（得分差单侧名义：significant/leader/mean/lower/upper/z）、`coreKind`
 （`positive|harmful|null`）、`adoptable`、`subScenarioBSignificant`（`{table,label}` 列表）；
 probe 口径停止时 `stats.probeScenarios` 为判定前缀快照。
 `dealSignificance` 与 `outcome` 的判定字段是 `decisionZ`/`decisionLower`（`significant` 用 zc，
 pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
-报告口径规则：probe 早停 → 指标/表用受影响发牌；probe 开启但全局早停 → 用全场景；
-同一检查点两者都触发 → 全局优先。控制台结论会标明 `报告口径` 与 `停止源`。
+报告口径规则：probe 停止（含 `probe-inert`/`probe-extra-cap`）→ 指标/表用受影响发牌；probe 开启
+但全局早停 → 用全场景；同一评估事件两者都触发 → 全局优先。控制台结论会标明 `报告口径` 与 `停止源`。
+报告首部是 `主结论（报告口径：probe·受影响发牌）` 或 `主结论（报告口径：全场景）`（按口径取数），
+其后固定有 `全场景数据（全样本，仅供参考）:` 块与 `probe 统计（判据：受影响发牌）:` 明细块；
+全场景冻结时头部显示实际总发牌并注明「全场景冻结于 max-deals 副」。
 `stats.skippedLegs/skippedTriples` 是短路合成量；`stats.handsPlayed/tricksPlayed` 只计实际执行的腿，
 不能再用「handPlayed = 3 × 三元组」反推三元组数。
 `tripleSignificance` 仅作诊断：三元组不独立，不能用于结论或写进 Changelog；Changelog 只写三元组计数、A/B/平、胜率与均值。
@@ -382,20 +415,21 @@ c2 读第二次的 zc；展示双侧 99%（名义）。
 
 ## 注意事项（踩过的坑）
 
-- **先粗筛再 probe**：2500 副全场景都看不出改判子集有方向性时，probe 通常也救不回来；
+- **先粗筛再 probe**：3000 副全场景都看不出改判子集有方向性时，probe 通常也救不回来；
   宽而弱的改动应停下报告，而不是换更窄的条件重跑。
 - **一般不运行对局竞技场（`arena`）**：除非用户明确要求；判断策略强弱先用发牌竞技场 probe。
 - **q 的 90% 检验只做 triage**：不是项目 99% 判据，不能写进 Changelog 显著性。
 - **三元组不独立**：三元组共享牌局与决策，不能当独立样本做显著性；项目判据只对发牌。
   Changelog 只写三元组计数、A/B/平、胜率与均值（净升级/得分差），不写下界、「显著/未显著」
   或括号说明（「三元组不独立」只写在本节，不进 Changelog）。
-- **2500 副的单位是（牌组 × 等级）**：6 级约 417 个牌组，跨级之间相关；`n_F / q` 只作规划参考。
+- **3000 副的单位是（牌组 × 等级）**：6 级约 500 个牌组，跨级之间相关；`n_F / q` 只作规划参考。
 - **两种「受影响」不可混用**：probe 的受影响子集是决策级、在结果之前定义；a/b 的 q 是结果级、
   在结果之后，可能高估分支效应。
 - **早停用序贯 zc + 得分差单侧名义**：单侧 99% 名义下界只作展示；改 min/step/max 会改 zc，
-  开跑前定好；严格固定预算用 `--min-deals = --max-deals`（K=1）。probe 的检查点是受影响
-  发牌网格 `{s,…,n_max}`，不是总副数；`--probe-affected-rate` 推导的 `s/n_max/maxDeals` 会写进
-  JSON 的 `meta.probeBudget`，开跑前核对。
+  开跑前定好；严格固定预算用 `--min-deals = --max-deals`（K=1）。probe 的检查点是 min-deals 处
+  估算的受影响发牌网格（不是总副数），`s/A_pre/checkpoints/looks/zc` 会写进 JSON 的
+  `meta.probeBudget` 与 `meta.probeSignificance`；`s<50` 按实际剩余 looks 校准，FPR 近似。
+  `--min-deals`/`--max-deals` 必须整除 `--step-deals`。
 - **基线必须在 main 上**：历史重排后旧提交会失效；用父提交做对比，否则 Changelog 数字不可复现。
 - **多改动提交**：例如同时含「能盖过才出最大」和「按结构选牌」时，条件要覆盖两者；
   只写「盖不过分支」会漏掉前者（假阴性）。

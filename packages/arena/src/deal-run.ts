@@ -19,6 +19,7 @@ import {
   createDealStats, runDealDeals, dealStatsToJSON, dealStatsFromJSON, parseDeclarerSeats,
   DEFAULT_DECLARER_SEATS, CORE_SCENARIO, scenarioKey,
 } from './deal-arena.js';
+import type { DealStats } from './deal-arena.js';
 import type { DeclarerIdx } from './deal-arena.js';
 import { printDealReport, findSubScenarioBSignificant } from './deal-report.js';
 import { ProgressLines } from './progress.js';
@@ -26,13 +27,13 @@ import { levelLabel } from './level-label.js';
 import {
   BATCH_DEALS, dealOutcome, runDealLadder, verdictOf, verdictFromCore,
 } from './deal-ladder.js';
-import type { DealLadderState, ProbeStatus } from './deal-ladder.js';
+import type { DealLadderState, ProbeCheckpointResult, ProbeStatus } from './deal-ladder.js';
 import { DEFAULT_LEVELS, parseLevels } from './levels.js';
 import { canShadowLegs, loadProbeModule, probeSignificance } from './probe.js';
 import type { ProbeCheckStats, ProbeModule } from './probe.js';
 import { runProbeCheck } from './probe-check.js';
 import { requiredMatchesForSignificance, Z_ONE_SIDED } from './significance.js';
-import { calibrateZ, dealCheckpoints, sequentialSignificance, stoppingPlan } from './sequential.js';
+import { dealCheckpoints, sequentialSignificance, stoppingPlan } from './sequential.js';
 import type { SequentialPlan } from './sequential.js';
 import { adaptiveCap } from './adaptive-cap.js';
 import type { AdaptiveCapResult } from './adaptive-cap.js';
@@ -41,10 +42,8 @@ import {
 } from './until-significant.js';
 import type { AdaptiveFlowConfig, AdaptiveFlowState } from './until-significant.js';
 import type { AdaptiveLadder } from './deal-ladder.js';
-import {
-  ProbeClock, resolveProbeBudget,
-} from './probe-clock.js';
-import type { ProbeBudget } from './probe-clock.js';
+import { planProbeGrid, ProbeClock } from './probe-clock.js';
+import type { ProbeGridPlan } from './probe-clock.js';
 import { corePtsBucket, coreStopKind, coreStopKindForStats as coreStopKindForStatsLocal, ptsSignificance } from './deal-criteria.js';
 import type { CoreStopKind } from './deal-criteria.js';
 
@@ -83,14 +82,6 @@ interface Args {
   skipFollowVerify: boolean;
   /** probe 短路：影子判定未改牌的腿直接合成 [B,B]（默认开启；此开关关闭它）。 */
   noSkipLegs: boolean;
-  /** --probe-affected-rate：pilot 受影响率，用于推导 s / n_max / maxDeals。 */
-  probeAffectedRate?: number;
-  /** --probe-step-affected：受影响发牌检查点步长（显式覆盖）。 */
-  probeStepAffected?: number;
-  /** --probe-max-affected：受影响发牌最大样本（显式覆盖）。 */
-  probeMaxAffected?: number;
-  /** probe 预算（parse 时由 resolveProbeBudget 解析）。 */
-  probeBudget?: ProbeBudget;
 }
 
 function printUsage(): void {
@@ -110,19 +101,15 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
                        只统计条件命中且 A 实际改牌的发牌/三元组
   --probe-check N      正式跑前在前 N 副的每个决策对比 A/B，假阴性必须为 0，
                        并真打校验影子等价；默认 200，短路开启时不能为 0
-  --probe-affected-rate Q  pilot 的受影响率（0<Q<=1）；probe 下用于推导
-                       --probe-step-affected / --probe-max-affected / --max-deals
-  --probe-step-affected S  受影响发牌检查点步长（≥50）；缺省 = max(50, round(0.9*Q*step-deals))
-  --probe-max-affected N   受影响发牌最大样本（S 的整数倍）；缺省 = floor(Q*max-deals/S)*S
   --no-skip-legs       probe 短路关闭：影子判定等价的腿也照常真打（默认开启短路）
-  --min-deals N        最小样本（自适应模式下即 M），默认 2500
+  --min-deals N        最小样本（自适应模式下即 M），默认 3000；必须是 --step-deals 的整数倍
   --until-significant  自适应：pilot 后按 p_min 复估；p̂<p_min 即停，
                        否则上限 = min(2×required, C)；C 由 --min-effect 反解
                        （不能与 --max-deals / --probe-module 同用）
   --min-effect D       自适应模式的最小可检出效应 δ，默认 0.002（p_min=0.502）
   --step-deals N       显著性检查间隔与目标取整粒度（单位：副），默认 1000
                        （进度行固定每 100 副刷新一次）
-  --max-deals N        发牌数上限（单位：副），默认 10000；自适应模式禁用
+  --max-deals N        发牌数上限（单位：副），默认 10000；必须是 --step-deals 的整数倍；自适应模式禁用
   --workers N          子进程数，默认 min(8, 物理核数)；1 = 进程内
   --skip-follow-verify 正式大样本跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
                        粗筛与 pilot 不应传，仅供正式跑提速
@@ -138,8 +125,12 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
        min/step/max 决定，开跑前定好）；单侧 99% 下界为名义展示值。
        停止判据：净升级 A 显著（zc）且得分差 A 正向显著（单侧名义 99%）；
        任一方向 B 显著（净升级 zc 或得分差单侧名义）早停报有害。
-probe: 受影响发牌按固定网格 {S,2S,...,N} 判定；--probe-affected-rate 推导预算，
-       --max-deals 为总副数成本上限，--probe-max-affected 为受影响样本上限。
+probe: min-deals 前不做显著性判定；到达 min-deals 时按前 min-deals 副的受影响数
+       A_pre 估算 s=round(A_pre/m)（m=min-deals/step-deals）。s=0 立即停止；固定预算
+       （min-deals=max-deals）对实际前缀做单次检查；s>=50 网格 {m*s,...,T*s}；
+       1<=s<50 按 50 步长跳过已越过的格点。受影响网格与全场景网格独立校准 zc；
+       probe 每跨过受影响检查点即判定/输出。max-deals 处全场景冻结，probe 未停止则
+       再发最多 max-deals 副（仍未完成以 probe-extra-cap 停止）。
 自适应: --until-significant 先跑 pilot，按 p̂ 决定是否启用 pilot→M 的检查；
        M 处 p̂ < p_min 即停（无法分辨），否则跑到 T' = min(2×required, C)
        （C 由 --min-effect 反解）；跳过检查不改变 zc；关闭下面的目标重估。
@@ -164,7 +155,7 @@ function parseArgs(argv: string[]): Args {
     strategyB: 'ai-1219',
     levels: [...DEFAULT_LEVELS],
     declarerSeats: [...DEFAULT_DECLARER_SEATS],
-    minDeals: 2500,
+    minDeals: 3000,
     stepDeals: 1000,
     maxDeals: 10000,
     noJson: false,
@@ -176,9 +167,6 @@ function parseArgs(argv: string[]): Args {
   };
   let maxDealsGiven = false;
   let probeCheckGiven = false;
-  let probeStepGiven = false;
-  let probeMaxGiven = false;
-  let probeRateGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     switch (a) {
@@ -201,9 +189,6 @@ function parseArgs(argv: string[]): Args {
       case '--no-json': args.noJson = true; break;
       case '--probe-module': args.probeModule = val(argv, i, a); i++; break;
       case '--probe-check': args.probeCheck = parseInt(val(argv, i, a), 10); probeCheckGiven = true; i++; break;
-      case '--probe-affected-rate': args.probeAffectedRate = parseFloat(val(argv, i, a)); probeRateGiven = true; i++; break;
-      case '--probe-step-affected': args.probeStepAffected = parseInt(val(argv, i, a), 10); probeStepGiven = true; i++; break;
-      case '--probe-max-affected': args.probeMaxAffected = parseInt(val(argv, i, a), 10); probeMaxGiven = true; i++; break;
       case '--skip-follow-verify': args.skipFollowVerify = true; break;
       case '--no-skip-legs': args.noSkipLegs = true; break;
       case '-h': case '--help': printUsage(); process.exit(0); break;
@@ -226,10 +211,19 @@ function parseArgs(argv: string[]): Args {
     if (args.probeModule) {
       throw new Error('probe 第一版不支持自适应：去掉 --until-significant 或 --probe-module');
     }
-  } else if (args.maxDeals < args.minDeals) {
-    throw new Error('--max-deals 必须 ≥ --min-deals');
   }
-  if ((probeCheckGiven || probeRateGiven || probeStepGiven || probeMaxGiven) && !args.probeModule) {
+  if (args.minDeals % args.stepDeals !== 0) {
+    throw new Error(`--min-deals（${args.minDeals}）必须是 --step-deals（${args.stepDeals}）的整数倍`);
+  }
+  if (!args.untilSignificant) {
+    if (args.maxDeals % args.stepDeals !== 0) {
+      throw new Error(`--max-deals（${args.maxDeals}）必须是 --step-deals（${args.stepDeals}）的整数倍`);
+    }
+    if (args.maxDeals < args.minDeals) {
+      throw new Error(`--max-deals（${args.maxDeals}）必须 ≥ --min-deals（${args.minDeals}）`);
+    }
+  }
+  if (probeCheckGiven && !args.probeModule) {
     throw new Error('probe 参数需要同时给 --probe-module');
   }
   if (!Number.isInteger(args.probeCheck) || args.probeCheck < 0) {
@@ -238,24 +232,6 @@ function parseArgs(argv: string[]): Args {
   if (args.probeModule && !args.noSkipLegs && args.probeCheck === 0) {
     throw new Error('probe 短路开启时 --probe-check 不能为 0（否则没有真打校验）；'
       + '用 --no-skip-legs 关闭短路，或给 --probe-check N');
-  }
-  if (args.probeModule) {
-    try {
-      args.probeBudget = resolveProbeBudget({
-        affectedRate: args.probeAffectedRate,
-        stepAffected: args.probeStepAffected,
-        maxAffected: args.probeMaxAffected,
-        maxDeals: args.maxDeals,
-        maxDealsGiven,
-        stepDeals: args.stepDeals,
-      });
-    } catch (e) {
-      throw new Error((e as Error).message);
-    }
-    args.maxDeals = args.probeBudget.maxDeals;
-    if (!args.untilSignificant && args.maxDeals < args.minDeals) {
-      throw new Error('--max-deals 必须 ≥ --min-deals');
-    }
   }
   return args;
 }
@@ -340,16 +316,9 @@ async function main(): Promise<void> {
   const shadowCapable = canShadowLegs(stratA, stratB);
   const skipLegs = probe !== undefined && !args.noSkipLegs && shadowCapable;
   let probeClock: ProbeClock | null = null;
+  let probePlan: ProbeGridPlan | null = null;
   let probeZc = Z_ONE_SIDED;
   let probeApprox = false;
-  if (probe && args.probeBudget) {
-    const cal = calibrateZ(args.probeBudget.checkpoints, 0.01);
-    probeZc = Math.max(cal.zc, Z_ONE_SIDED);
-    probeApprox = cal.approximate;
-    probeClock = new ProbeClock(
-      args.levels, args.probeBudget.stepAffected, args.probeBudget.maxAffected, probeZc,
-    );
-  }
   if (probe && !args.noSkipLegs && !shadowCapable) {
     console.log('⚠️ 短路已关闭：A/B 的 revealsOnlyWhenEffective 不一致（亮主调用时机不同）。');
   }
@@ -406,17 +375,6 @@ async function main(): Promise<void> {
   if (probe) {
     console.log(`probe 短路: ${skipLegs ? '开（影子判定未改牌的腿合成 [B,B]）' : '关'}`);
   }
-  if (probe && args.probeBudget && probeClock) {
-    const b = args.probeBudget;
-    console.log(
-      `probe 预算: affectedRate=${b.affectedRate ?? '—'} `
-      + `stepAffected=${b.stepAffected}(${b.stepAffectedSource}) `
-      + `maxAffected=${b.maxAffected}(${b.maxAffectedSource}) `
-      + `maxDeals=${b.maxDeals}(${b.maxDealsSource})；`
-      + `受影响检查点 K=${probeClock.looks} zc=${probeZc.toFixed(3)}`
-      + `（单侧整体 1%，网格 ${b.stepAffected}..${b.maxAffected}，步长 ${b.stepAffected}）`,
-    );
-  }
   console.log(`等级: ${levelsLabel}    庄位: ${seatsLabel}`);
   if (adaptiveFlow && capResult && adaptiveConfig) {
     console.log(
@@ -458,7 +416,12 @@ async function main(): Promise<void> {
   };
   let verdict = verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
 
-  /** sticky 行的改牌子集显著性快照。 */
+  // 全场景统计在 max-deals 冻结后的快照（probe-only 续跑时全局数字不再变化）。
+  let frozenGlobal: DealStats | null = null;
+  const globalStats = (): DealStats => frozenGlobal ?? state.acc;
+  const globalOutcome = () => dealOutcome(globalStats(), plan.zc, Z_ONE_SIDED);
+
+  /** sticky 行的改牌子集显著性快照（当前累计）。 */
   const probeStatus = (): ProbeStatus | null => {
     if (!probe) return null;
     const p = state.acc.probe;
@@ -472,6 +435,62 @@ async function main(): Promise<void> {
       acceptedDeals: state.acc.acceptedDeals,
       scoreA: p.dealA + 0.5 * p.dealDraw,
     };
+  };
+
+  /**
+   * min-deals 边界：按前 min-deals 副的受影响数 A_pre 规划双网格并独立校准 probe zc。
+   * 返回 inert=true 表示 s=0，应立即停止。
+   */
+  const probeOnMinDeals = (): { inert: boolean } | null => {
+    if (!probe) return null;
+    const aPre = state.acc.probe.affectedDeals;
+    const grid = planProbeGrid({
+      minDeals: args.minDeals, stepDeals: args.stepDeals, maxDeals: args.maxDeals, aPre,
+    });
+    probePlan = grid;
+    probeZc = grid.zc;
+    probeApprox = grid.zcApproximate;
+    if (grid.inert) {
+      console.log(
+        `probe 预算: s=0（A_pre=${aPre}，前 ${args.minDeals} 副无/几乎无实际改牌；`
+        + '单侧整体 1%，min-deals 处确定）',
+      );
+      return { inert: true };
+    }
+    probeClock = new ProbeClock(args.levels, grid.checkpoints, probeZc);
+    console.log(
+      `probe 预算: s=${grid.s} stepAffected=${grid.stepAffected} `
+      + `maxAffected=${grid.maxAffected} K=${grid.looks} zc=${probeZc.toFixed(3)}`
+      + '（单侧整体 1%，min-deals 处确定）',
+    );
+    return { inert: false };
+  };
+
+  /** 评估新到达的受影响检查点（精确前缀快照 → sticky 行状态）。 */
+  const probePoll = (): ProbeCheckpointResult[] => {
+    if (!probeClock) return [];
+    const entries = probeClock.poll(state.acc.probeRecords);
+    return entries.map((e) => {
+      const p = e.snapshot.probe;
+      const sig = probeSignificance(p, probeZc, Z_ONE_SIDED);
+      return {
+        checkpoint: e.checkpoint,
+        status: {
+          leader: sig.deal.leader,
+          pHat: sig.deal.pHat,
+          ciLower: sig.deal.ciLower,
+          significant: sig.deal.significant,
+          affectedDeals: p.affectedDeals,
+          acceptedDeals: state.acc.acceptedDeals,
+          scoreA: p.dealA + 0.5 * p.dealDraw,
+        },
+        stop: e.stop,
+      };
+    });
+  };
+
+  const onGlobalFreeze = (): void => {
+    frozenGlobal = dealStatsFromJSON(dealStatsToJSON(state.acc, { includeInternal: true }));
   };
 
   /**
@@ -531,7 +550,7 @@ async function main(): Promise<void> {
       dealSignificance: {
         ...sig.deal,
         decisionZ: probeZc,
-        looks: probeClock?.looks ?? 1,
+        looks: probePlan?.looks ?? probeClock?.looks ?? 0,
         sides: 1 as const,
       },
       tripleOutcome: { a: p.tripleA, b: p.tripleB, draw: sig.tripleN - p.tripleA - p.tripleB },
@@ -556,19 +575,24 @@ async function main(): Promise<void> {
       const pts = snap.probeScenarios.get(scenarioKey(CORE_SCENARIO))?.pts;
       return coreStopKind(net, pts);
     }
-    return coreStopKindForStatsLocal(state.acc, state.outcome);
+    return coreStopKindForStatsLocal(globalStats(), globalOutcome());
   };
 
   const scopeVerdict = (partial: boolean): string => {
     if (partial) {
-      return `已中止（SIGINT，部分结果）；${verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED)}`;
+      return `已中止（SIGINT，部分结果）；${verdictOf(globalStats(), args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED)}`;
     }
     if (adaptiveFlow && adaptiveConfig) {
       return adaptiveVerdict(adaptiveFlow, adaptiveConfig, args.strategyA, args.strategyB);
     }
     if (reportScope() === 'probe') {
+      if (state.stopTrigger === 'probe-inert') {
+        return `s=0：前 ${args.minDeals} 副无/几乎无实际改牌，提前停止`;
+      }
       const snap = reportSnapshot();
-      if (!snap) return verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
+      if (!snap) {
+        return verdictOf(globalStats(), args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
+      }
       const p = snap.probe;
       const net = sequentialSignificance(
         p.dealA, p.dealB, p.dealDraw, p.affectedDeals, probeZc, Z_ONE_SIDED,
@@ -578,16 +602,20 @@ async function main(): Promise<void> {
       if (state.stopTrigger === 'probe-affected-cap' && coreStopKind(net, pts) === null) {
         v += '（达到受影响上限，未达联合显著）';
       }
+      if (state.stopTrigger === 'probe-extra-cap') {
+        v += '（达到额外发牌上限，受影响上限未到）';
+      }
       return v;
     }
-    return verdictOf(state.acc, args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
+    return verdictOf(globalStats(), args.strategyA, args.strategyB, plan.zc, Z_ONE_SIDED);
   };
 
   const scopeSubScenarioBSig = () => {
     const snap = reportSnapshot();
+    const gStats = globalStats();
     const scenarios = reportScope() === 'probe' && snap
-      ? snap.probeScenarios : state.acc.scenarios;
-    return findSubScenarioBSignificant(state.acc, args.levels, scenarios);
+      ? snap.probeScenarios : gStats.scenarios;
+    return findSubScenarioBSignificant(gStats, args.levels, scenarios);
   };
 
   /** 导出结果 JSON；partial=true 表示中断时的部分结果。 */
@@ -599,11 +627,16 @@ async function main(): Promise<void> {
     const snap = scope === 'probe' ? reportSnapshot() : null;
     const bSubs = scopeSubScenarioBSig();
     const kind = scopeCoreKind();
+    const gStats = globalStats();
+    const gOutcome = globalOutcome();
     const ptsBucket = snap
       ? snap.probeScenarios.get(scenarioKey(CORE_SCENARIO))?.pts
-      : corePtsBucket(state.acc);
+      : corePtsBucket(gStats);
     const ptsSig = ptsSignificance(ptsBucket);
-    const statsJson = dealStatsToJSON(state.acc);
+    const statsJson = dealStatsToJSON(gStats);
+    if (frozenGlobal) {
+      statsJson.probe = { ...state.acc.probe };
+    }
     if (scope === 'probe' && snap) {
       const map: Record<string, unknown> = {};
       for (const [k, v] of snap.probeScenarios) {
@@ -618,6 +651,7 @@ async function main(): Promise<void> {
         workers: args.workers,
         minDeals: args.minDeals, stepDeals: args.stepDeals,
         maxDeals: effectiveMaxDeals, targetDeals: state.target,
+        actualDeals: state.acc.acceptedDeals, globalFrozenAt: state.frozenAt ?? null,
         untilSignificant: args.untilSignificant, elapsedMs: Date.now() - t0,
         createdAt: new Date().toISOString(), partial,
         probeModule: args.probeModule ?? null,
@@ -626,15 +660,19 @@ async function main(): Promise<void> {
         skipLegs,
         reportScope: scope,
         stopTrigger: state.stopTrigger ?? null,
-        ...(probe && args.probeBudget && probeClock ? {
+        ...(probe && probePlan ? {
           probeBudget: {
-            affectedRate: args.probeBudget.affectedRate ?? null,
-            stepAffected: args.probeBudget.stepAffected,
-            maxAffected: args.probeBudget.maxAffected,
-            maxDeals: args.probeBudget.maxDeals,
-            stepAffectedSource: args.probeBudget.stepAffectedSource,
-            maxAffectedSource: args.probeBudget.maxAffectedSource,
-            maxDealsSource: args.probeBudget.maxDealsSource,
+            s: probePlan.s,
+            aPre: probePlan.aPre,
+            fixedBudget: probePlan.fixedBudget,
+            singleBoundaryCheck: probePlan.singleBoundaryCheck,
+            inert: probePlan.inert,
+            stepAffected: probePlan.stepAffected,
+            maxAffected: probePlan.maxAffected,
+            skipped: probePlan.skipped,
+            looks: probePlan.looks,
+            checkpoints: [...probePlan.checkpoints],
+            zc: probePlan.zc,
           },
           probeSignificance: {
             method: 'sequential-constant-boundary',
@@ -642,11 +680,11 @@ async function main(): Promise<void> {
             alphaOneSided: 0.01,
             sides: 1,
             nominalZ: Z_ONE_SIDED,
-            looks: probeClock.looks,
+            looks: probePlan.looks,
             zc: probeZc,
             approximate: probeApprox,
-            checkpoints: [...args.probeBudget.checkpoints],
-            testedLooks: probeClock.testedLooks,
+            checkpoints: [...probePlan.checkpoints],
+            testedLooks: probeClock?.testedLooks ?? 0,
           },
         } : {}),
         significance: {
@@ -677,9 +715,10 @@ async function main(): Promise<void> {
         verdict: scopeVerdict(partial),
         reportScope: scope,
         stopTrigger: state.stopTrigger ?? null,
-        leader: state.outcome.leader, significant: state.outcome.significant,
-        pHat: state.outcome.pHat, ciLower: state.outcome.ciLower, n: state.outcome.n,
-        decisionZ: plan.zc, decisionLower: state.outcome.decisionLower,
+        leader: gOutcome.leader, significant: gOutcome.significant,
+        pHat: gOutcome.pHat, ciLower: gOutcome.ciLower, n: gOutcome.n,
+        decisionZ: plan.zc, decisionLower: gOutcome.decisionLower,
+        globalFrozenAt: state.frozenAt ?? null,
         looks: plan.looks, nominalZ: plan.nominalZ, sides: plan.sides,
         pts: {
           significant: ptsSig.significant,
@@ -712,25 +751,31 @@ async function main(): Promise<void> {
   const printReport = (partial: boolean): void => {
     lines.endLine();
     const scope = reportScope();
-    const snap = scope === 'probe' ? reportSnapshot() : null;
+    const snap = probe ? reportSnapshot() : null;
+    const pStats = snap ? snap.probe : state.acc.probe;
     printDealReport({
       nameA: args.strategyA, nameB: args.strategyB, seed: args.seed,
       elapsedMs: Date.now() - t0, levels: args.levels, declarerSeats: args.declarerSeats,
       targetDeals: state.target,
-      outcome: state.outcome, stats: state.acc,
+      actualDeals: state.acc.acceptedDeals,
+      frozenAtDeals: state.frozenAt ?? null,
+      outcome: globalOutcome(), stats: globalStats(),
       significance: {
         zc: plan.zc, looks: plan.looks, alphaOneSided: plan.alphaOneSided,
         sides: plan.sides, nominalZ: plan.nominalZ,
       },
       verdict: scopeVerdict(partial),
       color: STDOUT_TTY,
-      probe: probe && scope === 'probe' && snap ? {
+      probe: probe ? {
         module: args.probeModule ?? '',
         name: probe.name ?? null,
         skipLegs,
-        stats: snap.probe,
-        scenarios: snap.probeScenarios,
-        significance: probeSignificance(snap.probe, probeZc, Z_ONE_SIDED),
+        stats: pStats,
+        scenarios: snap?.probeScenarios,
+        significance: probeSignificance(pStats, probeZc, Z_ONE_SIDED),
+        looks: probePlan?.looks,
+        reportScope: scope,
+        stopTrigger: state.stopTrigger ?? null,
       } : undefined,
     });
   };
@@ -741,7 +786,7 @@ async function main(): Promise<void> {
     state.interrupted = true;
     lines.endLine();
     console.log('⏹ 收到中断信号，保存部分结果…');
-    state.outcome = dealOutcome(state.acc, plan.zc, Z_ONE_SIDED);
+    state.outcome = globalOutcome();
     printReport(true);
     writeJson(true);
     ChildPool.killAll();
@@ -763,20 +808,17 @@ async function main(): Promise<void> {
           )),
       elapsedMs: () => Date.now() - t0,
       lines,
-      probeOnCheckpoint: probeClock
-        ? ({ reachedMin }) => probeClock!.checkpoint(state.acc.probeRecords, reachedMin)
-        : undefined,
-      probeCapReached: probeClock && args.probeBudget
-        ? () => state.acc.probe.affectedDeals >= args.probeBudget!.maxAffected
-        : undefined,
       probeStatus: probe ? probeStatus : undefined,
       probeProjectTarget: probe ? probeProjectTarget : undefined,
+      probeOnMinDeals: probe ? probeOnMinDeals : undefined,
+      probePoll: probe ? probePoll : undefined,
+      onGlobalFreeze: probe ? onGlobalFreeze : undefined,
     });
   } finally {
     pool?.close();
   }
 
-  state.outcome = dealOutcome(state.acc, plan.zc, Z_ONE_SIDED);
+  state.outcome = globalOutcome();
   if (adaptiveFlow && adaptiveConfig) {
     verdict = adaptiveVerdict(adaptiveFlow, adaptiveConfig, args.strategyA, args.strategyB);
     const reason = adaptiveFlow.stopReason === 'significant' ? '显著'

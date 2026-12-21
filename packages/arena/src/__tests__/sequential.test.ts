@@ -41,7 +41,14 @@ describe('检查点', () => {
     expect(generalArenaCheckpoints(0, 1000, 100000)).toHaveLength(100);
   });
 
-  it('deal 默认：2500,3000,4000..10000，K=9', () => {
+  it('deal 默认：3000,4000..10000，K=8', () => {
+    expect(dealCheckpoints(3000, 1000, 10000)).toEqual([
+      3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+    ]);
+    expect(dealCheckpoints(3000, 1000, 10000)).toHaveLength(8);
+  });
+
+  it('deal 2500 不整除 step：min 边界单独成点，2500,3000..10000，K=9', () => {
     expect(dealCheckpoints(2500, 1000, 10000)).toEqual([
       2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
     ]);

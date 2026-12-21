@@ -1,10 +1,20 @@
 /**
- * Probe 的受影响发牌时钟与预算推导。
+ * Probe 的受影响发牌网格规划与时钟。
  *
- * 统计单位是受影响发牌：计划网格 = {s, 2s, …, n_max}（s ≥ 50，
- * s = max(50, round(0.9 × affectedRate × stepDeals))，n_max 是 s 的整数倍）。
- * 判定只用恰好前 k·s 个受影响发牌的精确前缀；余数（未满一个 step）不参与。
- * 若某个计划前缀满足停止判据，且还有零散受影响发牌，则把余数加进来复判，
+ * 网格在 min-deals 边界按前 min-deals 副的受影响密度运行时确定：
+ *   m = minDeals / stepDeals，T = maxDeals / stepDeals，
+ *   A_pre = 前 min-deals 副（含边界）的累计受影响发牌数，
+ *   s = round(A_pre / m)。
+ * - s = 0：inert，立即停止（不构造检查点）。
+ * - 固定预算（minDeals === maxDeals，m === T）：对边界实际前缀 A_pre 做单次检查（K=1）。
+ * - s ≥ 50：stepAffected = s，maxAffected = T·s，检查点 {m·s, (m+1)·s, …, T·s}；
+ *   首格点 m·s 若在 min-deals 前已到达，则在边界补判一次。
+ * - 1 ≤ s < 50：stepAffected = 50，maxAffected = ceil(T·s/50)·50，跳过已越过的
+ *   floor(A_pre/50) 个格点；剩余检查点为 {(skipped+1)·50, …, maxAffected}，
+ *   剩余为 0 时退化为对边界实际前缀的单次检查（K=1）。
+ *
+ * 判定只用恰好落在检查点上的受影响前缀；余数（未满一个 step）不参与，
+ * 但若某个计划前缀满足停止判据且还有零散受影响发牌，则把余数加进来复判，
  * 仍满足停止判据才停。
  */
 import { scenariosForLevels, scenarioKey } from './deal-arena.js';
@@ -15,115 +25,113 @@ import { addTier } from './tier.js';
 import { emptyProbeStats } from './probe.js';
 import type { ProbeStats } from './probe.js';
 import { Z_ONE_SIDED } from './significance.js';
-import { sequentialSignificance } from './sequential.js';
+import { calibrateZ, sequentialSignificance } from './sequential.js';
 import type { SequentialSignificance } from './sequential.js';
-import { coreStopKind, ptsSignificance } from './deal-criteria.js';
-import type { CoreStopKind, PtsSignificance } from './deal-criteria.js';
+import { coreStopKind } from './deal-criteria.js';
+import type { CoreStopKind } from './deal-criteria.js';
 
 export const MIN_PROBE_STEP_AFFECTED = 50;
 
-export interface ProbeBudgetInput {
-  /** pilot 的受影响率（0 < q ≤ 1）或 undefined。 */
-  affectedRate?: number;
-  stepAffected?: number;
-  maxAffected?: number;
-  maxDeals: number;
-  maxDealsGiven: boolean;
+export interface ProbeGridInput {
+  minDeals: number;
   stepDeals: number;
+  maxDeals: number;
+  /** 到达 min-deals 边界时的累计受影响发牌数（含边界）。 */
+  aPre: number;
 }
 
-export interface ProbeBudget {
-  affectedRate?: number;
+export interface ProbeGridPlan {
+  /** 估算步长 s = round(A_pre / m)；s=0 表示 inert。 */
+  s: number;
+  aPre: number;
+  /** 固定预算（minDeals === maxDeals）。 */
+  fixedBudget: boolean;
+  /** 退化为对边界实际前缀的单次检查（固定预算，或剩余格点为 0）。 */
+  singleBoundaryCheck: boolean;
+  inert: boolean;
   stepAffected: number;
   maxAffected: number;
-  maxDeals: number;
-  stepAffectedSource: 'explicit' | 'derived';
-  maxAffectedSource: 'explicit' | 'derived';
-  maxDealsSource: 'explicit' | 'derived' | 'default';
+  /** s < 50 网格中已越过的 50 格点数。 */
+  skipped: number;
+  /** 待测的受影响发牌检查点（严格递增）。 */
   checkpoints: number[];
+  looks: number;
+  zc: number;
+  zcApproximate: boolean;
 }
 
-/** 受影响检查点网格：s, 2s, …, n_max。 */
-export function probeAffectedCheckpoints(stepAffected: number, maxAffected: number): number[] {
-  if (!Number.isInteger(stepAffected) || stepAffected < MIN_PROBE_STEP_AFFECTED) {
-    throw new Error(`--probe-step-affected 必须是不小于 ${MIN_PROBE_STEP_AFFECTED} 的整数`);
+/** 在 min-deals 边界规划受影响发牌网格并独立校准 zc（单侧整体 1%）。 */
+export function planProbeGrid(input: ProbeGridInput): ProbeGridPlan {
+  const { minDeals, stepDeals, maxDeals, aPre } = input;
+  if (!Number.isInteger(stepDeals) || stepDeals < 1) {
+    throw new Error('stepDeals 必须是正整数');
   }
-  if (!Number.isInteger(maxAffected) || maxAffected <= 0 || maxAffected % stepAffected !== 0) {
-    throw new Error('--probe-max-affected 必须是 --probe-step-affected 的正整数倍');
+  if (!Number.isInteger(minDeals) || minDeals < stepDeals || minDeals % stepDeals !== 0) {
+    throw new Error('minDeals 必须是 stepDeals 的正整数倍');
   }
-  const out: number[] = [];
-  for (let n = stepAffected; n <= maxAffected; n += stepAffected) out.push(n);
-  return out;
-}
+  if (!Number.isInteger(maxDeals) || maxDeals < minDeals || maxDeals % stepDeals !== 0) {
+    throw new Error('maxDeals 必须是 stepDeals 的整数倍且不小于 minDeals');
+  }
+  if (!Number.isInteger(aPre) || aPre < 0) {
+    throw new Error('aPre 必须是非负整数');
+  }
+  const m = minDeals / stepDeals;
+  const T = maxDeals / stepDeals;
+  const fixedBudget = minDeals === maxDeals;
+  const s = Math.round(aPre / m);
 
-/**
- * 解析 probe 预算：缺省时用 --probe-affected-rate 推导 s / n_max / maxDeals。
- * 显式给出的值优先；推导所需输入缺失时报错。
- */
-export function resolveProbeBudget(input: ProbeBudgetInput): ProbeBudget {
-  const { affectedRate, maxDealsGiven, stepDeals } = input;
-  const rateGiven = affectedRate !== undefined;
-  if (rateGiven && !(Number.isFinite(affectedRate) && affectedRate > 0 && affectedRate <= 1)) {
-    throw new Error('--probe-affected-rate 必须在 (0, 1]');
-  }
-
-  let stepAffected: number;
-  let stepAffectedSource: 'explicit' | 'derived';
-  if (input.stepAffected !== undefined) {
-    stepAffected = input.stepAffected;
-    stepAffectedSource = 'explicit';
-  } else if (rateGiven) {
-    stepAffected = Math.max(
-      MIN_PROBE_STEP_AFFECTED,
-      Math.round(0.9 * affectedRate! * stepDeals),
-    );
-    stepAffectedSource = 'derived';
-  } else {
-    throw new Error('probe 模式需要 --probe-affected-rate，或显式给 --probe-step-affected');
-  }
-  if (!Number.isInteger(stepAffected) || stepAffected < MIN_PROBE_STEP_AFFECTED) {
-    throw new Error(`--probe-step-affected 必须是不小于 ${MIN_PROBE_STEP_AFFECTED} 的整数`);
+  if (s === 0) {
+    return {
+      s: 0, aPre, fixedBudget, singleBoundaryCheck: false, inert: true,
+      stepAffected: 0, maxAffected: 0, skipped: 0, checkpoints: [],
+      looks: 0, zc: Z_ONE_SIDED, zcApproximate: false,
+    };
   }
 
-  let maxAffected: number;
-  let maxAffectedSource: 'explicit' | 'derived';
-  if (input.maxAffected !== undefined) {
-    maxAffected = input.maxAffected;
-    maxAffectedSource = 'explicit';
-  } else if (rateGiven) {
-    maxAffected = Math.floor((affectedRate! * input.maxDeals) / stepAffected) * stepAffected;
-    if (maxAffected < stepAffected) {
-      throw new Error(
-        `按 --probe-affected-rate=${affectedRate} 与 --max-deals=${input.maxDeals} `
-        + `推导的 --probe-max-affected=${maxAffected} 小于一个检查点 ${stepAffected}；`
-        + '请加大 --max-deals、调整 --probe-affected-rate，或显式给 --probe-step-affected/--probe-max-affected',
-      );
-    }
-    maxAffectedSource = 'derived';
-  } else {
-    throw new Error('probe 模式需要 --probe-affected-rate，或显式给 --probe-max-affected');
+  if (fixedBudget) {
+    const checkpoints = [aPre];
+    const cal = calibrateZ(checkpoints, 0.01);
+    return {
+      s, aPre, fixedBudget: true, singleBoundaryCheck: true, inert: false,
+      stepAffected: aPre, maxAffected: aPre, skipped: 0, checkpoints,
+      looks: 1, zc: Math.max(cal.zc, Z_ONE_SIDED), zcApproximate: cal.approximate,
+    };
   }
 
-  let maxDeals: number;
-  let maxDealsSource: 'explicit' | 'derived' | 'default';
-  if (maxDealsGiven) {
-    maxDeals = input.maxDeals;
-    maxDealsSource = 'explicit';
-  } else if (maxAffectedSource === 'explicit' && maxAffected !== undefined) {
-    if (!rateGiven) {
-      throw new Error('只给 --probe-max-affected 而未给 --max-deals 时需要 --probe-affected-rate 来推导 --max-deals');
-    }
-    maxDeals = Math.ceil((1.1 * maxAffected) / affectedRate!);
-    maxDealsSource = 'derived';
-  } else {
-    maxDeals = input.maxDeals;
-    maxDealsSource = 'default';
+  if (s >= MIN_PROBE_STEP_AFFECTED) {
+    const stepAffected = s;
+    const maxAffected = T * s;
+    const checkpoints: number[] = [];
+    for (let k = m; k <= T; k++) checkpoints.push(k * s);
+    const cal = calibrateZ(checkpoints, 0.01);
+    return {
+      s, aPre, fixedBudget: false, singleBoundaryCheck: false, inert: false,
+      stepAffected, maxAffected, skipped: 0, checkpoints,
+      looks: checkpoints.length, zc: Math.max(cal.zc, Z_ONE_SIDED), zcApproximate: cal.approximate,
+    };
   }
 
-  const checkpoints = probeAffectedCheckpoints(stepAffected, maxAffected);
+  const stepAffected = MIN_PROBE_STEP_AFFECTED;
+  const gridMax = Math.ceil((T * s) / stepAffected) * stepAffected;
+  const totalLooks = gridMax / stepAffected;
+  const skipped = Math.min(totalLooks, Math.floor(aPre / stepAffected));
+  const remaining = totalLooks - skipped;
+  if (remaining <= 0) {
+    const checkpoints = [aPre];
+    const cal = calibrateZ(checkpoints, 0.01);
+    return {
+      s, aPre, fixedBudget: false, singleBoundaryCheck: true, inert: false,
+      stepAffected, maxAffected: aPre, skipped, checkpoints,
+      looks: 1, zc: Math.max(cal.zc, Z_ONE_SIDED), zcApproximate: cal.approximate,
+    };
+  }
+  const checkpoints: number[] = [];
+  for (let k = skipped + 1; k <= totalLooks; k++) checkpoints.push(k * stepAffected);
+  const cal = calibrateZ(checkpoints, 0.01);
   return {
-    affectedRate, stepAffected, maxAffected, maxDeals,
-    stepAffectedSource, maxAffectedSource, maxDealsSource, checkpoints,
+    s, aPre, fixedBudget: false, singleBoundaryCheck: false, inert: false,
+    stepAffected, maxAffected: gridMax, skipped, checkpoints,
+    looks: remaining, zc: Math.max(cal.zc, Z_ONE_SIDED), zcApproximate: cal.approximate,
   };
 }
 
@@ -155,37 +163,57 @@ export interface ProbeStop {
   snapshot: ProbePrefixSnapshot;
   /** 判定时的受影响发牌数（计划倍数，或零散复判后的累积数）。 */
   testedAt: number;
-  /** 触发判定的计划检查点（k·s）；affected-cap 时为 n_max。 */
+  /** 触发判定的计划检查点；affected-cap 时为最后一个检查点。 */
   plannedAt: number;
   /** 是否经过零散余数复判。 */
   leftoverRecheck: boolean;
 }
 
+/** 一次新到达的受影响检查点的评估结果。 */
+export interface ProbePollEntry {
+  /** 检查点的受影响发牌数。 */
+  checkpoint: number;
+  /** 该检查点的精确前缀快照。 */
+  snapshot: ProbePrefixSnapshot;
+  /** 触发停止的判定；未触发为 null。 */
+  stop: ProbeStop | null;
+}
+
 /** 受影响发牌前缀的增量累加器（按发牌顺序消费 ProbeDealRecord）。 */
 export class ProbeClock {
-  readonly stepAffected: number;
-  readonly maxAffected: number;
-  readonly looks: number;
   readonly checkpoints: number[];
+  readonly looks: number;
   readonly zc: number;
+  readonly maxAffected: number;
   private consumed = 0;
   private affected = 0;
   private probe: ProbeStats = emptyProbeStats();
   private probeScenarios: Map<string, ScenarioStats>;
   private snapshots = new Map<number, ProbePrefixSnapshot>();
-  private lastTestedK = 0;
+  private nextSnapIdx = 0;
+  private nextTestIdx = 0;
   private lastEvaluated: ProbePrefixSnapshot | null = null;
 
   constructor(
     levels: readonly number[],
-    stepAffected: number,
-    maxAffected: number,
+    checkpoints: readonly number[],
     zc: number,
   ) {
-    this.stepAffected = stepAffected;
-    this.maxAffected = maxAffected;
-    this.checkpoints = probeAffectedCheckpoints(stepAffected, maxAffected);
-    this.looks = this.checkpoints.length;
+    if (checkpoints.length === 0) {
+      throw new Error('ProbeClock 需要至少一个检查点');
+    }
+    for (let i = 0; i < checkpoints.length; i++) {
+      const c = checkpoints[i];
+      if (!Number.isInteger(c) || c <= 0) {
+        throw new Error('受影响检查点必须是正整数');
+      }
+      if (i > 0 && c <= checkpoints[i - 1]) {
+        throw new Error('受影响检查点必须严格递增');
+      }
+    }
+    this.checkpoints = [...checkpoints];
+    this.looks = checkpoints.length;
+    this.maxAffected = checkpoints[checkpoints.length - 1];
     this.zc = zc;
     this.probeScenarios = new Map();
     for (const scenario of scenariosForLevels(levels)) {
@@ -225,17 +253,20 @@ export class ProbeClock {
     };
   }
 
-  /** 消费新增记录，并在恰为 s 整数倍的受影响处保存快照。 */
+  /** 消费新增记录，并在恰好到达检查点的受影响处保存快照。 */
   private ingest(records: readonly ProbeDealRecord[]): void {
     while (this.consumed < records.length && this.affected < this.maxAffected) {
       const r = records[this.consumed];
       this.consumed += 1;
       this.applyRecord(r);
-      if (this.affected > 0 && this.affected % this.stepAffected === 0) {
-        const k = this.affected / this.stepAffected;
-        if (k >= 1 && k <= this.looks && k > this.lastTestedK) {
-          this.snapshots.set(k, this.snapshot());
+      while (
+        this.nextSnapIdx < this.checkpoints.length
+        && this.checkpoints[this.nextSnapIdx] <= this.affected
+      ) {
+        if (this.checkpoints[this.nextSnapIdx] === this.affected) {
+          this.snapshots.set(this.checkpoints[this.nextSnapIdx], this.snapshot());
         }
+        this.nextSnapIdx += 1;
       }
     }
   }
@@ -253,61 +284,57 @@ export class ProbeClock {
   }
 
   /**
-   * 在一个总副数检查点评估受影响网格。
-   * 未达最小总副样本时只消费记录不判定（达到受影响上限仍返回 affected-cap）。
+   * 消费新增记录并评估所有新到达的受影响检查点（按顺序）。
+   * 第一个触发停止判据的检查点返回 stop，之后不再评估后续检查点。
+   * 到达最后一个检查点仍不显著时返回 affected-cap。
    */
-  checkpoint(records: readonly ProbeDealRecord[], reachedMin: boolean): ProbeStop | null {
+  poll(records: readonly ProbeDealRecord[]): ProbePollEntry[] {
     this.ingest(records);
-    if (!reachedMin) {
-      if (this.affected >= this.maxAffected) {
-        const snap = this.snapshots.get(this.looks) ?? this.snapshot();
+    const out: ProbePollEntry[] = [];
+    while (
+      this.nextTestIdx < this.checkpoints.length
+      && this.affected >= this.checkpoints[this.nextTestIdx]
+    ) {
+      const idx = this.nextTestIdx;
+      const cp = this.checkpoints[idx];
+      const snap = this.snapshots.get(cp) ?? this.snapshot();
+      this.nextTestIdx += 1;
+      this.lastEvaluated = snap;
+      const kind = this.stopKind(snap);
+      let stop: ProbeStop | null = null;
+      if (kind !== null) {
+        if (this.affected > cp) {
+          const lastCp = this.checkpoints[this.checkpoints.length - 1];
+          const endSnap = this.affected >= lastCp
+            ? (this.snapshots.get(lastCp) ?? snap)
+            : this.snapshot();
+          const endKind = this.stopKind(endSnap);
+          if (endKind !== null) {
+            this.lastEvaluated = endSnap;
+            stop = {
+              kind: endKind, snapshot: endSnap,
+              testedAt: endSnap.affectedDeals, plannedAt: cp, leftoverRecheck: true,
+            };
+          }
+        } else {
+          stop = {
+            kind, snapshot: snap,
+            testedAt: cp, plannedAt: cp, leftoverRecheck: false,
+          };
+        }
+      }
+      const isLast = idx === this.checkpoints.length - 1;
+      if (stop === null && isLast && this.affected >= this.maxAffected) {
         this.lastEvaluated = snap;
-        return {
+        stop = {
           kind: 'affected-cap', snapshot: snap,
           testedAt: this.maxAffected, plannedAt: this.maxAffected, leftoverRecheck: false,
         };
       }
-      return null;
+      out.push({ checkpoint: cp, snapshot: snap, stop });
+      if (stop !== null) break;
     }
-
-    const maxK = Math.min(this.looks, Math.floor(this.affected / this.stepAffected));
-    for (let k = this.lastTestedK + 1; k <= maxK; k++) {
-      const snap = this.snapshots.get(k);
-      if (!snap) continue;
-      this.lastTestedK = k;
-      this.lastEvaluated = snap;
-      const kind = this.stopKind(snap);
-      if (kind === null) continue;
-      const plannedAt = k * this.stepAffected;
-      if (this.affected > plannedAt) {
-        const endSnap = this.affected >= this.maxAffected
-          ? (this.snapshots.get(this.looks) ?? snap)
-          : this.snapshot();
-        const endKind = this.stopKind(endSnap);
-        if (endKind !== null) {
-          this.lastEvaluated = endSnap;
-          return {
-            kind: endKind, snapshot: endSnap,
-            testedAt: endSnap.affectedDeals, plannedAt, leftoverRecheck: true,
-          };
-        }
-        continue;
-      }
-      return {
-        kind, snapshot: snap,
-        testedAt: plannedAt, plannedAt, leftoverRecheck: false,
-      };
-    }
-
-    if (this.affected >= this.maxAffected) {
-      const snap = this.snapshots.get(this.looks) ?? this.snapshot();
-      this.lastEvaluated = snap;
-      return {
-        kind: 'affected-cap', snapshot: snap,
-        testedAt: this.maxAffected, plannedAt: this.maxAffected, leftoverRecheck: false,
-      };
-    }
-    return null;
+    return out;
   }
 
   /** 最近一次已评估的计划快照；尚未评估时返回当前累积快照（报告用）。 */
@@ -318,12 +345,6 @@ export class ProbeClock {
   }
 
   get testedLooks(): number {
-    return this.lastTestedK;
-  }
-
-  /** 供报告/测试的得分差单侧显著性。 */
-  static ptsOf(snap: ProbePrefixSnapshot): PtsSignificance {
-    const key = scenarioKey({ level: null, suit: 'overall', role: 'overall' });
-    return ptsSignificance(snap.probeScenarios.get(key)?.pts);
+    return this.nextTestIdx;
   }
 }

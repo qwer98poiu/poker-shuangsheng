@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-21 22:31
+
+### Deal 竞技场 probe 双网格改造：min-deals 处估算网格、全局冻结与额外上限
+
+**问题**：Deal 竞技场 probe 的受影响时钟开跑前由 `--probe-affected-rate` / `--probe-step-affected` / `--probe-max-affected` 三参数手工定预算，且 probe 只在总副数检查点评估、等待 step 网格；`min-deals` 与 `step-deals` 不要求整除（默认 2500 得到非对齐停点）；min-deals 前即有显著性判定与停止逻辑。
+
+**修复**：默认 `min-deals` 改为 3000，校验 `min-deals`/`max-deals` 均为 `step-deals` 的整数倍（自适应仍禁用 `--max-deals` 且 M 需整除），删除三个旧 probe 预算参数。`probe-clock.ts` 删除 `ProbeBudgetInput`/`resolveProbeBudget`/`probeAffectedCheckpoints`，新增 `planProbeGrid`：在 min-deals 边界按 `A_pre` 估算 `s = round(A_pre / m)`（`m=min/step`、`T=max/step`）；`s=0` 为 inert；固定预算（`min==max`）对边界实际前缀单次检查（`K=1`、`zc=calibrateZ([A_pre], 0.01)`）；`s≥50` 网格 `{m·s,…,T·s}`（`K_probe=K_global`）；`1≤s<50` 用 50 步长并跳过已越过格点，按剩余检查点校准 `probeZc`（近似 FPR），剩余为 0 时退化为边界单次检查。`ProbeClock` 改为接受显式受影响检查点列表，`poll` 按顺序评估新到达检查点并保留零散余数复判与 `affected-cap`，快照按精确前缀保存。`deal-ladder.ts` min-deals 前只在总副 step 格点输出「参考（未判定）」行、不判定不入 history；min-deals 边界惰性初始化 probe 网格（`s=0` 立即 `probe-inert` 停止）；之后两套网格独立：全场景只在总副格点判定，probe 在批边界跨过检查点即逐个判定（精确前缀快照），未触发停止的检查点静默，触发停止（含 affected-cap）时先输出带 CI 的进度条再停；同一评估事件 probe 静默时照常输出全局判定行，probe 停止时该行与全局判定合并为一行并全局优先；到 `max-deals` 判定后全场景冻结（快照 outcome/history/场景聚合），probe 未停则只跑 probe 最多再发 `max-deals` 副（总 `2×max-deals`），此后每个 probe 格点都输出（含非显著），仍未完成以 `probe-extra-cap` 停止；新增 `probe-inert`/`probe-extra-cap` 停止源。`deal-run.ts` 接入惰性网格、冻结快照（`meta.actualDeals` / `meta.globalFrozenAt`）、新 `meta.probeBudget`（`s/aPre/fixedBudget/singleBoundaryCheck/inert/stepAffected/maxAffected/skipped/looks/checkpoints/zc`）与 `probeSignificance`，`probe.dealSignificance.looks` 用 probe 自己的 looks；结论对 `probe-inert` 与 `probe-extra-cap` 给专用文案。同步更新 README 中英与 `deal-arena-probe` skill（移除旧参数、默认 3000、固定预算 `min==max`、双网格/冻结/额外上限、停止源）。
+
+**新增 15 项测试**（probe-clock.test.ts：新增 7 项；deal-ladder.test.ts：新增 4 项；sequential.test.ts：新增 1 项；sequential-cli-e2e.test.ts：新增 3 项）。
+
+### Deal 竞技场 probe 报告口径：主结论前置与全场景块
+
+**问题**：probe 报告把每个检查点的 `K=` 错用全局 `significance.looks`，主结论放在 probe 明细之后且全场景数字与 probe 结论混排，冻结/额外发牌场景无口径说明。
+
+**修复**：`deal-report.ts` 把主结论移到最前并标注报告口径（`probe·受影响发牌`/`全场景`，按口径取数），独立 `全场景数据（全样本，仅供参考）:` 块（冻结时注明冻结发牌数），probe 统计明细改用 probe 自身 `K`，头部显示实际总发牌与全场景冻结点。同步更新 README 中英与 `deal-arena-probe` skill 的报告格式部分。
+
+**新增 4 项测试**（deal-report.test.ts：新增 4 项），引擎 291 项 + ai 1367 项 + arena 398 项 + CLI 87 项 + client 256 项 = 2399 项通过。
+
+- **影响文件**：`packages/arena/src/probe-clock.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/deal-report.ts`、`packages/arena/src/sequential.ts`、`packages/arena/src/__tests__/probe-clock.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/deal-report.test.ts`、`packages/arena/src/__tests__/sequential.test.ts`、`packages/arena/src/__tests__/sequential-cli-e2e.test.ts`、`README.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-12-20 22:27
 
 ### 统一 add/full 加分选牌：按 add/full 候选实际 40 分台阶比较

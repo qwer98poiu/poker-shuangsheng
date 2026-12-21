@@ -228,6 +228,7 @@ describe('报告口径标签', () => {
         probe: {
           module: 'probe', name: null, skipLegs: false, stats: probeStats,
           significance: probeSignificance(probeStats, 3.32, Z_ONE_SIDED),
+          looks: 7,
         },
       });
     } finally {
@@ -237,6 +238,7 @@ describe('报告口径标签', () => {
     expect(text).toContain('单侧 99% 下界（名义）');
     expect(text).toContain('p̂_aff(A)=0.5135');
     expect(text).toContain('序贯判据: zc=3.320');
+    expect(text).toContain('K=7');
     expect(text).toContain('K=9');
     expect(text).toContain('单侧 99%显著性（名义）');
     expect(text).toContain('（诊断，名义）');
@@ -244,6 +246,179 @@ describe('报告口径标签', () => {
     expect(text).toContain('leader=');
     expect(text).toContain('p̂=0.5135');
     expect(text).not.toContain('99% CI 下界=');
+  });
+
+  it('主结论在前并按口径取数；全场景块独立标题；probe K 不借用全局 looks', () => {
+    const acc = oneDealStats();
+    const outcome = sequentialSignificance(5135, 4865, 0, 10000, 3.32, Z_ONE_SIDED);
+    const probeStats = {
+      ...emptyProbeStats(),
+      affectedDeals: 500, dealA: 300, dealB: 200, dealDraw: 0,
+      affectedTriples: 500, tripleA: 300, tripleB: 200,
+    };
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2], declarerSeats: [0], targetDeals: 10000,
+        outcome,
+        significance: {
+          zc: 3.32, looks: 9, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 'A（A）显著优于对方',
+        stats: acc,
+        color: false,
+        probe: {
+          module: 'probe', name: 'cond', skipLegs: false, stats: probeStats,
+          significance: probeSignificance(probeStats, 2.9, Z_ONE_SIDED),
+          looks: 5,
+          reportScope: 'probe',
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    const iMain = text.indexOf('主结论（报告口径：probe·受影响发牌）');
+    const iFull = text.indexOf('全场景数据（全样本，仅供参考）');
+    const iDetail = text.indexOf('probe 统计（判据：受影响发牌）');
+    expect(iMain).toBeGreaterThan(-1);
+    expect(iFull).toBeGreaterThan(iMain);
+    expect(iDetail).toBeGreaterThan(iFull);
+    const mainBlock = text.slice(iMain, iFull);
+    expect(mainBlock).toContain('A（A）显著优于对方');
+    expect(mainBlock).toContain('leader=A  p̂_aff(A)=0.6000');
+    expect(mainBlock).toContain('(n=500)');
+    expect(mainBlock).toContain('zc=2.900  K=5');
+    const fullBlock = text.slice(iFull, iDetail);
+    expect(fullBlock).toContain('leader=A  p̂=0.5135');
+    expect(fullBlock).toContain('(n=10000)');
+    expect(fullBlock).toContain('zc=3.320  K=9');
+    expect(text).toContain('受影响发牌: 500/1（50000.00%）');
+  });
+
+  it('reportScope=global：主结论标题标全场景，仍展示 probe 明细与全场景块', () => {
+    const acc = oneDealStats();
+    const outcome = sequentialSignificance(95, 3, 2, 100, 2.3263, Z_ONE_SIDED);
+    const probeStats = {
+      ...emptyProbeStats(),
+      affectedDeals: 2, dealA: 2, dealB: 0, dealDraw: 0,
+      affectedTriples: 2, tripleA: 2, tripleB: 0,
+    };
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2], declarerSeats: [0], targetDeals: 100,
+        outcome,
+        significance: {
+          zc: 2.3263, looks: 1, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 'A（A）显著优于对方',
+        stats: acc,
+        color: false,
+        probe: {
+          module: 'probe', name: null, skipLegs: false, stats: probeStats,
+          significance: probeSignificance(probeStats, 2.3263, Z_ONE_SIDED),
+          looks: 3,
+          reportScope: 'global',
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    expect(text).toContain('主结论（报告口径：全场景）: A（A）显著优于对方');
+    expect(text).toContain('全场景数据（全样本，仅供参考）:');
+    expect(text).toContain('probe 统计（判据：受影响发牌）: probe');
+    expect(text).not.toContain('主结论（报告口径：probe·受影响发牌）');
+    expect(text).not.toContain('受限样本');
+  });
+
+  it('冻结与 probe-extra-cap：头部标实际发牌、全场景块注明冻结于 max-deals', () => {
+    const acc = oneDealStats();
+    const outcome = sequentialSignificance(60, 40, 0, 100, 3.0, Z_ONE_SIDED);
+    const probeStats = {
+      ...emptyProbeStats(),
+      affectedDeals: 12, dealA: 8, dealB: 4, dealDraw: 0,
+      affectedTriples: 12, tripleA: 8, tripleB: 4,
+    };
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2], declarerSeats: [0], targetDeals: 200,
+        actualDeals: 200, frozenAtDeals: 100,
+        outcome,
+        significance: {
+          zc: 3.0, looks: 5, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 'A（A）领先但未达显著（达到额外发牌上限，受影响上限未到）',
+        stats: acc,
+        color: false,
+        probe: {
+          module: 'probe', name: null, skipLegs: false, stats: probeStats,
+          significance: probeSignificance(probeStats, 2.8, Z_ONE_SIDED),
+          looks: 4,
+          reportScope: 'probe',
+          stopTrigger: 'probe-extra-cap',
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    expect(text).toContain('发牌: 200 副（目标 200 副；全场景冻结于 100 副）');
+    expect(text).toContain('（达到额外发牌上限，受影响上限未到）');
+    expect(text).toContain('全场景统计冻结于 100 副');
+    expect(text).toContain('受影响发牌: 12/200（6.00%）');
+  });
+
+  it('probe-inert（s=0）：报告口径 probe，无实际改牌时 p̂_aff 记 —', () => {
+    const acc = oneDealStats();
+    const outcome = sequentialSignificance(0, 0, 0, 0, 2.3263, Z_ONE_SIDED);
+    const probeStats = emptyProbeStats();
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      printDealReport({
+        nameA: 'A', nameB: 'B', seed: '0x1', elapsedMs: 0,
+        levels: [2], declarerSeats: [0], targetDeals: 10,
+        outcome,
+        significance: {
+          zc: 2.3263, looks: 1, alphaOneSided: 0.01, sides: 1, nominalZ: Z_ONE_SIDED,
+        },
+        verdict: 's=0：前 10 副无/几乎无实际改牌，提前停止',
+        stats: acc,
+        color: false,
+        probe: {
+          module: 'probe', name: null, skipLegs: false, stats: probeStats,
+          significance: probeSignificance(probeStats, 2.3263, Z_ONE_SIDED),
+          looks: 0,
+          reportScope: 'probe',
+          stopTrigger: 'probe-inert',
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = logs.join('\n');
+    expect(text).toContain('主结论（报告口径：probe·受影响发牌）');
+    expect(text).toContain('s=0：前 10 副无/几乎无实际改牌，提前停止');
+    expect(text).toContain('p̂_aff(A)=—');
+    expect(text).toContain('K=0');
+    expect(text).toContain('尚无实际改牌');
   });
 });
 

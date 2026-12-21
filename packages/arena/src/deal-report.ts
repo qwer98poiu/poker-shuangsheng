@@ -268,7 +268,7 @@ export function findSubScenarioBSignificant(
   return out;
 }
 
-/** probe 报告输入：结论区与受影响样本表。 */
+/** probe 报告输入：主结论口径、受影响样本与明细。 */
 export interface ProbeReportInput {
   module: string;
   name: string | null;
@@ -282,6 +282,12 @@ export interface ProbeReportInput {
     dealN: number;
     tripleN: number;
   };
+  /** probe 网格自己的 looks（K）。 */
+  looks?: number;
+  /** 报告口径（主结论与场景表用之）：probe·受影响发牌 / 全场景。 */
+  reportScope?: 'probe' | 'global';
+  /** 停止触发源（信息展示）。 */
+  stopTrigger?: string | null;
 }
 
 export interface DealReportInput {
@@ -293,6 +299,10 @@ export interface DealReportInput {
   declarerSeats: readonly DeclarerIdx[];
   /** 运行结束时停在的目标发牌数。 */
   targetDeals: number;
+  /** 实际总发牌数；缺省用 stats.acceptedDeals（全场景冻结后可能更大）。 */
+  actualDeals?: number;
+  /** 全场景统计冻结的发牌数（max-deals 后的 probe 续跑）；未冻结为 null。 */
+  frozenAtDeals?: number | null;
   outcome: SequentialSignificance;
   /** 序贯判定元数据（K/zc/α；用于报告标签）。 */
   significance?: {
@@ -306,37 +316,37 @@ export interface DealReportInput {
   stats: DealStats;
   /** 是否输出 ANSI 颜色（非 TTY 时关掉）。 */
   color: boolean;
-  /** 启用 probe 时：报告以受影响发牌为判据，两张场景表缩到该子集。 */
+  /** 启用 probe 时：报告以受影响发牌为判据，明细区展示 probe 统计。 */
   probe?: ProbeReportInput;
 }
 
-/** probe 结论区：判据是受影响发牌，三元组只作诊断。 */
-function printProbeSection(
+function printOutcomeBlock(
+  outcome: SequentialSignificance,
+  looks: number | undefined,
+): void {
+  if (outcome.n <= 0) return;
+  console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  `
+    + `单侧 99% 下界（名义）=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
+  console.log(`  序贯判据: zc=${outcome.zc.toFixed(3)}  K=${looks ?? '—'}  `
+    + `单侧整体 1%  decisionLower=${outcome.decisionLower.toFixed(4)}  `
+    + `${outcome.significant ? '显著' : '未显著'}`);
+}
+
+/** probe 统计明细（命中/受影响发牌/三元组/短路）；结论已移到主结论块。 */
+function printProbeDetails(
   probe: ProbeReportInput,
   stats: DealStats,
-  looks: number | undefined,
+  totalDeals: number,
 ): void {
   const p = probe.stats;
   const sig = probe.significance;
-  console.log(`\nprobe: ${probe.module}${probe.name ? ` (${probe.name})` : ''}`
-    + `    短路: ${probe.skipLegs ? '开' : '关'}`);
-  console.log('probe 结论（判据：受影响发牌）');
+  console.log(`\nprobe 统计（判据：受影响发牌）: ${probe.module}${probe.name ? ` (${probe.name})` : ''}`);
   console.log(`  命中 ${p.hits}，实际改牌 ${p.changedDecisions} 个决策`);
-  const rate = stats.acceptedDeals > 0 ? p.affectedDeals / stats.acceptedDeals : 0;
-  console.log(`  受影响发牌: ${p.affectedDeals}/${stats.acceptedDeals}（${(rate * 100).toFixed(2)}%）`
+  const rate = totalDeals > 0 ? p.affectedDeals / totalDeals : 0;
+  console.log(`  受影响发牌: ${p.affectedDeals}/${totalDeals}（${(rate * 100).toFixed(2)}%）`
     + `  A/B/平 ${p.dealA}/${p.dealB}/${p.dealDraw}`);
   if (p.affectedDeals === 0) {
     console.log('  → 尚无实际改牌');
-  } else {
-    const pA = (p.dealA + 0.5 * p.dealDraw) / p.affectedDeals;
-    const conclusion = sig.deal.significant
-      ? (sig.deal.leader === 'A' ? 'A 显著更优' : 'B 显著更优（有害，不应采纳）')
-      : '不显著';
-    console.log(`  leader=${sig.deal.leader ?? '—'}  p̂_aff(A)=${pA.toFixed(4)}  `
-      + `单侧 99% 下界（名义）=${sig.deal.ciLower.toFixed(4)}  → ${conclusion}`);
-    console.log(`  序贯判据: zc=${sig.deal.zc.toFixed(3)}  K=${looks ?? '—'}  `
-      + `单侧整体 1%  decisionLower=${sig.deal.decisionLower.toFixed(4)}  `
-      + `${sig.deal.significant ? '显著' : '未显著'}`);
   }
   const tripleDraw = sig.tripleN - p.tripleA - p.tripleB;
   const meanTier = sig.tripleN > 0 ? p.tierSum / sig.tripleN : 0;
@@ -350,6 +360,8 @@ function printProbeSection(
     console.log(`  短路: 跳过 ${stats.skippedLegs} 条腿`
       + `（涉及 ${stats.skippedTriples}/${stats.overall.outcome.n} 个三元组），`
       + '均按 [B,B] 记平局');
+  } else {
+    console.log('  短路: 关');
   }
 }
 
@@ -358,28 +370,53 @@ export function printDealReport(input: DealReportInput): void {
     nameA, nameB, seed, elapsedMs, levels, declarerSeats,
     targetDeals, outcome, significance, verdict, stats, color, probe,
   } = input;
+  const totalDeals = input.actualDeals ?? stats.acceptedDeals;
+  const frozenAt = input.frozenAtDeals ?? null;
   const a = stats.statsA;
   const seatsLabel = declarerSeats.length === 1
     ? `固定 P${declarerSeats[0]}`
     : `轮转 ${declarerSeats.map(s => `P${s}`).join(',')}`;
-  const scenarios = probe ? (probe.scenarios ?? stats.probeScenarios) : stats.scenarios;
+  const scope = probe ? (probe.reportScope ?? 'probe') : 'global';
+  const probeTables = probe !== undefined && scope === 'probe';
+  const scenarios = probeTables ? (probe.scenarios ?? stats.probeScenarios) : stats.scenarios;
 
   console.log('\n' + '='.repeat(72));
   console.log(probe ? 'Deal 竞技场报告（probe）' : 'Deal 竞技场报告');
   console.log('='.repeat(72));
   console.log(`A: ${nameA}    B: ${nameB}    seed=${seed}`);
   console.log(`等级: ${levels.map(levelLabel).join(',')}（${levels.length} 档）    庄位: ${seatsLabel}`);
-  console.log(`发牌: ${stats.acceptedDeals} 副（目标 ${targetDeals} 副）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
+  console.log(`发牌: ${totalDeals} 副（目标 ${targetDeals} 副`
+    + `${frozenAt != null ? `；全场景冻结于 ${frozenAt} 副` : ''}）  耗时 ${(elapsedMs / 1000).toFixed(0)}s`);
   console.log(`中止小局: ${stats.abortedHands}（庄 ${stats.settledByBanker} / 闲 ${stats.settledByAttacker}）`);
-  if (probe) printProbeSection(probe, stats, significance?.looks);
 
-  console.log(`\n${probe ? '结论（受影响发牌）' : '结论'}: ${verdict}`);
-  if (outcome.n > 0) {
-    console.log(`  leader=${outcome.leader ?? '—'}  p̂=${outcome.pHat.toFixed(4)}  `
-      + `单侧 99% 下界（名义）=${outcome.ciLower.toFixed(4)}  (n=${outcome.n})`);
-    console.log(`  序贯判据: zc=${outcome.zc.toFixed(3)}  K=${significance?.looks ?? '—'}  `
-      + `单侧整体 1%  decisionLower=${outcome.decisionLower.toFixed(4)}  `
-      + `${outcome.significant ? '显著' : '未显著'}`);
+  if (probe) {
+    // 主结论块在最前，按报告口径取数。
+    if (scope === 'probe') {
+      const p = probe.stats;
+      const d = probe.significance.deal;
+      const pA = p.affectedDeals > 0
+        ? (p.dealA + 0.5 * p.dealDraw) / p.affectedDeals
+        : null;
+      console.log(`\n主结论（报告口径：probe·受影响发牌）: ${verdict}`);
+      console.log(`  leader=${d.leader ?? '—'}  `
+        + `p̂_aff(A)=${pA === null ? UNKNOWN : pA.toFixed(4)}  `
+        + `单侧 99% 下界（名义）=${d.ciLower.toFixed(4)}  (n=${p.affectedDeals})`);
+      console.log(`  序贯判据: zc=${d.zc.toFixed(3)}  K=${probe.looks ?? UNKNOWN}  `
+        + `单侧整体 1%  decisionLower=${d.decisionLower.toFixed(4)}  `
+        + `${d.significant ? '显著' : '未显著'}`);
+    } else {
+      console.log(`\n主结论（报告口径：全场景）: ${verdict}`);
+      printOutcomeBlock(outcome, significance?.looks);
+    }
+    console.log('\n全场景数据（全样本，仅供参考）:');
+    printOutcomeBlock(outcome, significance?.looks);
+    if (frozenAt != null) {
+      console.log(`  注：全场景统计冻结于 ${frozenAt} 副`);
+    }
+    printProbeDetails(probe, stats, totalDeals);
+  } else {
+    console.log(`\n结论: ${verdict}`);
+    printOutcomeBlock(outcome, significance?.looks);
   }
 
   console.log(probe ? '\n全局指标（全样本，双方共享）:' : '\n全局指标（双方共享）:');
@@ -387,10 +424,10 @@ export function printDealReport(input: DealReportInput): void {
   console.log(`  中止致因: A ${a.abortCaused} / B ${stats.statsB.abortCaused} 小局`);
 
   const tierRows = tierScenarioRows(stats, levels, scenarios);
-  console.log(probe
+  console.log(probeTables
     ? '\n净升级（受限样本：只含实际改牌的发牌；分母 = 本场景内至少一条相关腿改牌）:'
     : '\n净升级（发牌多数决；平局折 0.5 计入显著性）:');
-  if (probe && probe.stats.affectedDeals === 0) {
+  if (probeTables && probe.stats.affectedDeals === 0) {
     console.log('  （尚无实际改牌，受影响样本为空）');
   }
   for (const line of renderColumns(
@@ -401,7 +438,7 @@ export function printDealReport(input: DealReportInput): void {
   )) console.log('  ' + line);
 
   const ptsRows = ptsScenarioRows(stats, levels, scenarios);
-  console.log(probe
+  console.log(probeTables
     ? '\n得分差（受限样本：同上，分子仍为每副合格三元组均值）:'
     : '\n得分差（每副先求合格三元组均值，再跨副配对）:');
   for (const line of renderColumns(
