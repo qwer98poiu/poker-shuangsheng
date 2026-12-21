@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-21 23:03
+
+### 统一避分精确覆盖选中重叠拖拉机段导致重复出牌、小局中止
+
+**问题**：`detectTractors` 对 7-8-9 这类三连对会同时返回 7-8、8-9、7-8-9 三个互相重叠的段。`avoid-ladder.ts` 的 `findExactSubset` 把段当作互不相交，所需张数靠 `7-8 + 8-9` 凑足（如 8 张）时同时选中两段，共享的 8 对被 `takeCards` 两次计入结果（`picked` 出现重复卡、`pool` 只删除一次），出牌含重复牌导致手牌张数错位，小局中止。发牌竞技场 seed `0x0000202612202300` 第 138974 副、等级 Q（12）的 BB 腿即在此中止（11 墩后 P0 轮到时手牌已空）；同一决策在 `ai-latest` 与基线快照中一致复现。
+
+**修复**：`findExactSubset` 在回溯中维护已选牌的 id 集合，只允许选择互不相交的段；`takeCards` 先过滤已在池中的牌并按 id 去重，保证选牌结果不含重复卡或池外卡。
+
+**新增 1 项测试**（ai-unified-avoid.test.ts：新增 1 项），引擎 291 项 + ai 1368 项 + arena 398 项 + CLI 87 项 + client 256 项 = 2400 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/avoid-ladder.ts`、`packages/ai/src/__tests__/ai-unified-avoid.test.ts`
+
 ## 2026-12-21 22:31
 
 ### Deal 竞技场 probe 双网格改造：min-deals 处估算网格、全局冻结与额外上限

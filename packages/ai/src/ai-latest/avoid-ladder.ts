@@ -146,10 +146,17 @@ function ntOrder(state: LadderState, a: Card, b: Card): number {
 
 function takeCards(state: LadderState, cards: readonly Card[]): void {
   if (cards.length === 0) return;
-  const ids = new Set(cards.map(c => c.id));
-  state.picked.push(...cards);
+  const fresh: Card[] = [];
+  const ids = new Set<string>();
+  for (const c of cards) {
+    if (ids.has(c.id) || !inPool(state, c)) continue;
+    ids.add(c.id);
+    fresh.push(c);
+  }
+  if (fresh.length === 0) return;
+  state.picked.push(...fresh);
   state.pool = state.pool.filter(c => !ids.has(c.id));
-  state.need -= cards.length;
+  state.need -= fresh.length;
 }
 
 function inPool(state: LadderState, c: Card): boolean {
@@ -441,23 +448,26 @@ function takeWholeUnitSegments(state: LadderState, segments: Card[][]): void {
 }
 
 function findExactSubset(segments: Card[][], target: number): Card[][] | null {
-  const failed = new Set<string>();
-  const search = (i: number, remaining: number): Card[][] | null => {
-    if (remaining === 0) return [];
-    if (i >= segments.length || remaining < 0) return null;
-    const key = `${i}:${remaining}`;
-    if (failed.has(key)) return null;
+  // detectTractors 会返回重叠的段（如 7-8 与 8-9 共享 8 对），精确覆盖必须只挑
+  // 互不相交的段，否则同一张牌会被计两次、出牌出现重复卡。
+  const idSets = segments.map(s => new Set(s.map(c => c.id)));
+  const used = new Set<string>();
+  const chosen: Card[][] = [];
+  const search = (i: number, remaining: number): boolean => {
+    if (remaining === 0) return true;
+    if (i >= segments.length || remaining < 0) return false;
     const seg = segments[i];
-    if (seg.length <= remaining) {
-      const rest = search(i + 1, remaining - seg.length);
-      if (rest !== null) return [seg, ...rest];
+    if (seg.length <= remaining
+        && [...idSets[i]].every(id => !used.has(id))) {
+      chosen.push(seg);
+      for (const id of idSets[i]) used.add(id);
+      if (search(i + 1, remaining - seg.length)) return true;
+      chosen.pop();
+      for (const id of idSets[i]) used.delete(id);
     }
-    const skip = search(i + 1, remaining);
-    if (skip !== null) return skip;
-    failed.add(key);
-    return null;
+    return search(i + 1, remaining);
   };
-  return search(0, target);
+  return search(0, target) ? chosen : null;
 }
 
 function tier4(state: LadderState): void {
