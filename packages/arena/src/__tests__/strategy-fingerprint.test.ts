@@ -82,6 +82,7 @@ describe('AI 策略指纹', () => {
     // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后为 187
     // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 187
     // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 187
+    // 2026-12-23 三档 full 规划器与级牌后置其他主牌后仍为 187
     expect(statsA.matches.oppLevel).toEqual({ n: 187, d: 20 });
     expect(statsB.matches.oppLevel).toEqual({ n: 187, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
@@ -126,6 +127,7 @@ describe('AI 策略指纹', () => {
     // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后仍为 7
     // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 7
     // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 7
+    // 2026-12-23 三档 full 规划器与级牌后置其他主牌后仍为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }

@@ -83,6 +83,8 @@ interface State {
   padMode: boolean;
   tags: AddPlanTag[];
   used: Set<string>;
+  /** Full-planner only: tractor memberships computed on the complete hand. */
+  tractorIds?: ReadonlySet<string>;
 }
 
 // ---- Small helpers ----
@@ -119,6 +121,16 @@ function takeCards(state: State, cards: readonly Card[]): void {
 
 function availableUnits(units: readonly Unit[], state: State): Unit[] {
   return units.filter(u => u.cards.every(c => !state.used.has(c.id)));
+}
+
+/** Unitize a selection pool while preserving tractor membership from the full hand. */
+function unitsForState(cards: readonly Card[], ctx: TrumpDeclaration, state: State): Unit[] {
+  if (!state.tractorIds) return unitize([...cards], ctx);
+  const units = unitize([...cards]);
+  for (const u of units) {
+    if (u.kind === 'pair') u.inTractor = state.tractorIds.has(u.cards[0].id);
+  }
+  return units;
 }
 
 function emit(
@@ -527,7 +539,7 @@ function offSuitPlan(state: State, pool: readonly Card[], need: number): number 
   const ctx = state.ctx;
   const hand = state.hand;
   const off = pool.filter(c => isOffSuit(c, ctx));
-  const units = unitize(off, ctx);
+  const units = unitsForState(off, ctx, state);
   const p1 = pointUnits(units, [Rank.Ten, Rank.King]);
   const p2 = pointUnits(units, [Rank.Five]);
   const p1Cmp = p1Compare(hand, ctx);
@@ -651,7 +663,7 @@ function p6Compare(ctx: TrumpDeclaration): (a: Unit, b: Unit) => number {
 
 function trumpPlan(state: State, pool: readonly Card[], need: number): number {
   const ctx = state.ctx;
-  const units = unitize([...pool], ctx);
+  const units = unitsForState(pool, ctx, state);
   let remaining = need;
 
   // P6: non-level point cards, tractor pairs excluded.
@@ -749,6 +761,210 @@ function trumpPlan(state: State, pool: readonly Card[], need: number): number {
     remaining -= cards.length;
   }
   return remaining;
+}
+
+// ---- Full add-points planner (3 buckets, add rules inside each) ----
+
+/**
+ * Macro buckets: 1 = 10/K, 2 = 5, 3 = non-point / other trump.
+ * Level cards of a point rank (e.g. level 5/10/K) are treated like other
+ * trump: they are routed to bucket 3 instead of being hoisted into a point
+ * bucket.
+ */
+function pointBucketOf(c: Card, ctx: TrumpDeclaration): 1 | 2 | 3 {
+  if (c.rank === ctx.level && isPointRank(c.rank)) return 3;
+  if (c.rank === Rank.Ten || c.rank === Rank.King) return 1;
+  if (c.rank === Rank.Five) return 2;
+  return 3;
+}
+
+/** Sub-tier inside the 10/K or 5 bucket (level point cards go to bucket 3). */
+function pointSubtier(u: Unit, ctx: TrumpDeclaration): number {
+  if (!isTrump(u.card, ctx)) return u.inTractor ? 2 : 1;
+  return u.inTractor ? 4 : 3; // 3 主牌非级非拖, 4 主牌非级拖拉机
+}
+
+function pointTractorCompare(ctx: TrumpDeclaration): (a: Unit, b: Unit) => number {
+  return (a, b) => {
+    const p = pointOrder(a.card) - pointOrder(b.card);
+    if (p !== 0) return p;
+    const e = getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
+    if (e !== 0) return e;
+    const s = suitIdxOf(a.card) - suitIdxOf(b.card);
+    if (s !== 0) return s;
+    return a.kind === b.kind ? 0 : a.kind === 'single' ? -1 : 1;
+  };
+}
+
+/**
+ * Fill `need` from one tier. If the tier has at most `need` cards, take all
+ * (priority order) and return the leftover need; otherwise fill exactly
+ * `need` from this tier (exact cover when requested, else whole units then
+ * break the best remaining pair).
+ */
+function selectFromTier(
+  units: readonly Unit[], need: number,
+  cmp: (a: Unit, b: Unit) => number, exact: boolean,
+): { cards: Card[]; remaining: number } {
+  if (need <= 0 || units.length === 0) return { cards: [], remaining: need };
+  const total = totalCards(units);
+  const sorted = units.slice().sort(cmp);
+  if (total <= need) {
+    return { cards: sorted.flatMap(u => u.cards), remaining: need - total };
+  }
+  if (exact) {
+    const cover = exactCover(units, need, cmp);
+    if (cover !== null) return { cards: cover.flatMap(u => u.cards), remaining: 0 };
+  }
+  let left = need;
+  const picked: Card[] = [];
+  const skippedPairs: Unit[] = [];
+  for (const u of sorted) {
+    if (left === 0) break;
+    if (u.cards.length <= left) {
+      picked.push(...u.cards);
+      left -= u.cards.length;
+    } else if (u.cards.length === 2) {
+      skippedPairs.push(u);
+    }
+  }
+  for (const u of skippedPairs) {
+    if (left === 0) break;
+    const take = Math.min(left, u.cards.length);
+    picked.push(...u.cards.slice(0, take));
+    left -= take;
+  }
+  return { cards: picked, remaining: left };
+}
+
+/** Point bucket (10/K or 5): process add sub-tiers until `need` is filled. */
+function selectPointBucket(
+  cards: readonly Card[], need: number, ctx: TrumpDeclaration,
+  hand: readonly Card[], tractorIds: ReadonlySet<string>, bucket: 1 | 2,
+): Card[] {
+  const units = unitize([...cards]);
+  for (const u of units) {
+    if (u.kind === 'pair') u.inTractor = tractorIds.has(u.cards[0].id);
+  }
+  const byTier = new Map<number, Unit[]>();
+  for (const u of units) {
+    const tier = pointSubtier(u, ctx);
+    const list = byTier.get(tier);
+    if (list) list.push(u); else byTier.set(tier, [u]);
+  }
+  let left = need;
+  const picked: Card[] = [];
+  for (let tier = 1; tier <= 4 && left > 0; tier++) {
+    const tierUnits = byTier.get(tier);
+    if (!tierUnits || tierUnits.length === 0) continue;
+    const cmp = tier === 1
+      ? (bucket === 1 ? p1Compare(hand, ctx) : p2Compare(hand, ctx))
+      : tier === 3
+        ? p6Compare(ctx)
+        : pointTractorCompare(ctx);
+    const res = selectFromTier(tierUnits, left, cmp, tier === 1);
+    picked.push(...res.cards);
+    left = res.remaining;
+  }
+  return picked;
+}
+
+/** Non-point bucket: run the existing add planner on the bucket with full-hand structure. */
+function selectNonPointFull(
+  cards: readonly Card[], need: number, ctx: AIContext, hand: readonly Card[],
+  mode: AddPlanMode, padMode: boolean, tractorIds: ReadonlySet<string>,
+): Card[] {
+  if (need <= 0) return [];
+  const state: State = {
+    ctx, hand, mode, padMode, tags: [], used: new Set<string>(), tractorIds,
+  };
+  const nonTrump = cards.filter(c => !isTrump(c, ctx));
+  const trump = cards.filter(c => isTrump(c, ctx));
+  const needOff = Math.min(need, nonTrump.length);
+  const offRemaining = needOff > 0 ? offSuitPlan(state, nonTrump, needOff) : 0;
+  let remaining = need - needOff + offRemaining;
+  if (remaining > 0) remaining = trumpPlan(state, trump, remaining);
+  const out = cards.filter(c => state.used.has(c.id));
+  if (out.length < need) {
+    for (const c of cards) {
+      if (out.length >= need) break;
+      if (!state.used.has(c.id)) { out.push(c); state.used.add(c.id); }
+    }
+  }
+  return out.slice(0, need);
+}
+
+/**
+ * Full add-points selection: 10/K, then 5, then non-point/other-trump (level
+ * point cards are deferred to the last bucket). Each bucket uses the add
+ * rules restricted to that bucket; a bucket with fewer cards than the
+ * remaining need is taken whole and the next bucket continues. Tractor
+ * membership is always computed on the complete hand, not the bucket subset.
+ */
+export function planFullCards(
+  pool: readonly Card[], need: number, ctxInput: AIContext | TrumpDeclaration,
+  opts?: AddPlanOptions,
+): Card[] {
+  if (need <= 0) return [];
+  const ctx = normalizeCtx(ctxInput);
+  const hand = opts?.hand ?? pool;
+  const mode = opts?.mode ?? (ctx.trumpSuit === null ? 'nt' : 'suited');
+  const padMode = opts?.padMode ?? false;
+  const tractorIds = new Set(detectTractors([...hand], ctx).flat().map(c => c.id));
+  const buckets: Card[][] = [[], [], []];
+  for (const c of pool) buckets[pointBucketOf(c, ctx) - 1].push(c);
+  let remaining = need;
+  const picked: Card[] = [];
+  for (const cards of buckets) {
+    if (remaining <= 0) break;
+    if (cards.length === 0) continue;
+    const bucket = pointBucketOf(cards[0], ctx);
+    const take = Math.min(remaining, cards.length);
+    if (bucket === 3) {
+      picked.push(...selectNonPointFull(cards, take, ctx, hand, mode, padMode, tractorIds));
+    } else {
+      picked.push(...selectPointBucket(cards, take, ctx, hand, tractorIds, bucket));
+    }
+    remaining -= take;
+  }
+  if (remaining > 0) {
+    // Safety net: never return fewer cards than requested.
+    for (const c of pool) {
+      if (remaining <= 0) break;
+      if (!picked.includes(c)) { picked.push(c); remaining--; }
+    }
+  }
+  return picked;
+}
+
+/** Full-mode cross-unit order (used by `sortDiscards('full')`). */
+export function compareFullPriority(
+  a: Unit, b: Unit, ctx: TrumpDeclaration, hand: readonly Card[],
+): number {
+  const ba = pointBucketOf(a.card, ctx);
+  const bb = pointBucketOf(b.card, ctx);
+  if (ba !== bb) return ba - bb;
+  if (ba === 3) {
+    const ca = addCategory(a, ctx);
+    const cb = addCategory(b, ctx);
+    if (ca !== cb) return ca - cb;
+  } else {
+    const ta = pointSubtier(a, ctx);
+    const tb = pointSubtier(b, ctx);
+    if (ta !== tb) return ta - tb;
+    const cmp = ta === 1
+      ? (ba === 1 ? p1Compare(hand, ctx) : p2Compare(hand, ctx))
+      : ta === 3
+        ? p6Compare(ctx)
+        : pointTractorCompare(ctx);
+    const d = cmp(a, b);
+    if (d !== 0) return d;
+  }
+  const e = getEffectiveRank(a.card, ctx) - getEffectiveRank(b.card, ctx);
+  if (e !== 0) return e;
+  const s = suitIdxOf(a.card) - suitIdxOf(b.card);
+  if (s !== 0) return s;
+  return a.kind === b.kind ? 0 : a.kind === 'single' ? -1 : 1;
 }
 
 // ---- Public API ----

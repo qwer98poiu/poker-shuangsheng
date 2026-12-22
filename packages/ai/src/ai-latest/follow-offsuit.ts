@@ -706,6 +706,7 @@ function followOffSuitMulti(
         ? pickAddOrFullDiscards(rest, need, ctx, leadCombo, {
             visiblePoints: trickPts,
             fixedCards: chosen,
+            hand,
           }).cards
         : pickDiscards(rest, need, ctx, mode, {
             allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
@@ -740,6 +741,7 @@ function followOffSuitMulti(
         ? pickAddOrFullDiscards(rest, need, ctx, leadCombo, {
             visiblePoints: trickPts,
             fixedCards: chosen,
+            hand,
           }).cards
         : pickDiscards(rest, need, ctx, mode, {
             allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo),
@@ -787,6 +789,7 @@ function followOffSuitMulti(
   const cards = mode === 'add'
     ? pickAddOrFullDiscards(leadSuitCards, leadLen, ctx, leadCombo, {
         visiblePoints: trickPts,
+        hand,
       }).cards
     : pickDiscards(leadSuitCards, leadLen, ctx, mode, { visiblePoints: trickPts });
   const thirdAvoid = position === 'third' && !tmWin;

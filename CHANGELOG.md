@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-23 00:15
+
+### 全力加分（full）改为三档选牌并后置等级分牌
+
+**问题**：`ai-latest` 的全力加分仍按旧 9 档排序：等级为 10/K 的级牌排在第 5 档，早于副牌 5 和非分副牌；等级为 5 的级牌因 `!lvl` 条件落入末尾「其他主牌」；同一类级牌处理不一致。full 的选牌也没有套用普通加分 P1–P11 的档位与花色/结构规则，且 `sortDiscards('full')` 与调用点各自使用旧分类，未按完整手牌计算拖拉机结构。
+
+**修复**：`add-planner.ts` 新增 `planFullCards` 与 `compareFullPriority`：按 10/K、5、非分牌/其他主牌三大桶依次取牌，桶内张数不够时整桶取完再进入下一桶；每桶内只在该桶的牌上套用普通加分规则（10/K 桶四级：副牌非拖/拖、主牌非级非拖/拖，分别用 P1/P6 与拖拉机排序；5 桶同结构并用 P2 排序；非分/其他主牌桶复用 P1–P11 主副牌规则）。拖拉机成员始终按完整手牌计算而非桶子集；等级为 5/10/K 的级牌统一后置到其他主牌桶，不再优先于普通分牌。`position-policy.ts` 的 full 路径改用规划器（`pickDiscards`/`selectFillers`/`pickBestAddCards`/`pickAddOrFullDiscards` 传入完整手牌，`catOf(full)` 退役，`sortDiscards('full')` 使用同一桶/档排序），`follow-offsuit.ts` 补齐调用点的手牌参数。同步更新 `STRATEGY.md`、README 中英「现行刻度」说明（`ai-latest` 维持待重测）与策略指纹注释。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0xb20e77`，等级 10、K，固定 P0，probe 条件为闲家跟牌决策；`--probe-check 600` 假阴性 0、影子校验 2302 条腿不一致 0；实际发牌 150000 副，probe 正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 受影响发牌 21674 副（14.45%）：A/B/平 = 3332/2882/15460，p̂=0.5104，**序贯判定显著（zc=2.670，K=15，decisionLower=0.5013）**，单侧 99% 下界（名义）0.5025。
+- 受影响发牌得分差均值 +0.820（单侧名义 99% 下界 +0.689，显著）。
+- 全场景同口径：A/B/平 = 3332/2882/143786，p̂=0.5015，单侧 99% 下界（名义）0.4985；序贯判定（zc=2.670，K=15）。
+- 受影响三元组 23114 个：A/B/平 = 3412/2969/16733，胜率 0.5096。
+- 受影响三元组均值：净升级 +0.022、得分差 +1.538。
+
+**验证（发牌竞技场 probe，其他等级）**：A/B 同上；seed `0xb20e76`，等级 2/5/Q/A，固定 P0，probe 条件同上；`--probe-check 600` 假阴性 0、影子校验 4800 条腿不一致 0；实际发牌 10000 副，未显著（无 B 显著子场景）：
+
+- 受影响发牌 48 副（0.48%）：A/B/平 = 4/3/41，p̂=0.5104，序贯判定未显著（zc=2.326，K=1，decisionLower=0.3502），单侧 99% 下界（名义）0.3502。
+- 受影响发牌得分差均值 +0.443（单侧名义 99% 下界 −0.591，未显著）。
+- 全场景同口径：A/B/平 = 4/3/9993，p̂=0.5001，单侧 99% 下界（名义）0.4884；序贯判定（zc=2.326，K=1）。
+- 受影响三元组 49 个：A/B/平 = 4/3/42，胜率 0.5102。
+- 受影响三元组均值：净升级 +0.020、得分差 +1.735。
+
+**新增 14 项测试、修改 4 项测试**（ai-full-planner.test.ts：新增 14 项；ai-position-policy.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1382 项 + arena 398 项 + CLI 87 项 + client 256 项 = 2414 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/add-planner.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/__tests__/ai-full-planner.test.ts`、`packages/ai/src/__tests__/ai-position-policy.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`README.md`
+
 ## 2026-12-21 23:03
 
 ### 统一避分精确覆盖选中重叠拖拉机段导致重复出牌、小局中止

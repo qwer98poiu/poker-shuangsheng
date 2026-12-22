@@ -17,7 +17,7 @@ import { groupBySuit, levelSingleTiebreak, breaksPairIn } from './utils.js';
 import type { AIContext } from './types.js';
 import { unitize, aceEff, type Unit } from './units.js';
 import { addCategory, pointOrder } from './add-score.js';
-import { planAddCards } from './add-planner.js';
+import { planAddCards, planFullCards, compareFullPriority } from './add-planner.js';
 import { selectAvoid } from './avoid-ladder.js';
 
 export { unitize, aceEff } from './units.js';
@@ -98,10 +98,8 @@ export function maxEff(cards: Card[], config: TrumpDeclaration, pool?: Card[]): 
 export function catOf(u: Unit, mode: DiscardMode, ctx: TrumpDeclaration): number {
   const c = u.card;
   const tr = isTrump(c, ctx);
-  const pts = isPointRank(c.rank);
   const eff = getEffectiveRank(c, ctx);
   const ace = aceEff(ctx);
-  const lvl = c.rank === ctx.level;
   const single = u.kind === 'single';
   const pair = u.kind === 'pair';
 
@@ -124,17 +122,8 @@ export function catOf(u: Unit, mode: DiscardMode, ctx: TrumpDeclaration): number
     //   < 其他主牌(小→大，不分对单)；所有副牌花色一视同仁
     return addCategory(u, ctx);
   }
-  // full —— 第三家原则7：副10 < 副K < 主10(非常主) < 主K(非常主) < 常主10/K
-  //   < 副5 < 主5(非常主) < 其他非分副 < 其他主牌
-  if (!tr && c.rank === Rank.Ten) return 1;
-  if (!tr && c.rank === Rank.King) return 2;
-  if (tr && c.rank === Rank.Ten && !lvl) return 3;
-  if (tr && c.rank === Rank.King && !lvl) return 4;
-  if (tr && (c.rank === Rank.Ten || c.rank === Rank.King) && lvl) return 5;
-  if (!tr && c.rank === Rank.Five) return 6;
-  if (tr && c.rank === Rank.Five && !lvl) return 7;
-  if (!tr && !pts) return 8;
-  return 9;
+  // full 改由 planFullCards / compareFullPriority 按 10/K、5、非分牌三档处理
+  throw new Error('catOf(full) 已退役，请使用 full 选牌规划器');
 }
 
 // ---- 主牌档位筛选（毙单张 / 第四家吊主单张·队友大） ----
@@ -232,6 +221,11 @@ export function sortDiscards(
   if (mode === 'avoid' || mode === 'forbid') {
     return selectAvoid(hand, hand.length, ctx);
   }
+  if (mode === 'full') {
+    return unitize(hand, ctx)
+      .sort((a, b) => compareFullPriority(a, b, ctx, hand))
+      .flatMap(u => u.cards);
+  }
   return unitize(hand, ctx)
     .sort((a, b) => unitCompare(a, b, mode, ctx))
     .flatMap(u => u.cards);
@@ -248,12 +242,21 @@ export function pickDiscards(
     allowBreakPair?: boolean;
     visiblePoints?: number;
     wholeUnitsOnly?: boolean;
+    /** Full current hand (when `hand` is a subset); used for tractor structure. */
+    hand?: readonly Card[];
+    padMode?: boolean;
   },
 ): Card[] {
   if (mode === 'avoid' || mode === 'forbid') {
     return selectAvoid(hand, need, ctx, {
       visiblePoints: opts?.visiblePoints,
       wholeUnitsOnly: opts?.wholeUnitsOnly,
+    });
+  }
+  if (mode === 'full') {
+    return planFullCards(hand, need, ctx, {
+      hand: opts?.hand ?? hand,
+      padMode: opts?.padMode,
     });
   }
   const units = unitize(hand, ctx);
@@ -448,6 +451,8 @@ export function pickAddOrFullDiscards(
     visiblePoints?: number;
     wholeUnitsOnly?: boolean;
     fixedCards?: readonly Card[];
+    /** Full current hand (when `hand` is a subset); used for tractor structure. */
+    hand?: readonly Card[];
   },
 ): { cards: Card[]; mode: 'add' | 'full' } {
   const { fixedCards = [], ...discardOpts } = opts ?? {};
@@ -470,7 +475,7 @@ export function pickBestAddCards(
   const base = (wholeSuitDumpEnabled ? pickVoidSuitCards(hand, leadLen, ctx) : null)
     ?? planAddCards(hand, leadLen, ctx, { hand });
   if (!ctx.isAttacker) return base;
-  const fullCards = pickDiscards(hand, leadLen, ctx, 'full', { allowBreakPair: true });
+  const fullCards = planFullCards(hand, leadLen, ctx, { hand });
   return fullAddCrossesTier(ctx, leadCombo, base, fullCards) ? fullCards : base;
 }
 
@@ -495,8 +500,11 @@ export function selectFillers(
     return selectAvoid(hand, need, ctx, { visiblePoints: opts?.visiblePoints });
   }
   if (mode === 'full') {
-    // 闲家全力加分（近/跨 40 台阶）：分散选分牌，不优先断门
-    return pickDiscards(hand, need, ctx, mode, opts);
+    // 闲家全力加分：10/K、5、非分牌三档，档内按 add 规则（结构用完整手牌）
+    return planFullCards(hand, need, ctx, {
+      hand: opts?.hand ?? hand,
+      padMode: opts?.padMode,
+    });
   }
   if (mode === 'add') {
     // 第三/四家加分：新规划器（P1–P11）；opts.hand 用于花色在手张数。

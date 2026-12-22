@@ -281,19 +281,19 @@ describe('sortDiscards full（第三家原则7）', () => {
     expect(idx('H11')).toBeLessThan(idx('S14'));
   });
 
-  it('打10时主牌10是常主（类5），排在副K后、副5前；副牌级牌10归常主', () => {
+  it('打10时级牌10归其他主牌，排在副K、副5之后', () => {
     const hand = [
-      c('S', 10, 1),            // 主花色级牌10（常主）
-      c('D', 10, 2),            // 副牌级牌10（常主，打10时四花色级牌都算主牌）
+      c('S', 10, 1),            // 主花色级牌10（其他主牌）
+      c('D', 10, 2),            // 副牌级牌10（其他主牌，打10时四花色级牌都算主牌）
       c('H', 13, 3),            // 副K
       c('C', 5, 4),             // 副5
     ];
     const sorted = sortDiscards(hand, cfg10, 'full');
     const order = orderOf(sorted, hand);
     const idx = (s: string) => order.indexOf(s);
-    expect(idx('H13')).toBeLessThan(idx('S10'));
-    expect(idx('S10')).toBeLessThan(idx('C5'));
-    expect(idx('D10')).toBeLessThan(idx('C5'));
+    expect(idx('H13')).toBeLessThan(idx('C5'));
+    expect(idx('C5')).toBeLessThan(idx('S10'));
+    expect(idx('C5')).toBeLessThan(idx('D10'));
   });
 });
 
