@@ -1007,14 +1007,20 @@ function checkS18NoBullets(c: CommitInfo): void {
 }
 
 /**
- * S19：deal 竞技场结果数据须分条列出。
+ * S19：deal 竞技场结果数据的排版（error）与指标完备性/顺序（info）。
  *
  * 数据没有固定格式，不能按语法解析；按「常见种类词 + 数值证据」识别结果数据，
- * 再查布局：
+ * 再查布局（error）：
  *   1. 结果数据不能写在 `**验证（发牌竞技场…）**` 标题行或普通段落里，必须写成
  *      `- ` 列表项（标题行只放 seed / 等级 / 庄位 / probe 条件 / 实际发牌数等复现参数）。
  *   2. 同一条列表项里不能混写两类结果（受影响发牌 / 三元组 / 均值 / 全场景），
  *      也不能把多次 seed 的结果挤在一条里。
+ * 指标完备性与顺序（info，口径以 deal-arena-probe 第 8 节为准）：
+ *   1. 必要指标：净升级发牌口径、得分差发牌口径（指标名带口径：probe 为
+ *      「受影响发牌得分差均值」，全场景为「发牌得分差均值」）、probe 块的全场景同口径；
+ *      必要指标须排在可选指标（三元组、粗筛、消融、pilot、离线、改牌 N 个决策）之前。
+ *   2. adoptable / 无 B 显著子场景等采纳状态写在标题行尾而非列表项。
+ *   只报 info：结果块不一定用于证明策略提升（如其他等级无回归、行为等价验证）。
  * `**问题**`/`**修复**` 叙述里提到指标名或旧数据不算（它们不是结果列表）。
  * 与 S16/S17/T8 相同按自描述门禁生效，只查本提交新增的 Changelog 小节，不追溯。
  */
@@ -1023,9 +1029,11 @@ const DEAL_ARENA_MARKER_RE = /发牌竞技场|deal\s*竞技场|arena:deal/i;
 /** 结果统计的数值证据（按形状识别，不绑定固定句式）。 */
 const DEAL_RESULT_EVIDENCE_RE = /A\/B\/平\s*=|p[̂^]\s*=|pA\s*=|胜率\s*[=:]?\s*0?\.\d|下界[^。；\n]{0,16}\d|Wilson[^。；\n]{0,12}\d|(?:净升级|得分差)[^。；，\n]{0,10}[+−-]\s*\d|zc\s*=\s*\d|K\s*=\s*\d/;
 
-/** 常见结果种类（`三元组均值` 先归一为 `均值`，避免同时命中两类）。 */
+/** 常见结果种类（指标口径词先归一，避免同时命中两类）。 */
 function dealDataKindsOf(text: string): string[] {
-  const t = text.replace(/(?:受影响)?三元组均值/g, '均值');
+  const t = text
+    .replace(/(?:受影响发牌|发牌)得分差均值/g, '得分差均值')
+    .replace(/(?:受影响)?三元组均值/g, '均值');
   const kinds: string[] = [];
   if (/均值|净升级|得分差/.test(t)) kinds.push('均值');
   if (/三元组/.test(t)) kinds.push('三元组');
@@ -1039,6 +1047,8 @@ function hasS19Rule(sha: string): boolean {
   return src !== null && src.includes('function checkS19DealArenaBullets');
 }
 
+const DEAL_OPTIONAL_METRIC_RE = /三元组|粗筛|消融|pilot|离线|改牌\s*\d[\d, ]*\s*个决策/i;
+const DEAL_PTS_SCOPED_RE = /^(?:受影响发牌|发牌)得分差均值/;
 const NARRATIVE_LEAD_RE = /^\*\*(?:问题|修复)\*\*[:：]/;
 const BOLD_LEAD_RE = /^\*\*/;
 
@@ -1050,19 +1060,25 @@ function checkS19DealArenaBullets(c: CommitInfo): void {
     .filter((s) => c.addedSections.some((a) => a.time === s.time));
   for (const sec of sections) {
     let inDealBlock = false;
+    let block: { header: string; bullets: string[] } | null = null;
+    const metricBlocks: { header: string; bullets: string[] }[] = [];
     for (const raw of sec.text.split('\n')) {
       const line = raw.trimEnd();
       if (line.trim() === '') continue;
       if (/^#{2,3}\s/.test(line)) {
         inDealBlock = false;
+        block = null;
         continue;
       }
       if (BOLD_LEAD_RE.test(line)) {
         if (NARRATIVE_LEAD_RE.test(line)) {
           inDealBlock = false;
+          block = null;
           continue;
         }
         inDealBlock = DEAL_ARENA_MARKER_RE.test(line);
+        block = inDealBlock ? { header: line, bullets: [] } : null;
+        if (block) metricBlocks.push(block);
         if (inDealBlock && DEAL_RESULT_EVIDENCE_RE.test(line)) {
           report(
             'S19',
@@ -1089,6 +1105,7 @@ function checkS19DealArenaBullets(c: CommitInfo): void {
       }
       if (!inDealBlock && !DEAL_ARENA_MARKER_RE.test(line)) continue;
       const body = line.slice(2);
+      if (block) block.bullets.push(body);
       const kinds = new Set<string>();
       for (const seg of body.split(/[；。]/)) {
         if (DEAL_RESULT_EVIDENCE_RE.test(seg)) {
@@ -1113,6 +1130,46 @@ function checkS19DealArenaBullets(c: CommitInfo): void {
           c.short,
           `小节 \`## ${sec.time}\` 的一条 deal 竞技场数据合并了 ${seeds.size} 个 seed 的结果`,
           `每个 seed 的结果须各占一条「- 」列表项\n实际：${line.slice(0, 160)}`,
+        );
+      }
+    }
+    for (const b of metricBlocks) {
+      if (b.bullets.length === 0) continue;
+      const probe = /probe/i.test(b.header);
+      const isPts = (x: string) => /得分差均值/.test(x);
+      const isFull = (x: string) => /全场景|全局|同口径/.test(x) && !/三元组/.test(x);
+      const isTriple = (x: string) => /三元组/.test(x);
+      const isNet = (x: string) => /A\/B\/平\s*=/.test(x) && !isPts(x) && !isFull(x) && !isTriple(x);
+      const netIdx = b.bullets.findIndex(isNet);
+      const ptsIdx = b.bullets.findIndex(isPts);
+      const fullIdx = b.bullets.findIndex(isFull);
+      const optIdx = b.bullets.findIndex((x) => DEAL_OPTIONAL_METRIC_RE.test(x));
+      const why = new Set<string>();
+      if (netIdx < 0) why.add('缺净升级（发牌口径）指标条');
+      if (ptsIdx < 0) {
+        why.add('缺发牌口径得分差指标条（受影响发牌得分差均值/发牌得分差均值）');
+      } else if (!DEAL_PTS_SCOPED_RE.test(b.bullets[ptsIdx])) {
+        why.add('得分差指标条未标注口径（应写受影响发牌得分差均值/发牌得分差均值）');
+      } else if (probe && !/^受影响发牌得分差均值/.test(b.bullets[ptsIdx])) {
+        why.add('probe 结果块的得分差指标条应写「受影响发牌得分差均值」');
+      } else if (!probe && !/^发牌得分差均值/.test(b.bullets[ptsIdx])) {
+        why.add('全场景结果块的得分差指标条应写「发牌得分差均值」');
+      }
+      if (probe && fullIdx < 0) why.add('probe 结果块缺全场景同口径指标条');
+      const needed = [netIdx, ptsIdx, ...(probe ? [fullIdx] : [])].filter((i) => i >= 0);
+      if (optIdx >= 0 && needed.some((i) => i > optIdx)) {
+        why.add('必要指标应排在可选指标（三元组等）之前');
+      }
+      if (b.bullets.some((x) => /`?adoptable`?|无 B 显著子场景/.test(x))) {
+        why.add('采纳状态（adoptable/无 B 显著子场景）应写在标题行尾，而非结果列表项');
+      }
+      if (why.size > 0) {
+        report(
+          'S19',
+          MODE.INFO,
+          c.short,
+          `小节 \`## ${sec.time}\` 的 deal 竞技场结果块指标格式：${[...why].join('；')}`,
+          `必要指标见 deal-arena-probe 第 8 节（仅提示，不阻断）\n标题：${b.header.slice(0, 160)}`,
         );
       }
     }
