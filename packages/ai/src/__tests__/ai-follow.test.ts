@@ -5,6 +5,7 @@ import { classify } from '../pattern/index.js';
 import { compareTwo } from '../comparing/index.js';
 import { validateFollow } from '../following/index.js';
 import { aiFollowPlay } from '../ai-latest/index.js';
+import { followTrumpThrow } from '../ai-latest/follow-trump.js';
 import { canAddPoints } from '../ai-latest/helpers.js';
 import { canPlayerTrumpThrow } from '../ai-latest/nt-tracking.js';
 import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
@@ -3733,6 +3734,75 @@ describe('padWithDiscards add-points annotation', () => {
 });
 
 // ================================================================
+// followOffSuit multi (canAddOnTeammateTopLead): add/full candidate comparison
+// ================================================================
+describe('队友顶张甩副牌（第三家无对可跟）：add/full 候选按 40 台阶比较', () => {
+  const cfgAttacker: TrumpDeclaration = { declarerIndex: 1, trumpSuit: Suit.Hearts, level: 2 };
+  const cfgDeclarer: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Hearts, level: 2 };
+
+  function mkCtx(
+    cfg: TrumpDeclaration, lead: Card[], ap: number, attacker: boolean,
+  ): AIContext {
+    const myIndex = 2;
+    return {
+      declarerIndex: cfg.declarerIndex, trumpSuit: cfg.trumpSuit, level: cfg.level,
+      myIndex,
+      isDeclarer: myIndex === cfg.declarerIndex,
+      isDeclarerPartner: myIndex === (cfg.declarerIndex + 2) % 4,
+      isAttacker: attacker,
+      attackerPoints: ap, throwPenalties: [0, 0],
+      handCounts: [20, 20, 20, 20], trickHistory: [], reveals: [],
+      playCount: 2, leadPlayerIndex: 0,
+      trickPlays: [{ cards: lead }],
+      bestSoFar: { cards: lead, playerIndex: 0 },
+      ntState: null, bottomCards: [], debug: false,
+    };
+  }
+
+  function mkHand(): Card[] {
+    return [c('C', 10, 0), c('C', 10, 1), c('C', 5, 0), c('C', 8, 0)];
+  }
+
+  it('闲家远离台阶：full 拆 ♣10 对取 20 分跨 40 → 出 ♣10 对', () => {
+    const lead = [c('C', 14, 200), c('C', 9, 200)];
+    const hand = mkHand();
+    const ctx = mkCtx(cfgAttacker, lead, 25, true);
+    const r = aiFollowPlay(hand, lead, 'C', ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgAttacker);
+    expect(r.cards.map(x => x.id)).toEqual(['C-10-0', 'C-10-1']);
+    expect(r.reason).toContain('加分');
+  });
+
+  it('闲家近台阶但 full 不跨档（ap35）→ 保持 add（♣5+♣8）', () => {
+    const lead = [c('C', 14, 200), c('C', 9, 200)];
+    const hand = mkHand();
+    const ctx = mkCtx(cfgAttacker, lead, 35, true);
+    const r = aiFollowPlay(hand, lead, 'C', ctx);
+    checkFollow(r.cards, hand, lead, 'C', cfgAttacker);
+    expect(r.cards.map(x => x.id)).toEqual(['C-5-0', 'C-8-0']);
+  });
+
+  it('庄家方只取 add：ap25 也不拆 ♣10 对', () => {
+    const lead = [c('C', 14, 200), c('C', 9, 200)];
+    const hand = mkHand();
+    const ctx = mkCtx(cfgDeclarer, lead, 25, false);
+    const r = aiFollowPlay(hand, lead, 'C', ctx);
+    expect(r.cards.map(x => x.id)).toEqual(['C-5-0', 'C-8-0']);
+  });
+
+  it('本墩可见 10 分计入跨档：ap15 无可见分保持 add，领出含 ♣10 → full', () => {
+    const leadNoPts = [c('C', 14, 200), c('C', 9, 200)];
+    const weak = aiFollowPlay(mkHand(), leadNoPts, 'C', mkCtx(cfgAttacker, leadNoPts, 15, true));
+    expect(weak.cards.map(x => x.id)).toEqual(['C-5-0', 'C-8-0']);
+
+    const lead10 = [c('C', 14, 201), c('C', 10, 201)];
+    const strong = aiFollowPlay(mkHand(), lead10, 'C', mkCtx(cfgAttacker, lead10, 15, true));
+    expect(strong.cards.map(x => x.id)).toEqual(['C-10-0', 'C-10-1']);
+    expect(strong.reason).toContain('加分');
+  });
+});
+
+// ================================================================
 // followOffSuitThrow partial fill: add-points annotation
 // ================================================================
 // Bug: followOffSuitThrow partial fill used only avoid/none intent.
@@ -4921,5 +4991,953 @@ describe('吊主单张分牌级牌后置但先于王 (2026-12-19)', () => {
     const r = aiFollowPlay(hand, lead, null, ctx);
     checkFollow(r.cards, hand, lead, null, cfg);
     expect(r.cards.map(x => `${x.suit}${x.rank}`)).toEqual(['S10']);
+  });
+});
+
+// ================================================================
+// 阶段B：单张加分接入 add/full 候选比较（2026-12-24）
+// ================================================================
+describe('单张加分：add/full 候选按 40 台阶比较', () => {
+  function mkCfg(declarerIndex: number, level = 7, trumpSuit: Suit | null = Suit.Hearts): TrumpDeclaration {
+    return { declarerIndex, trumpSuit, level };
+  }
+
+  function mockNT(): NTTrumpState {
+    return {
+      knownTrumpsPerPlayer: [[], [], [], []],
+      playersWithNoTrump: new Set(),
+      totalTrumps: 12,
+      opponentTrumpCount: 0,
+      remainingBigJokers: 2,
+      remainingSmallJokers: 2,
+      allUnseenJokersOnOurSide: false,
+      allUnseenBigJokersOnOurSide: false,
+      possibleTrumps: [null, {}, {}, {}, {}],
+      isFullyDetermined: false,
+      canFormPair: [false, false, false, false],
+      canHaveJoker: [false, false, false, false],
+      canHaveBigJoker: [false, false, false, false],
+      canHaveSmallJoker: [false, false, false, false],
+      minTrumpCounts: [0, 0, 0, 0],
+      maxTrumpCounts: [0, 0, 0, 0],
+    };
+  }
+
+  function ctxFor(
+    cfg: TrumpDeclaration,
+    myIndex: number,
+    playCount: number,
+    leadPlayerIndex: number,
+    bestSoFar: { cards: Card[]; playerIndex: number },
+    trickPlays: { cards: Card[] }[],
+    over: Partial<AIContext> = {},
+  ): AIContext {
+    return {
+      declarerIndex: cfg.declarerIndex, trumpSuit: cfg.trumpSuit, level: cfg.level,
+      myIndex,
+      isDeclarer: myIndex === cfg.declarerIndex,
+      isDeclarerPartner: myIndex === (cfg.declarerIndex + 2) % 4,
+      isAttacker: myIndex % 2 !== cfg.declarerIndex % 2,
+      attackerPoints: 0, throwPenalties: [0, 0],
+      handCounts: [20, 20, 20, 20], trickHistory: [], reveals: [],
+      playCount, leadPlayerIndex, trickPlays, bestSoFar,
+      ntState: null, bottomCards: [], debug: false,
+      ...over,
+    };
+  }
+
+  /** 第三家：座位顺序 lead(0) → second(1) → 我(2)，队友 0 领出并保持最大。 */
+  function thirdCtx(
+    cfg: TrumpDeclaration, lead: Card[], second: Card, ap: number,
+    over: Partial<AIContext> = {},
+  ): AIContext {
+    return ctxFor(cfg, 2, 2, 0, { cards: lead, playerIndex: 0 },
+      [{ cards: lead }, { cards: [second] }], { attackerPoints: ap, ...over });
+  }
+
+  /** 第四家：座位顺序 对手(0) 领出 → 队友(1) 盖过 → 对手(2) → 我(3)。 */
+  function fourthCtx(
+    cfg: TrumpDeclaration, lead: Card[], best: Card, third: Card, ap: number,
+    over: Partial<AIContext> = {},
+  ): AIContext {
+    return ctxFor(cfg, 3, 3, 0, { cards: [best], playerIndex: 1 },
+      [{ cards: lead }, { cards: [best] }, { cards: [third] }],
+      { attackerPoints: ap, ...over });
+  }
+
+  describe('副牌单张（第三家队友顶张 / 第四家队友大）', () => {
+    const hand = () => [c('C', 10, 0), c('C', 10, 1), c('C', 8, 0)];
+
+    it('第三家顶张：身后仍有第四家，ap30 也不拆 ♣10 对 → ♣8', () => {
+      const cfg = mkCfg(1, 2);
+      const lead = [c('C', 14, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, 'C', thirdCtx(cfg, lead, c('C', 3, 201), 30));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+      expect(r.reason).toContain('没分可加');
+    });
+
+    it('第三家顶张：闲家 ap20 时 full 不跨档 → 保持 add（♣8）', () => {
+      const cfg = mkCfg(1, 2);
+      const lead = [c('C', 14, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, 'C', thirdCtx(cfg, lead, c('C', 3, 201), 20));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+    });
+
+    it('第三家顶张：庄家方只用 add，ap30 也不拆 ♣10 对', () => {
+      const cfg = mkCfg(0, 2);
+      const lead = [c('C', 14, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, 'C', thirdCtx(cfg, lead, c('C', 3, 201), 30));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+    });
+
+    it('第三家顶张：本墩可见 ♣K 的 10 分也不触发 full 拆对', () => {
+      // 级牌 A：副牌顶张为 K（10 分），但第三家身后仍有第四家，保持 add（♣8）。
+      const cfg = mkCfg(1, 14);
+      const lead = [c('C', 13, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, 'C', thirdCtx(cfg, lead, c('C', 3, 201), 20));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+    });
+
+    it('第四家队友大：闲家 ap30 时 full 跨 40 → ♣10', () => {
+      const cfg = mkCfg(0, 2);
+      const h = () => [c('C', 10, 0), c('C', 10, 1), c('C', 9, 0)];
+      const lead = [c('C', 8, 200)];
+      const best = c('C', 12, 201);
+      const third = c('C', 3, 202);
+      const hh = h();
+      const r = aiFollowPlay(hh, lead, 'C', fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, hh, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-10-0']);
+    });
+
+    it('第四家队友大：闲家 ap20 时 full 不跨档 → 保持 add（♣9）', () => {
+      const cfg = mkCfg(0, 2);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 9, 0)];
+      const lead = [c('C', 8, 200)];
+      const best = c('C', 12, 201);
+      const third = c('C', 3, 202);
+      const r = aiFollowPlay(h, lead, 'C', fourthCtx(cfg, lead, best, third, 20));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-9-0']);
+    });
+
+    it('第四家队友大：庄家方只用 add，ap30 也不拆 ♣10 对', () => {
+      const cfg = mkCfg(1, 2);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 9, 0)];
+      const lead = [c('C', 8, 200)];
+      const best = c('C', 12, 201);
+      const third = c('C', 3, 202);
+      const r = aiFollowPlay(h, lead, 'C', fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, 'C', cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-9-0']);
+    });
+
+    it('第四家队友大：本墩可见 ♣5 的 5 分计入跨档（ap25 有/无可见分对照）', () => {
+      const cfg = mkCfg(0, 2);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 9, 0)];
+      const best = c('C', 12, 201);
+      const leadNoPts = [c('C', 8, 200)];
+      const noPts = aiFollowPlay(h, leadNoPts, 'C',
+        fourthCtx(cfg, leadNoPts, best, c('C', 3, 202), 25));
+      expect(noPts.cards.map(x => x.id)).toEqual(['C-9-0']);
+
+      const lead5 = [c('C', 5, 203)];
+      const withPts = aiFollowPlay(h, lead5, 'C',
+        fourthCtx(cfg, lead5, best, c('C', 4, 204), 25));
+      expect(withPts.cards.map(x => x.id)).toEqual(['C-10-0']);
+      expect(withPts.reason).toContain('加分');
+    });
+  });
+
+  describe('主牌单张（第三家 / 第四家，有主）', () => {
+    const hand = () => [c('H', 10, 0), c('H', 10, 1), c('H', 5, 0)];
+
+    it('第三家盖不过（队友大王）：闲家 ap30 时 full 跨 40 → ♥10', () => {
+      const cfg = mkCfg(1, 7);
+      const lead = [c('J', 16, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null,
+        thirdCtx(cfg, lead, c('H', 3, 201), 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-10-0']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('第三家盖不过：闲家 ap25 时 full 不跨档 → 保持 add（♥5）', () => {
+      const cfg = mkCfg(1, 7);
+      const lead = [c('J', 16, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null,
+        thirdCtx(cfg, lead, c('H', 3, 201), 25));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第三家盖不过：庄家方只用 add，ap30 也不拆 ♥10 对', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('J', 16, 200)];
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null,
+        thirdCtx(cfg, lead, c('H', 3, 201), 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第四家队友大盖不过：闲家 ap30 时 full 跨 40 → ♥10', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 14, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-10-0']);
+    });
+
+    it('第四家队友大盖不过：闲家 ap25 时 full 不跨档 → 保持 add（♥5）', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 14, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 25));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第四家队友大盖不过：庄家方只用 add，ap30 也不拆 ♥10 对', () => {
+      const cfg = mkCfg(1, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 14, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第四家队友大盖不过：本墩可见 ♥5 的 5 分计入跨档（ap25 有/无可见分对照）', () => {
+      const cfg = mkCfg(0, 7);
+      const h = [c('H', 10, 0), c('H', 10, 1), c('H', 3, 0)];
+      const best = c('H', 14, 201);
+      const leadNoPts = [c('H', 3, 200)];
+      const noPts = aiFollowPlay(h, leadNoPts, null,
+        fourthCtx(cfg, leadNoPts, best, c('H', 2, 202), 25));
+      expect(noPts.cards.map(x => x.id)).toEqual(['H-3-0']);
+
+      const lead5 = [c('H', 5, 203)];
+      const withPts = aiFollowPlay(h, lead5, null,
+        fourthCtx(cfg, lead5, best, c('H', 2, 204), 25));
+      expect(withPts.cards.map(x => x.id)).toEqual(['H-10-0']);
+    });
+
+    it('第四家队友大能盖（档位分牌池）：ap30 full 跨 40 → 拆 ♥10 对', () => {
+      // 档位候选优先分牌单张 ♥5；full 拆 ♥10 对取 10 分，ap30 跨 40。
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-10-0']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('第四家队友大能盖（档位分牌池）：ap25 full 不跨档 → 保持档位候选 ♥5', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 25));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第四家队友大能盖（档位分牌池）：庄家方只用档位候选，ap30 也不拆 ♥10 对', () => {
+      const cfg = mkCfg(1, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = hand();
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-5-0']);
+    });
+
+    it('第四家队友大能盖（档位分牌池）：本墩可见 ♥5 的 5 分计入跨档（ap25 对照）', () => {
+      const cfg = mkCfg(0, 7);
+      const h = hand();
+      const leadNoPts = [c('H', 3, 200)];
+      const noPts = aiFollowPlay(h, leadNoPts, null,
+        fourthCtx(cfg, leadNoPts, c('H', 4, 201), c('H', 2, 202), 25));
+      expect(noPts.cards.map(x => x.id)).toEqual(['H-5-0']);
+
+      const lead5 = [c('H', 5, 203)];
+      const withPts = aiFollowPlay(h, lead5, null,
+        fourthCtx(cfg, lead5, c('H', 6, 204), c('H', 2, 205), 25));
+      expect(withPts.cards.map(x => x.id)).toEqual(['H-10-0']);
+    });
+
+    it('第四家队友大能盖（非分档位池）：保持档位候选 ♥6', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = [c('H', 6, 0), c('H', 8, 0), c('H', 8, 1)];
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 0));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-6-0']);
+      expect(r.reason).toContain('同花色出大');
+    });
+
+    it('无主牌时垫副单张：闲家 ap30 full 跨 40 → ♣10', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 8, 0)];
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-10-0']);
+    });
+
+    it('无主牌时垫副单张：闲家 ap20 full 不跨档 → 保持 add（♣8）', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 8, 0)];
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 20));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+    });
+
+    it('无主牌时垫副单张：庄家方只用 add，ap30 也不拆 ♣10 对', () => {
+      const cfg = mkCfg(1, 7);
+      const lead = [c('H', 3, 200)];
+      const best = c('H', 4, 201);
+      const third = c('H', 2, 202);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 8, 0)];
+      const r = aiFollowPlay(h, lead, null, fourthCtx(cfg, lead, best, third, 30));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['C-8-0']);
+    });
+
+    it('无主牌时垫副单张：本墩可见 ♥5 的 5 分计入跨档（ap25 对照）', () => {
+      const cfg = mkCfg(0, 7);
+      const h = [c('C', 10, 0), c('C', 10, 1), c('C', 8, 0)];
+      const leadNoPts = [c('H', 3, 200)];
+      const noPts = aiFollowPlay(h, leadNoPts, null,
+        fourthCtx(cfg, leadNoPts, c('H', 4, 201), c('H', 2, 202), 25));
+      expect(noPts.cards.map(x => x.id)).toEqual(['C-8-0']);
+
+      const lead5 = [c('H', 5, 203)];
+      const withPts = aiFollowPlay(h, lead5, null,
+        fourthCtx(cfg, lead5, c('H', 6, 204), c('H', 2, 205), 25));
+      expect(withPts.cards.map(x => x.id)).toEqual(['C-10-0']);
+    });
+  });
+
+  describe('无主局单张加分（NT）', () => {
+    it('第四家队友大（档位分牌池）：保持分牌单张，不拆级牌对', () => {
+      const cfg = mkCfg(0, 10, null);
+      const lead = [c('C', 10, 200)];
+      const best = c('J', 15, 201);
+      const third = c('S', 10, 202);
+      const h = [c('D', 10, 0), c('D', 10, 1), c('H', 10, 0), c('J', 16, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 0, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-10-0']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('第四家队友大（非分档位池）：不盖队友的级牌单张 ♥7', () => {
+      const cfg = mkCfg(0, 7, null);
+      const lead = [c('C', 7, 200)];
+      const best = c('J', 15, 201);
+      const third = c('S', 7, 202);
+      const h = [c('D', 7, 0), c('D', 7, 1), c('H', 7, 0), c('J', 16, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 0, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-7-0']);
+      expect(r.reason).toContain('同花色出小');
+    });
+
+    it('第四家盖不过队友大王：闲家取级牌分单张 ♥10', () => {
+      const cfg = mkCfg(0, 10, null);
+      const lead = [c('C', 10, 200)];
+      const best = c('J', 16, 201);
+      const third = c('S', 10, 202);
+      const h = [c('D', 10, 0), c('D', 10, 1), c('H', 10, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 0, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['H-10-0']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('无主牌时垫副单张：闲家 ap20 + 领出级牌 10 分 → full 拆 ♠K 对', () => {
+      const cfg = mkCfg(0, 10, null);
+      const lead = [c('C', 10, 200)];
+      const best = c('J', 15, 201);
+      const third = c('S', 10, 202);
+      const h = [c('S', 13, 0), c('S', 13, 1), c('S', 8, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 20, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['S-13-0']);
+    });
+
+    it('无主牌时垫副单张：闲家 ap10 + 领出级牌 10 分仍不跨档 → ♠8', () => {
+      const cfg = mkCfg(0, 10, null);
+      const lead = [c('C', 10, 200)];
+      const best = c('J', 15, 201);
+      const third = c('S', 10, 202);
+      const h = [c('S', 13, 0), c('S', 13, 1), c('S', 8, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 10, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['S-8-0']);
+    });
+
+    it('无主牌时垫副单张：庄家方只用 add，ap20 也不拆 ♠K 对', () => {
+      const cfg = mkCfg(1, 10, null);
+      const lead = [c('C', 10, 200)];
+      const best = c('J', 15, 201);
+      const third = c('S', 10, 202);
+      const h = [c('S', 13, 0), c('S', 13, 1), c('S', 8, 0)];
+      const r = aiFollowPlay(h, lead, null,
+        fourthCtx(cfg, lead, best, third, 20, { ntState: mockNT() }));
+      checkFollow(r.cards, h, lead, null, cfg);
+      expect(r.cards.map(x => x.id)).toEqual(['S-8-0']);
+    });
+  });
+});
+
+
+// ================================================================
+// 阶段C：拖拉机匹配、主牌多张剩余槽、非纯对第四家选对接入 add/full（2026-12-24）
+// ================================================================
+describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较', () => {
+  function mkCfg(
+    declarerIndex: number, level = 7, trumpSuit: Suit | null = Suit.Hearts,
+  ): TrumpDeclaration {
+    return { declarerIndex, trumpSuit, level };
+  }
+
+  function mockNT(): NTTrumpState {
+    return {
+      knownTrumpsPerPlayer: [[], [], [], []],
+      playersWithNoTrump: new Set(),
+      totalTrumps: 12,
+      opponentTrumpCount: 0,
+      remainingBigJokers: 2,
+      remainingSmallJokers: 2,
+      allUnseenJokersOnOurSide: false,
+      allUnseenBigJokersOnOurSide: false,
+      possibleTrumps: [null, {}, {}, {}, {}],
+      isFullyDetermined: false,
+      canFormPair: [false, false, false, false],
+      canHaveJoker: [false, false, false, false],
+      canHaveBigJoker: [false, false, false, false],
+      canHaveSmallJoker: [false, false, false, false],
+      minTrumpCounts: [0, 0, 0, 0],
+      maxTrumpCounts: [0, 0, 0, 0],
+    };
+  }
+
+  function multiCtx(
+    cfg: TrumpDeclaration,
+    myIndex: number,
+    leadCards: Card[],
+    bestCards: Card[],
+    bestIdx: number,
+    ap: number,
+    over: Partial<AIContext> = {},
+  ): AIContext {
+    return {
+      declarerIndex: cfg.declarerIndex, trumpSuit: cfg.trumpSuit, level: cfg.level, myIndex,
+      isDeclarer: myIndex === cfg.declarerIndex,
+      isDeclarerPartner: myIndex === (cfg.declarerIndex + 2) % 4,
+      isAttacker: myIndex % 2 !== cfg.declarerIndex % 2,
+      attackerPoints: ap, throwPenalties: [0, 0], handCounts: [20, 20, 20, 20],
+      trickHistory: [], reveals: [], playCount: 3, leadPlayerIndex: 0,
+      trickPlays: [{ cards: leadCards }, { cards: bestCards }],
+      bestSoFar: { cards: bestCards, playerIndex: bestIdx },
+      ntState: null, bottomCards: [], debug: false, ...over,
+    };
+  }
+
+  function ids(cards: Card[]): string[] {
+    return cards.map(x => x.id).sort();
+  }
+
+  describe('副牌拖拉机匹配：add 保结构 / full 取最多分段', () => {
+    // 领出 ♣2♣2♣3♣3；手牌短拖 ♣5-6（10 分）与长拖 ♣9-10-J-Q（10 对 20 分）。
+    // add 取短拖（保结构）5 分对 10 分；full 取含 10 对的长拖段 20 分。
+    const cfgAtk = mkCfg(0, 7);
+    const cfgDec = mkCfg(1, 7);
+    const lead = [c('C', 2, 200), c('C', 2, 201), c('C', 3, 202), c('C', 3, 203)];
+    const best = [c('C', 4, 204), c('C', 4, 205), c('C', 6, 206), c('C', 6, 207)];
+    const bestK = [c('C', 4, 204), c('C', 4, 205), c('C', 13, 206), c('C', 13, 207)];
+    const hand = [
+      c('C', 5, 0), c('C', 5, 1), c('C', 6, 2), c('C', 6, 3),
+      c('C', 9, 4), c('C', 9, 5), c('C', 10, 6), c('C', 10, 7),
+      c('C', 11, 8), c('C', 11, 9), c('C', 12, 10), c('C', 12, 11),
+    ];
+
+    it('第四家闲家 ap25：full 取 ♣9♣10 段跨 40', () => {
+      const r = aiFollowPlay(hand, lead, 'C',
+        multiCtx(cfgAtk, 3, lead, best, 1, 25));
+      checkFollow(r.cards, hand, lead, 'C', cfgAtk);
+      expect(ids(r.cards)).toEqual(['C-10-6', 'C-9-4', 'C-9-5', 'C-10-7'].sort());
+      expect(r.reason).toContain('加分');
+    });
+
+    it('第四家闲家 ap30：full 不跨档 → 保持 add 短拖 ♣5♣6', () => {
+      const r = aiFollowPlay(hand, lead, 'C',
+        multiCtx(cfgAtk, 3, lead, best, 1, 30));
+      checkFollow(r.cards, hand, lead, 'C', cfgAtk);
+      expect(ids(r.cards)).toEqual(['C-5-0', 'C-5-1', 'C-6-2', 'C-6-3']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('庄家方只用 add：ap25 也不取 full 长拖段', () => {
+      const r = aiFollowPlay(hand, lead, 'C',
+        multiCtx(cfgDec, 3, lead, best, 1, 25));
+      checkFollow(r.cards, hand, lead, 'C', cfgDec);
+      expect(ids(r.cards)).toEqual(['C-5-0', 'C-5-1', 'C-6-2', 'C-6-3']);
+    });
+
+    it('本墩可见 ♣K 对 20 分计入跨档：ap25 与无可见分对照', () => {
+      const noVis = aiFollowPlay(hand, lead, 'C',
+        multiCtx(cfgAtk, 3, lead, best, 1, 25));
+      expect(ids(noVis.cards)).toEqual(['C-10-6', 'C-9-4', 'C-9-5', 'C-10-7'].sort());
+
+      const withVis = aiFollowPlay(hand, lead, 'C',
+        multiCtx(cfgAtk, 3, lead, bestK, 1, 25));
+      checkFollow(withVis.cards, hand, lead, 'C', cfgAtk);
+      expect(ids(withVis.cards)).toEqual(['C-5-0', 'C-5-1', 'C-6-2', 'C-6-3']);
+    });
+  });
+
+  describe('主牌拖拉机匹配：加分按实际台阶比较', () => {
+    it('第四家闲家 ap25：匹配含 10 对的 ♥9♥10 段', () => {
+      const cfg = mkCfg(0, 7);
+      const lead = [c('H', 2, 200), c('H', 2, 201), c('H', 3, 202), c('H', 3, 203)];
+      const best = [c('H', 4, 204), c('H', 4, 205), c('H', 6, 206), c('H', 6, 207)];
+      const hand = [
+        c('H', 5, 0), c('H', 5, 1), c('H', 6, 2), c('H', 6, 3),
+        c('H', 8, 4), c('H', 8, 5), c('H', 9, 6), c('H', 9, 7),
+        c('H', 10, 8), c('H', 10, 9), c('H', 11, 10), c('H', 11, 11),
+      ];
+      const r = aiFollowPlay(hand, lead, null,
+        multiCtx(cfg, 3, lead, best, 1, 25));
+      checkFollow(r.cards, hand, lead, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-8', 'H-10-9', 'H-9-6', 'H-9-7']);
+      expect(r.reason).toContain('加分');
+    });
+  });
+
+  describe('主牌甩牌纯单张（matchTrumpPattern / followTrumpThrow）', () => {
+    // 手牌含 ♥10 对嵌在 ♥10-♥J 拖拉机内 + ♥8 单张。add 规划器因保结构在
+    // 分不够时先取 ♥8 + 破对 1 张 ♥10（10 分）；full 先取 ♥10 对（20 分）。
+    const hand = [
+      c('H', 10, 0), c('H', 10, 1), c('H', 11, 2), c('H', 11, 3), c('H', 8, 4),
+    ];
+    const lead0 = [c('H', 3, 200), c('H', 4, 202)];
+    const best0 = [c('H', 6, 201), c('H', 9, 203)];
+    const lead5 = [c('H', 5, 200), c('H', 6, 202)]; // 本墩可见 5 分
+    const best5 = [c('H', 7, 201), c('H', 9, 203)];
+
+    it('第三家闲家 ap25：full 拆拖拉机取 ♥10 对跨 40', () => {
+      const cfg = mkCfg(1, 7);
+      const r = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 2, lead0, best0, 0, 25));
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-10-1']);
+    });
+
+    it('第三家闲家 ap30：full 不跨档 → 保持 add（♥10 + ♥8）', () => {
+      const cfg = mkCfg(1, 7);
+      const r = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 2, lead0, best0, 0, 30));
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+
+    it('第四家闲家 ap25：full 取 ♥10 对跨 40', () => {
+      const cfg = mkCfg(0, 7);
+      const r = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 3, lead0, best0, 1, 25));
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-10-1']);
+    });
+
+    it('第四家闲家 ap30：full 不跨档 → 保持 add', () => {
+      const cfg = mkCfg(0, 7);
+      const r = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 3, lead0, best0, 1, 30));
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+
+    it('第四家闲家 ap25 + 领出 ♥5 可见 5 分 → full 不跨档，保持 add', () => {
+      const cfg = mkCfg(0, 7);
+      const noVis = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 3, lead0, best0, 1, 25));
+      expect(ids(noVis.cards)).toEqual(['H-10-0', 'H-10-1']);
+
+      const withVis = aiFollowPlay(hand, lead5, null,
+        multiCtx(cfg, 3, lead5, best5, 1, 25));
+      checkFollow(withVis.cards, hand, lead5, null, cfg);
+      expect(ids(withVis.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+
+    it('第四家庄家方只用 add：ap25 也不取 full', () => {
+      const cfg = mkCfg(1, 7);
+      const r = aiFollowPlay(hand, lead0, null,
+        multiCtx(cfg, 3, lead0, best0, 1, 25));
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+
+    it('followTrumpThrow 第三家闲家 ap25：full 取 ♥10 对', () => {
+      const cfg = mkCfg(1, 7);
+      const ctx = multiCtx(cfg, 2, lead0, best0, 0, 25);
+      const r = followTrumpThrow(hand, lead0, 2, classify(lead0, cfg), ctx, 'third', true);
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-10-1']);
+    });
+
+    it('followTrumpThrow 第四家闲家 ap30：full 不跨档 → add', () => {
+      const cfg = mkCfg(0, 7);
+      const ctx = multiCtx(cfg, 3, lead0, best0, 1, 30);
+      const r = followTrumpThrow(hand, lead0, 2, classify(lead0, cfg), ctx, 'fourth', true);
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+
+    it('followTrumpThrow 第四家庄家方 ap25：只用 add', () => {
+      const cfg = mkCfg(1, 7);
+      const ctx = multiCtx(cfg, 3, lead0, best0, 1, 25);
+      const r = followTrumpThrow(hand, lead0, 2, classify(lead0, cfg), ctx, 'fourth', true);
+      checkFollow(r.cards, hand, lead0, null, cfg);
+      expect(ids(r.cards)).toEqual(['H-10-0', 'H-8-4'].sort());
+    });
+  });
+
+  describe('第四家队友大、非纯对领出：手工分对排序并入 pickTrumpAddPairs', () => {
+    it('庄家方加分：独立对中优先 ♠10 分对，再补最小非分单张', () => {
+      const cfg = mkCfg(1, 2, Suit.Spades);
+      const lead = [c('S', 3, 200), c('S', 3, 201), c('S', 5, 202)];
+      const partner = [c('S', 4, 300), c('S', 4, 301), c('S', 6, 302)];
+      const hand = [
+        c('S', 8, 0), c('S', 8, 1), c('S', 10, 2), c('S', 10, 3),
+        c('S', 7, 4), c('S', 9, 5),
+      ];
+      const r = aiFollowPlay(hand, lead, null,
+        multiCtx(cfg, 3, lead, partner, 1, 30));
+      checkFollow(r.cards, hand, lead, null, cfg);
+      expect(ids(r.cards)).toEqual(['S-10-2', 'S-10-3', 'S-7-4'].sort());
+      expect(r.reason).toContain('加分');
+      expect(r.reason).not.toContain('全力加分');
+    });
+
+    it('闲家 ap25：full 跨档取 ♠10 对，add 保结构基础候选仍一致', () => {
+      const cfg = mkCfg(0, 2, Suit.Spades);
+      const lead = [c('S', 3, 200), c('S', 3, 201), c('S', 5, 202)];
+      const partner = [c('S', 4, 300), c('S', 4, 301), c('S', 6, 302)];
+      const hand = [
+        c('S', 8, 0), c('S', 8, 1), c('S', 10, 2), c('S', 10, 3),
+        c('S', 7, 4), c('S', 9, 5),
+      ];
+      const r = aiFollowPlay(hand, lead, null,
+        multiCtx(cfg, 3, lead, partner, 1, 25));
+      checkFollow(r.cards, hand, lead, null, cfg);
+      expect(ids(r.cards)).toEqual(['S-10-2', 'S-10-3', 'S-7-4'].sort());
+    });
+  });
+
+  describe('无主多张对子/无对子剩余槽', () => {
+    const cfgNT = mkCfg(0, 10, null);
+
+    it('NT 多张对子剩余槽：加分时按 add/full 规划器选级牌单张', () => {
+      const lead = [c('S', 10, 200), c('S', 10, 201), c('D', 10, 202)];
+      const hand = [
+        c('C', 10, 0), c('C', 10, 1),
+        c('H', 10, 2), c('H', 10, 3),
+        c('D', 10, 4),
+        c('J', 15, 5), c('J', 16, 6),
+      ];
+      const ctx = multiCtx(cfgNT, 3, lead, lead, 1, 20, { ntState: mockNT() });
+      const r = aiFollowPlay(hand, lead, null, ctx);
+      checkFollow(r.cards, hand, lead, null, cfgNT);
+      expect(ids(r.cards)).toEqual(['C-10-0', 'C-10-1', 'D-10-4']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('NT 多张对子剩余槽：庄家方只用 add，输出保持合法', () => {
+      const cfgDecNT = mkCfg(1, 10, null);
+      const lead = [c('S', 10, 200), c('S', 10, 201), c('D', 10, 202)];
+      const hand = [
+        c('C', 10, 0), c('C', 10, 1),
+        c('H', 10, 2), c('H', 10, 3),
+        c('D', 10, 4),
+        c('J', 15, 5), c('J', 16, 6),
+      ];
+      const ctx = multiCtx(cfgDecNT, 3, lead, lead, 1, 20, { ntState: mockNT() });
+      const r = aiFollowPlay(hand, lead, null, ctx);
+      checkFollow(r.cards, hand, lead, null, cfgDecNT);
+      expect(ids(r.cards)).toEqual(['C-10-0', 'C-10-1', 'D-10-4']);
+    });
+
+    it('NT 无对子多张：加分选级牌单张（add/full 候选比较）', () => {
+      const lead = [c('S', 10, 200), c('D', 10, 202)];
+      const hand = [c('C', 10, 0), c('H', 10, 1), c('J', 15, 2), c('J', 16, 3)];
+      const ctx = multiCtx(cfgNT, 3, lead, lead, 1, 25, { ntState: mockNT() });
+      const r = aiFollowPlay(hand, lead, null, ctx);
+      checkFollow(r.cards, hand, lead, null, cfgNT);
+      expect(ids(r.cards)).toEqual(['C-10-0', 'H-10-1']);
+      expect(r.reason).toContain('加分');
+    });
+
+    it('NT 无对子多张：庄家方只用 add', () => {
+      const cfgDecNT = mkCfg(1, 10, null);
+      const lead = [c('S', 10, 200), c('D', 10, 202)];
+      const hand = [c('C', 10, 0), c('H', 10, 1), c('J', 15, 2), c('J', 16, 3)];
+      const ctx = multiCtx(cfgDecNT, 3, lead, lead, 1, 25, { ntState: mockNT() });
+      const r = aiFollowPlay(hand, lead, null, ctx);
+      checkFollow(r.cards, hand, lead, null, cfgDecNT);
+      expect(ids(r.cards)).toEqual(['C-10-0', 'H-10-1']);
+    });
+  });
+
+  describe('阶段C补遗：无拖拉机对子槽与拖拉机剩余槽 add/full', () => {
+    describe('无拖拉机、手里有对子时的对子槽', () => {
+      // 领出 ♣2♣2♣3♣3 拖拉机；手里没有拖拉机，只有三对：♣10 分对 + ♣8/♣4 非分对。
+      // 对子槽按 add/full 候选选，分对优先；旧路径 pairKillSort 会先拿非分对。
+      const cfgAtk = mkCfg(0, 7);
+      const cfgDec = mkCfg(1, 7);
+      const lead = [c('C', 2, 500), c('C', 2, 501), c('C', 3, 502), c('C', 3, 503)];
+      const best = [c('C', 9, 504), c('C', 9, 505), c('C', 6, 506), c('C', 6, 507)];
+      const hand = [
+        c('C', 10, 0), c('C', 10, 1),
+        c('C', 8, 2), c('C', 8, 3),
+        c('C', 4, 4), c('C', 4, 5),
+      ];
+
+      it('副牌第四家闲家：对子槽按加分顺序取 ♣10 对 + 最小对', () => {
+        const r = aiFollowPlay(hand, lead, 'C',
+          multiCtx(cfgAtk, 3, lead, best, 1, 20));
+        checkFollow(r.cards, hand, lead, 'C', cfgAtk);
+        expect(ids(r.cards)).toEqual(ids([
+          c('C', 10, 0), c('C', 10, 1), c('C', 4, 4), c('C', 4, 5),
+        ]));
+      });
+
+      it('副牌第四家庄家方：同样走对子槽 add 候选，不额外取 full', () => {
+        const r = aiFollowPlay(hand, lead, 'C',
+          multiCtx(cfgDec, 3, lead, best, 1, 20));
+        checkFollow(r.cards, hand, lead, 'C', cfgDec);
+        expect(ids(r.cards)).toEqual(ids([
+          c('C', 10, 0), c('C', 10, 1), c('C', 4, 4), c('C', 4, 5),
+        ]));
+      });
+
+      it('主牌第四家闲家：对子槽按加分顺序取 ♥10 对 + 最小对', () => {
+        const cfgT = mkCfg(0, 7, Suit.Hearts);
+        const leadT = [c('H', 2, 520), c('H', 2, 521), c('H', 3, 522), c('H', 3, 523)];
+        const bestT = [c('H', 9, 524), c('H', 9, 525), c('H', 8, 526), c('H', 8, 527)];
+        const handT = [
+          c('H', 10, 10), c('H', 10, 11),
+          c('H', 6, 12), c('H', 6, 13),
+          c('H', 4, 14), c('H', 4, 15),
+        ];
+        const r = aiFollowPlay(handT, leadT, null,
+          multiCtx(cfgT, 3, leadT, bestT, 1, 20));
+        checkFollow(r.cards, handT, leadT, null, cfgT);
+        expect(ids(r.cards)).toEqual(ids([
+          c('H', 10, 10), c('H', 10, 11), c('H', 4, 14), c('H', 4, 15),
+        ]));
+      });
+    });
+
+    describe('tryMatchTractorSlots 剩余槽：add/full 规划器与必要对子槽', () => {
+      // 领出 ♣2♣2♣3♣3 + ♣8（含拖拉机甩牌）；手里 ♣4-♣5 拖拉机匹配，
+      // 剩余单张槽里 ♣10 对嵌在剩余牌中、另有 ♣6 单张。
+      // add 保留对子取 ♣6；full 拆 ♣10 对取一张，跨 40 台阶时采用 full。
+      const cfgAtk = mkCfg(0, 7);
+      const cfgDec = mkCfg(1, 7);
+      const lead = [c('C', 2, 620), c('C', 2, 621), c('C', 3, 622), c('C', 3, 623), c('C', 8, 624)];
+      const best = [c('C', 9, 625), c('C', 9, 626), c('C', 8, 627), c('C', 8, 628), c('C', 6, 629)];
+      const hand = [
+        c('C', 4, 0), c('C', 4, 1),
+        c('C', 5, 2), c('C', 5, 3),
+        c('C', 10, 4), c('C', 10, 5),
+        c('C', 6, 6),
+      ];
+      const addPlay = ids([...hand.slice(0, 4), c('C', 6, 6)]);
+
+      it('副牌第四家闲家 ap25：full 拆剩余 ♣10 对取一张跨档', () => {
+        const r = aiFollowPlay(hand, lead, 'C',
+          multiCtx(cfgAtk, 3, lead, best, 1, 25));
+        checkFollow(r.cards, hand, lead, 'C', cfgAtk);
+        expect(ids(r.cards)).toEqual(ids([...hand.slice(0, 4), c('C', 10, 4)]));
+        expect(r.reason).toContain('加分');
+      });
+
+      it('副牌第四家闲家 ap30：full 不跨档 → 保持 add（取 ♣6 单张）', () => {
+        const r = aiFollowPlay(hand, lead, 'C',
+          multiCtx(cfgAtk, 3, lead, best, 1, 30));
+        checkFollow(r.cards, hand, lead, 'C', cfgAtk);
+        expect(ids(r.cards)).toEqual(addPlay);
+        expect(r.reason).toContain('加分');
+      });
+
+      it('副牌第四家庄家方 ap25：只用 add，不拆剩余对子', () => {
+        const r = aiFollowPlay(hand, lead, 'C',
+          multiCtx(cfgDec, 3, lead, best, 1, 25));
+        checkFollow(r.cards, hand, lead, 'C', cfgDec);
+        expect(ids(r.cards)).toEqual(addPlay);
+      });
+
+      // 领出含一个独立对子槽：♣2♣2♣3♣3 拖拉机 + ♣9 对；手里 ♣4-♣5 拖拉机 +
+      // ♣8 对（非分）与 ♣10 对（分对）。必要对子槽优先取分对。
+      it('剩余对子槽：add/full 都优先取含分对（♣10 对）', () => {
+        const leadP = [
+          c('C', 2, 640), c('C', 2, 641), c('C', 3, 642), c('C', 3, 643),
+          c('C', 9, 644), c('C', 9, 645),
+        ];
+        const bestP = [
+          c('C', 6, 646), c('C', 6, 647), c('C', 8, 648), c('C', 8, 649),
+          c('C', 9, 650), c('C', 9, 651),
+        ];
+        const handP = [
+          c('C', 4, 30), c('C', 4, 31), c('C', 5, 32), c('C', 5, 33),
+          c('C', 8, 34), c('C', 8, 35), c('C', 10, 36), c('C', 10, 37),
+        ];
+        const r = aiFollowPlay(handP, leadP, 'C',
+          multiCtx(cfgAtk, 3, leadP, bestP, 1, 20));
+        checkFollow(r.cards, handP, leadP, 'C', cfgAtk);
+        expect(ids(r.cards)).toEqual(ids([
+          c('C', 4, 30), c('C', 4, 31), c('C', 5, 32), c('C', 5, 33),
+          c('C', 10, 36), c('C', 10, 37),
+        ]));
+      });
+
+      // 主牌同名场景：领出 ♥2♥2♥3♥3 + ♥8，手里 ♥4-♥5 拖拉机 + ♥10 对 + ♥6。
+      const leadT = [c('H', 2, 660), c('H', 2, 661), c('H', 3, 662), c('H', 3, 663), c('H', 8, 664)];
+      const bestT = [c('H', 9, 665), c('H', 9, 666), c('H', 6, 667), c('H', 6, 668), c('H', 4, 669)];
+      const handT = [
+        c('H', 4, 10), c('H', 4, 11),
+        c('H', 5, 12), c('H', 5, 13),
+        c('H', 10, 14), c('H', 10, 15),
+        c('H', 6, 16),
+      ];
+      const addT = ids([...handT.slice(0, 4), c('H', 6, 16)]);
+
+      it('主牌第四家闲家 ap25：full 拆剩余 ♥10 对取一张跨档', () => {
+        const cfgT = mkCfg(0, 7, Suit.Hearts);
+        const r = aiFollowPlay(handT, leadT, null,
+          multiCtx(cfgT, 3, leadT, bestT, 1, 25));
+        checkFollow(r.cards, handT, leadT, null, cfgT);
+        expect(ids(r.cards)).toEqual(ids([...handT.slice(0, 4), c('H', 10, 14)]));
+        expect(r.reason).toContain('加分');
+      });
+
+      it('主牌第四家闲家 ap30：full 不跨档 → 保持 add', () => {
+        const cfgT = mkCfg(0, 7, Suit.Hearts);
+        const r = aiFollowPlay(handT, leadT, null,
+          multiCtx(cfgT, 3, leadT, bestT, 1, 30));
+        checkFollow(r.cards, handT, leadT, null, cfgT);
+        expect(ids(r.cards)).toEqual(addT);
+      });
+
+      it('主牌第四家庄家方 ap25：只用 add', () => {
+        const cfgT = mkCfg(1, 7, Suit.Hearts);
+        const r = aiFollowPlay(handT, leadT, null,
+          multiCtx(cfgT, 3, leadT, bestT, 1, 25));
+        checkFollow(r.cards, handT, leadT, null, cfgT);
+        expect(ids(r.cards)).toEqual(addT);
+      });
+    });
+  });
+
+  describe('第四家单张主牌加分：副牌级牌分单张（常主 10/K）提前', () => {
+    function fourthTrumpCtx(cfg: TrumpDeclaration): AIContext {
+      const lead = [c('S', 2, 700)];
+      const teammateBest = [c('J', 16, 701)];
+      return {
+        declarerIndex: cfg.declarerIndex, trumpSuit: cfg.trumpSuit, level: cfg.level,
+        myIndex: 3, isDeclarer: false, isDeclarerPartner: false,
+        isAttacker: true, attackerPoints: 0,
+        throwPenalties: [0, 0], handCounts: [8, 8, 8, 8],
+        trickHistory: [], reveals: [],
+        playCount: 3, leadPlayerIndex: 0,
+        trickPlays: [
+          { cards: lead },
+          { cards: teammateBest },
+          { cards: [c('S', 4, 702)] },
+        ],
+        bestSoFar: { cards: teammateBest, playerIndex: 1 },
+        ntState: null, bottomCards: [], debug: false,
+      };
+    }
+    const cfgK: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 13 };
+    const cfg10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 10 };
+    const cfg5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 5 };
+
+    it('级 K：0 分低主与副牌级牌 K 单张 → 出常主 K 加 10 分', () => {
+      const lead = [c('S', 2, 700)];
+      const hand = [c('S', 3, 10), c('H', 13, 11)];
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
+      checkFollow(r.cards, hand, lead, 'S', cfgK);
+      expect(r.cards[0].id).toBe(c('H', 13, 11).id);
+    });
+
+    it('级 10：0 分低主与副牌级牌 10 单张 → 出常主 10 加 10 分', () => {
+      const lead = [c('S', 2, 700)];
+      const hand = [c('S', 3, 10), c('H', 10, 11)];
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfg10));
+      checkFollow(r.cards, hand, lead, 'S', cfg10);
+      expect(r.cards[0].id).toBe(c('H', 10, 11).id);
+    });
+
+    it('级 5：副牌级牌 5 仍后置，出 0 分低主', () => {
+      const lead = [c('S', 2, 700)];
+      const hand = [c('S', 3, 10), c('H', 5, 11)];
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfg5));
+      checkFollow(r.cards, hand, lead, 'S', cfg5);
+      expect(r.cards[0].id).toBe(c('S', 3, 10).id);
+    });
+
+    it('级 K：主牌级牌 K 单张仍后置，出 0 分低主', () => {
+      const lead = [c('S', 2, 700)];
+      const hand = [c('S', 3, 10), c('S', 13, 11)];
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
+      checkFollow(r.cards, hand, lead, 'S', cfgK);
+      expect(r.cards[0].id).toBe(c('S', 3, 10).id);
+    });
+
+    it('级 K：副牌级牌 K 为对子时不拆对，出 0 分低主', () => {
+      const lead = [c('S', 2, 700)];
+      const hand = [c('S', 3, 10), c('H', 13, 11), c('H', 13, 12)];
+      const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
+      checkFollow(r.cards, hand, lead, 'S', cfgK);
+      expect(r.cards[0].id).toBe(c('S', 3, 10).id);
+    });
   });
 });

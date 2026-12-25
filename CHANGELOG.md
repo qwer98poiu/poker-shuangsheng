@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-25 22:24
+
+### 补齐加分选牌的 add/full 比较并优先第四家常主分单张（级 10/K）
+
+**问题**：`ai-latest` 仍有多处加分选牌入口只生成单一 add 候选、没有 full 候选比较，覆盖 0a/0b 安全领出跟牌、队友顶张兜底、第二家垫牌、单张加分、对子与拖拉机槽及其剩余槽、无主多张对子与第四家非纯对选对等路径；第四家跟单张主牌、队友已大、盖不过当前最大时，add 候选还会把副牌级牌分单张（常主，级 10/K）后置到 P10，让 0 分低主占用加分位置。
+
+**修复**：除第三家副牌顶张单张外，所有需要选牌的加分路径按第三章规则生成 add/full 候选，把本墩可见分和本次已固定的牌计入本队 40 分台阶，仅闲家且 full 严格跨档时采用 full（full 可拆对/拆拖拉机取分，add 优先保结构，庄家方只用 add）；第三家顶张副牌单张保持只走 add、不拆对。第四家单张主牌盖不过且 add/full 选出 0 分牌时，级 10/K 优先出不成对的副牌级牌分单张，级 5 与主牌级牌仍后置、常主对子不拆。同步更新 STRATEGY.md、README 中英「现行刻度」说明（`ai-latest` 维持待重测）与策略指纹（三项数值不变）。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x00000000ab700003`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为全部跟牌决策（`follow`）；`--probe-check 600` 假阴性 0、影子校验一致；实际发牌 50025 副，probe 正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 受影响发牌 20125（40.23%）：A/B/平 = 1977/1523/16625，p̂=0.5113，**序贯判定显著（zc=2.788，K=26，decisionLower=0.5015）**，单侧 99% 下界（名义）0.5031。
+- 受影响发牌得分差均值 +0.1653（单侧名义 99% 下界 +0.1244，显著）。
+- 全场景同口径：A/B/平 = 1977/1523/46525，p̂=0.5045，单侧 99% 下界（名义）0.4993；序贯判定（zc=2.788，K=26，decisionLower=0.4983）。
+- 受影响三元组 38002 个：A/B/平 = 2305/1780/33917，胜率 0.5069。
+- 受影响三元组均值：净升级 +0.0144、得分差 +0.5252。
+
+**新增 82 项测试、修改 3 项测试**（ai-follow.test.ts：新增 69 项；ai-flush-detector.test.ts：新增 4 项；ai-position-policy.test.ts：新增 9 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1464 项 + arena 398 项 + CLI 87 项 + client 256 项 = 2496 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/helpers.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/__tests__/ai-position-policy.test.ts`、`packages/ai/src/__tests__/ai-flush-detector.test.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`README.md`
+
 ## 2026-12-23 00:15
 
 ### 全力加分（full）改为三档选牌并后置等级分牌

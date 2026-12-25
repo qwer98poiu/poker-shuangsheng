@@ -389,15 +389,18 @@ export function setAddWholeSuitDumpEnabled(enabled: boolean): void {
  * - 有非主分牌 → 加分：只在副牌里选；副牌不够领出张数时才动主牌；
  * - 无非主分牌（只有主牌）→ **不加分**，按 avoid 垫非分牌。
  * 返回值 `added` 供理由串使用；"不得盖过队友"由调用方的 `avoidBeatingTeammate` 兜底。
+ * 加分时按 add/full 候选比较（full 跨 40 分台阶才采用）。
  */
 export function pickFlushFollowCards(
-  hand: Card[], need: number, ctx: AIContext, wantAdd: boolean, visiblePoints = 0,
+  hand: Card[], need: number, ctx: AIContext, leadCombo: ComboClass,
+  wantAdd: boolean, visiblePoints = 0,
 ): { cards: Card[]; added: boolean } {
   const nonTrump = hand.filter(c => !isTrump(c, ctx));
   const hasOffSuitPoints = nonTrump.some(c => isPointRank(c.rank));
   if (wantAdd && hasOffSuitPoints) {
     const pool = nonTrump.length >= need ? nonTrump : hand;
-    return { cards: selectFillers(pool, need, ctx, 'add', { hand }), added: true };
+    const picked = selectAddOrFullFillers(pool, need, ctx, leadCombo, { hand, visiblePoints });
+    return { cards: picked.cards, added: true };
   }
   return {
     cards: selectFillers(hand, need, ctx, 'avoid', { visiblePoints }),

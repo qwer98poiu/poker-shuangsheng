@@ -6,7 +6,7 @@ import type { Card, CardSuit, TrumpDeclaration } from '../types.js';
 import type { AIContext } from '../ai-latest/types.js';
 import {
   sortDiscards, pickDiscards, selectFillers, selectAddOrFullFillers, pickAddOrFullDiscards,
-  pickAddOrFullPairs,
+  pickAddOrFullPairs, pickFlushFollowCards,
   fullAddCrossesTier, hasStrongFollowUp, visibleTrickPoints, secondShouldAvoid, defense80,
   leadHasPoints, pickTrumpByTier, pickNoSeizeDiscards,
 } from '../ai-latest/position-policy.js';
@@ -728,6 +728,85 @@ describe('discardNonTrump / padWithDiscards（垫牌 add/full 候选按 40 台�
     const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20, myIndex: 2, playCount: 2, bestSoFar: null });
     expect(padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'third', lead3).cards.map(x => x.id))
       .toEqual(['S-10-0', 'D-5-3']);
+  });
+
+  it('padWithDiscards：第二家队友大走 add/full，固定主牌 10 分计入跨档 → full 拆 ♣10', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const leadTrumpPair = classify([c('S', 3, 200), c('S', 3, 201)], cfg2);
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 20, myIndex: 1, playCount: 1, bestSoFar: null });
+    const r = padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'second', leadTrumpPair);
+    expect(r.cards.map(x => x.id)).toEqual(['S-10-0', 'C-10-1']);
+    expect(r.reason).toContain('加分');
+  });
+
+  it('padWithDiscards：第二家近台阶但 full 不跨档（ap30+固定10=40）保持 add', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const leadTrumpPair = classify([c('S', 3, 200), c('S', 3, 201)], cfg2);
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30, myIndex: 1, playCount: 1, bestSoFar: null });
+    expect(padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'second', leadTrumpPair).cards.map(x => x.id))
+      .toEqual(['S-10-0', 'D-5-3']);
+  });
+
+  it('padWithDiscards：第二家庄家方只取 add，不选 full 拆对', () => {
+    const hand = [c('S', 10, 0), c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 3, 4)];
+    const leadTrumpPair = classify([c('S', 3, 200), c('S', 3, 201)], cfg2);
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 20, myIndex: 1, playCount: 1, bestSoFar: null });
+    expect(padWithDiscards(hand, [c('S', 10, 0)], 2, ctx, true, 'second', leadTrumpPair).cards.map(x => x.id))
+      .toEqual(['S-10-0', 'D-5-3']);
+  });
+});
+
+describe('pickFlushFollowCards（0a/0b 安全领出加分按 add/full 候选比较）', () => {
+  const leadPair = classify([c('H', 3, 200), c('H', 3, 201)], cfg2);
+  const lead10 = classify([c('H', 10, 200)], cfg2);
+  // 非主仅 ♣5（不够 need=2）→ 池含主牌：add = ♣5+♠10（15），full = ♠10+♠K（20）。
+  const hand = [c('C', 5, 1), c('S', 10, 2), c('S', 13, 3), c('S', 3, 4)];
+
+  it('远离台阶但 full 实际跨 40 → 取 full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 22 });
+    const r = pickFlushFollowCards(hand, 2, ctx, leadPair, true, 0);
+    expect(r.added).toBe(true);
+    expect(r.cards.map(x => x.id)).toEqual(['S-10-2', 'S-13-3']);
+  });
+
+  it('近台阶但 full 不跨档（ap30）→ 保持 add', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 30 });
+    const r = pickFlushFollowCards(hand, 2, ctx, leadPair, true, 0);
+    expect(r.added).toBe(true);
+    expect(r.cards.map(x => x.id)).toEqual(['C-5-1', 'S-10-2']);
+  });
+
+  it('庄家方只取 add，不比较 full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: false, attackerPoints: 22 });
+    const r = pickFlushFollowCards(hand, 2, ctx, leadPair, true, 0);
+    expect(r.cards.map(x => x.id)).toEqual(['C-5-1', 'S-10-2']);
+  });
+
+  it('本墩可见分计入跨档：ap14 无可见分保持 add，可见 10 分 → full', () => {
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 14 });
+    expect(pickFlushFollowCards(hand, 2, ctx, leadPair, true, 0).cards.map(x => x.id))
+      .toEqual(['C-5-1', 'S-10-2']);
+    expect(pickFlushFollowCards(hand, 2, ctx, lead10, true, 10).cards.map(x => x.id))
+      .toEqual(['S-10-2', 'S-13-3']);
+  });
+
+  it('池限制保留：非主够 need 时 full 也不选主牌', () => {
+    const pooled = [c('C', 5, 1), c('D', 3, 2), c('S', 10, 3), c('S', 13, 4)];
+    const ctx = ctxOf(cfg2, { isAttacker: true, attackerPoints: 22 });
+    expect(pickFlushFollowCards(pooled, 2, ctx, leadPair, true, 0).cards.map(x => x.id))
+      .toEqual(['C-5-1', 'D-3-2']);
+  });
+
+  it('NT 记牌器安全：full 为凑分拆 5 对也不取主级牌 ♠2', () => {
+    const ntCfg: TrumpDeclaration = { declarerIndex: 0, trumpSuit: null, level: 2 };
+    const ntLead = classify([c('H', 3, 200)], ntCfg);
+    const ntHand = [
+      c('C', 10, 1), c('C', 10, 2), c('D', 5, 3), c('D', 5, 4), c('D', 3, 5), c('S', 2, 6),
+    ];
+    const ctx = ctxOf(ntCfg, { isAttacker: true, attackerPoints: 17 });
+    const r = pickFlushFollowCards(ntHand, 3, ctx, ntLead, true, 0);
+    expect(r.cards.map(x => x.id)).toEqual(['C-10-1', 'C-10-2', 'D-5-3']);
+    expect(r.cards.some(x => x.id === 'S-2-6')).toBe(false);
   });
 });
 

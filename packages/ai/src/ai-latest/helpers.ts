@@ -9,7 +9,7 @@ import { isTrump, getEffectiveRank, playOf } from '../model.js';
 import { findAllPairs, detectTractors, classify } from '../pattern/index.js';
 import { extractComponents, matchPattern } from '../comparing/index.js';
 import type { AIContext } from './types.js';
-import { isBigOffSuitCard, discardSort, pairSortAsc, isTeammateWinning } from './utils.js';
+import { isBigOffSuitCard, pairSortAsc, isTeammateWinning } from './utils.js';
 import { detectTeammateSafeLead } from './flush-detector.js';
 import { canPlayerTrumpThrow } from './nt-tracking.js';
 import {
@@ -17,6 +17,7 @@ import {
   shouldBreakPairForPoints, pickDiscards, type DiscardMode,
 } from './position-policy.js';
 import { pickAddTractor } from './add-planner.js';
+import { pointOrder } from './add-score.js';
 import { selectAvoid } from './avoid-ladder.js';
 import { annotateReason } from './reason.js';
 import { isThirdPairAddLead } from './third-pair-add.js';
@@ -367,19 +368,17 @@ export function padWithDiscards(
     || (position === 'third' && !tmWin)) && !attackerNearThreshold(ctx);
   const need = Math.max(0, leadLen - myTrump.length);
   // 队友大时按加分顺序送分；其余情况按第二家第 5 条 avoid 梯子整对消费，不拆对。
-  // 第三/四家走新规划器（padMode：第三/四家加分垫牌用 NT 风格）；第二家保持旧行为。
+  // 加分时第二/三/四家统一走 add/full 候选比较（padMode：第三/四家加分垫牌用 NT 风格）。
   // “已证明不可盖”只增加第三家的加分判定，不收紧这里的既有加分：队友大仍按加分垫牌。
   const addPts = !shouldAvoid && tmWin;
   const visiblePoints = visibleTrickPoints(ctx, leadCombo.cards);
   const fillers = addPts
-    ? ((position === 'third' || position === 'fourth')
-        ? selectAddOrFullFillers(nonTrump, need, ctx, leadCombo, {
-            hand,
-            padMode: true,
-            visiblePoints,
-            fixedCards: myTrump.slice(0, leadLen),
-          }).cards
-        : nonTrump.sort(discardSort(true, ctx)).slice(0, need))
+    ? selectAddOrFullFillers(nonTrump, need, ctx, leadCombo, {
+        hand,
+        padMode: true,
+        visiblePoints,
+        fixedCards: myTrump.slice(0, leadLen),
+      }).cards
     : pickDiscards(nonTrump, need, ctx, 'avoid', {
       visiblePoints,
     });
@@ -792,6 +791,59 @@ export function attackerScoreAfterTrick(
 
 // ---- Tractor matching ----
 
+/**
+ * 拖拉机匹配后的剩余槽：按 add/full 规划器生成候选。
+ * 先按领出要求补足必要的对子槽（多余对子可拆），其余用对应规划器选牌。
+ */
+function pickTractorRemainderAddOrFull(
+  leadCombo: ComboClass,
+  remaining: Card[],
+  pickedLength: number,
+  leadLen: number,
+  ctx: AIContext,
+  mode: 'add' | 'full',
+  hand?: Card[],
+): Card[] {
+  const need = leadLen - pickedLength;
+  if (need <= 0) return [];
+  const totalLeadPairs = leadCombo.pairCount
+    + leadCombo.tractors.reduce((s, t) => s + t.pairCount, 0);
+  const neededPairs = Math.max(0, totalLeadPairs - pickedLength / 2);
+  const remPairs = findAllPairs(remaining);
+  const pairSlots = Math.min(remPairs.length, neededPairs, Math.floor(need / 2));
+  const tractorIds = mode === 'add'
+    ? new Set(detectTractors(remaining, ctx).flat().map(c => c.id))
+    : new Set<string>();
+  const sortedPairs = remPairs.slice().sort((a, b) => {
+    const ap = isPointRank(a[0].rank) ? 0 : 1;
+    const bp = isPointRank(b[0].rank) ? 0 : 1;
+    if (ap !== bp) return ap - bp;
+    if (ap === 0) {
+      const po = pointOrder(a[0]) - pointOrder(b[0]);
+      if (po !== 0) return po;
+    }
+    if (mode === 'add') {
+      const at = tractorIds.has(a[0].id) ? 1 : 0;
+      const bt = tractorIds.has(b[0].id) ? 1 : 0;
+      if (at !== bt) return at - bt;
+    }
+    const e = getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx);
+    if (e !== 0) return e;
+    return (a[0].suit as string).localeCompare(b[0].suit as string);
+  });
+  const pairCards = sortedPairs.slice(0, pairSlots).flat();
+  const usedPairIds = new Set(pairCards.map(c => c.id));
+  const rest = remaining.filter(c => !usedPairIds.has(c.id));
+  const singleNeed = need - pairCards.length;
+  const singles = singleNeed > 0
+    ? selectFillers(rest, singleNeed, ctx, mode, {
+        hand: hand ?? rest,
+        visiblePoints: visibleTrickPoints(ctx, leadCombo.cards),
+      })
+    : [];
+  return [...pairCards, ...singles].slice(0, need);
+}
+
 export function tryMatchTractorSlots(
   leadCombo: ComboClass,
   myTractors: Card[][],
@@ -799,6 +851,7 @@ export function tryMatchTractorSlots(
   leadLen: number,
   ctx: AIContext,
   pointsStrategy?: 'add' | 'avoid' | 'add-most-points',
+  opts?: { remainder?: 'add' | 'full'; hand?: Card[] },
 ): Card[] | null {
   const picked: Card[] = [];
   const usedIds = new Set<string>();
@@ -866,6 +919,12 @@ export function tryMatchTractorSlots(
       ...pairCards,
       ...selectAvoid(rest, Math.max(0, need - pairCards.length), ctx),
     ];
+  }
+  if (opts?.remainder === 'add' || opts?.remainder === 'full') {
+    const fill = pickTractorRemainderAddOrFull(
+      leadCombo, remaining, picked.length, leadLen, ctx, opts.remainder, opts.hand,
+    );
+    return [...picked, ...fill].slice(0, leadLen);
   }
   // Fill remaining: pairs first, then singles (non-point priority)
   const remPairs = findAllPairs(remaining);

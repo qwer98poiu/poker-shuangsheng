@@ -1276,6 +1276,67 @@ describe('第三家跟 0a：加分、不得盖过队友', () => {
   });
 });
 
+describe('第三家跟 0a：加分按 add/full 候选比较', () => {
+  const leadTrac = [c(Suit.Spades, 8), c(Suit.Spades, 8), c(Suit.Spades, 6), c(Suit.Spades, 6)];
+  const leadThrow = [c(Suit.Spades, 8), c(Suit.Spades, 8), c(Suit.Spades, 6), c(Suit.Spades, 3)];
+
+  const hand = () => [
+    c(Suit.Clubs, 10), c(Suit.Clubs, 10), c(Suit.Diamonds, 13),
+    c(Suit.Clubs, 5), c(Suit.Clubs, 5), c(Suit.Diamonds, 3),
+    c(Suit.Hearts, 3), c(Suit.Hearts, 4), c(Suit.Hearts, 6), c(Suit.Hearts, 7),
+  ];
+
+  /** myIndex=2、领出者 P0（队友）：闲家需把 declarer 设为 P1，庄家方保持 P0。 */
+  function followCtx(lead: Card[], attackerPoints: number, attacker: boolean): AIContext {
+    const base = ctxOf({
+      myIndex: 2, playCount: 2, leadPlayerIndex: 0, history: [drainedTrick(0)],
+      trickPlays: [{ cards: lead }], bestSoFar: { cards: lead, playerIndex: 0 },
+      attackerPoints,
+    });
+    return attacker
+      ? { ...base, declarerIndex: 1, isDeclarerPartner: false, isAttacker: true }
+      : base;
+  }
+
+  const show = (cards: Card[]) => cards.map(x => `${x.suit}${x.rank}`);
+
+  it('拖拉机领出：ap8 时 full 跨 40（35 分）取代 add（30 分），且不盖队友', () => {
+    const h = hand();
+    const ctx = followCtx(leadTrac, 8, true);
+    const r = aiFollowPlay(h, leadTrac, Suit.Spades, ctx);
+    expect(show(r.cards)).toEqual(['D13', 'C10', 'C10', 'C5']);
+    expect(compareTwo(leadTrac, r.cards, leadTrac, CFG)).toBe('first');
+    expect(r.reason).toContain('加分');
+    expect(validateFollow(r.cards, h, leadTrac, classify(leadTrac, CFG), Suit.Spades, CFG).valid)
+      .toBe(true);
+  });
+
+  it('拖拉机领出：ap12 时同为 40 台阶 → 保持 add（30 分）', () => {
+    const h = hand();
+    const ctx = followCtx(leadTrac, 12, true);
+    const r = aiFollowPlay(h, leadTrac, Suit.Spades, ctx);
+    expect(show(r.cards)).toEqual(['C10', 'C10', 'D13', 'D3']);
+    expect(r.reason).toContain('加分');
+  });
+
+  it('拖拉机领出：庄家方只用 add（ap8 也不取 full）', () => {
+    const h = hand();
+    const ctx = followCtx(leadTrac, 8, false);
+    const r = aiFollowPlay(h, leadTrac, Suit.Spades, ctx);
+    expect(show(r.cards)).toEqual(['C10', 'C10', 'D13', 'D3']);
+  });
+
+  it('甩副牌路径同样走 add/full 比较：ap8 取 full，ap12 保持 add', () => {
+    const h = hand();
+    const full = aiFollowPlay(h, leadThrow, Suit.Spades, followCtx(leadThrow, 8, true));
+    expect(show(full.cards)).toEqual(['D13', 'C10', 'C10', 'C5']);
+    expect(full.reason).toContain('加分');
+    const h2 = hand();
+    const add = aiFollowPlay(h2, leadThrow, Suit.Spades, followCtx(leadThrow, 12, true));
+    expect(show(add.cards)).toEqual(['C10', 'C10', 'D13', 'D3']);
+  });
+});
+
 // ---- 6. 0b 不适用于无主长花色（确认口径 6） ----
 
 describe('tryLeadFlushThrow — 无主长花色排除', () => {

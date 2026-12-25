@@ -83,8 +83,13 @@ describe('AI 策略指纹', () => {
     // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 187
     // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 187
     // 2026-12-23 三档 full 规划器与级牌后置其他主牌后仍为 187
-    expect(statsA.matches.oppLevel).toEqual({ n: 187, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 187, d: 20 });
+    // 2026-12-24 剩余入口阶段A（0a/0b 安全领出、队友顶张兜底、第二家垫牌）接入 add/full 后仍为 187
+    // 2026-12-24 剩余入口阶段B（副牌/主牌/无主单张加分）接入 add/full 后为 184
+    // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 184
+    // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 184
+    // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 184
+    expect(statsA.matches.oppLevel).toEqual({ n: 184, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 184, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -128,6 +133,11 @@ describe('AI 策略指纹', () => {
     // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 7
     // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 7
     // 2026-12-23 三档 full 规划器与级牌后置其他主牌后仍为 7
+    // 2026-12-24 剩余入口阶段A（0a/0b 安全领出、队友顶张兜底、第二家垫牌）接入 add/full 后仍为 7
+    // 2026-12-24 剩余入口阶段B（副牌/主牌/无主单张加分）接入 add/full 后仍为 7
+    // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 7
+    // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 7
+    // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
@@ -171,6 +181,11 @@ describe('AI 策略指纹', () => {
     // 2026-12-20 阶段A 垫牌/填充 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
     // 2026-12-20 阶段B 对子 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
     // 2026-12-20 阶段C P1 对子/填充 add/full 候选实际跨档比较后仍为 135 分 / 18 墩
+    // 2026-12-24 剩余入口阶段A（0a/0b 安全领出、队友顶张兜底、第二家垫牌）接入 add/full 后仍为 135 分 / 18 墩
+    // 2026-12-24 剩余入口阶段B（副牌/主牌/无主单张加分）接入 add/full 后仍为 135 分 / 18 墩
+    // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 135 分 / 18 墩
+    // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 135 分 / 18 墩
+    // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 135 分 / 18 墩
     expect(ev.finalPts - ev.kouDiAdd).toBe(135);
     expect(ev.tricksPlayed).toBe(18);
   });

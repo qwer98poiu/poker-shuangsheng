@@ -349,7 +349,7 @@ function _aiFollowPlayRaw(
     if (tmWin && detectTeammateSafeLead(ctx, leadCombo) !== null) {
       const wantAdd = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const { cards: picked, added } = pickFlushFollowCards(
-        hand, leadLen, ctx, wantAdd, visibleTrickPoints(ctx, leadCards));
+        hand, leadLen, ctx, leadCombo, wantAdd, visibleTrickPoints(ctx, leadCards));
       const cards = avoidBeatingTeammate(picked, hand, leadCards, leadCombo, ctx);
       if (!added) {
         // 不可加分或只有主牌：不加分，同样不得盖过队友
