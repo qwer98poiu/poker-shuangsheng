@@ -60,7 +60,7 @@ export { findThrowableOffSuitCombos } from './throw-detector.js';
 export { computeOffSuitControls } from './bottom-controls.js';
 export type { OffSuitControlInfo } from './bottom-controls.js';
 export { longShape } from './bottom-strategy.js';
-export type { RevealContext, NonFirstRevealOptions } from './reveal-policy.js';
+export type { RevealContext, NonFirstRevealOptions, CounterNTEndgameOptions } from './reveal-policy.js';
 export { DEFAULT_NON_FIRST_REVEAL_OPTIONS, chooseNonFirstReveal } from './reveal-policy.js';
 
 /**
@@ -79,7 +79,7 @@ export function aiTryReveal(
   context?: RevealContext,
 ): { suit: Suit | null; reason: string } | null {
   if (context?.isFirstHand === false) {
-    return chooseNonFirstReveal(hand, playerIndex, level, currentReveal);
+    return chooseNonFirstReveal(hand, playerIndex, level, currentReveal, undefined, context);
   }
   return aiTryRevealLegacy(hand, _dealtCards, playerIndex, level, currentReveal);
 }

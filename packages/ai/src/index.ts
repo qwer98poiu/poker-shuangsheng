@@ -30,5 +30,5 @@ export {
 } from './ai-latest/index.js';
 export type {
   AIResult, AIContext, NTTrumpState, PlayPosition, OffSuitControlInfo,
-  RevealContext, NonFirstRevealOptions,
+  RevealContext, NonFirstRevealOptions, CounterNTEndgameOptions,
 } from './ai-latest/index.js';

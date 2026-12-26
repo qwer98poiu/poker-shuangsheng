@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-26 20:48
+
+### 非首局末张反无主策略（≤5 必反，6 张按手牌种子奇偶半概率）
+
+**问题**：非首局亮主改为等待/最长非级牌后不再主动亮或反无主，自对弈后续迭代将完全没有无主局；需要在等待/最长花色策略之上保留无主可能性，同时避免过度扩张无主局。60,000 副配对筛查显示放宽到 ≤6 张总收益接近 ≤5 张，但 K=6 新增档单次收益较弱，直接用随机数又会破坏确定性。
+
+**修复**：在 `reveal-policy.ts` 增加发牌结束反无主出口（仅非首局 `dealIndex === 99`）：当前主为有主且当前亮主来自对手、自己能用对王反成无主（`canOverride` 判定力量严格更高）、自己常主（大小王 + 全部级牌）至少 3 张时，若当前主花色非级牌 ≤5 张则必反；恰为 6 张时用自己手牌生成确定性 32 位种子（忽略牌序与副本 id，编码排序后 FNV-1a + Murmur3 fmix32 雪崩混合），种子为偶数才反、奇数不反（约 50%）；7 张以上不反。仅在需要半档判定时计算种子；理由串附带种子奇偶。保留“存在严格更长有主候选则反有主”的优先级；队友亮主、自己的当前亮主、当前已为无主、未到末张或常主/当前主花色不满足阈值时均不触发。`NonFirstRevealOptions` 增加可配置的 `counterNT`（默认 `minCommonTrumps: 3`、`maxCurrentNonLevel: 5`、`halfMaxCurrentNonLevel: 6`、`opponentOnly: true`），`chooseNonFirstReveal` 增加可选 `RevealContext`；首局与旧 5 参数调用保持原逻辑。更新 STRATEGY.md 1.2、README 中英「现行刻度」说明与策略指纹（`ai-latest` 维持待重测）。
+
+**验证（发牌竞技场，全场景）**：A=本提交 ai-latest，B=改动前 ai-latest 的临时快照；seed `0x000000000000002a`，6 级 2/5/10/Q/K/A，固定 P0；实际发牌 3000 副，正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 发牌 A/B/平 = 530/194/2276（改判 724 副，24.13%），p̂=0.5560，**序贯判定显著（zc=2.326，K=1）**，单侧 99% 下界（名义）0.5348。
+- 发牌得分差均值 +1.799（单侧名义 99% 下界 +1.523，显著）。
+- 小局胜率 0.5111（18400/36000）对 0.4889（17600/36000），每墩胜率 0.5043（318478/631518）对 0.4957（313040/631518）。
+
+**配对单局筛查（2026-12-26，60,000 副，seedBase 为 2026 后接 1226）**：相对关闭反无主的基线，K≤5 的 dWin +0.00688/副、得分 +0.6018/副；K≤6 为 +0.00740、+0.6447；混合为 +0.00725、+0.6147；K=6 边际为 +0.000567、+0.0451（zW=1.87、zP=2.67）；混合相对 K≤5 的增量为 +0.000367、+0.0128（zW=1.71、zP=1.06）。K=6 触发中种子偶数 474、奇数 529。
+
+**新增 15 项测试、修改 2 项测试**（revealing-non-first.test.ts：新增 15 项；strategy-fingerprint.test.ts：修改 2 项），引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 256 项 = 2519 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/reveal-policy.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/index.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/revealing-non-first.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-26 16:24
 
 ### 非首局亮主改为等待与最长非级牌策略
