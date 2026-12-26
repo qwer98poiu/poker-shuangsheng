@@ -1751,6 +1751,38 @@ function hasT8Rule(sha: string): boolean {
 }
 
 /**
+ * 从 Changelog 小节的测试数行提取按文件明细。
+ * 现代格式（每个测试数行都是 `**…**（file.test.ts：…）`）返回带「修改/重写」计数的
+ * 文件基名集合；任一测试数行不是现代格式时返回 null，调用方退回旧版按子包括号的
+ * 核对（不追溯旧格式提交）。
+ */
+function changelogModifiedDetailFiles(sections: readonly { text: string }[]): {
+  testLines: number;
+  files: Set<string> | null;
+} {
+  let testLines = 0;
+  const files = new Set<string>();
+  let modern = true;
+  for (const sec of sections) {
+    for (const raw of sec.text.split('\n')) {
+      const line = raw.trim();
+      if (!/^\*\*[^*]*项测试[^*]*\*\*/.test(line)) continue;
+      testLines += 1;
+      const headerM = line.match(/^\*\*([^*]+)\*\*/);
+      if (headerM === null) { modern = false; continue; }
+      const detailM = line.slice(headerM[0].length).match(/^（([^（）]*)）/);
+      if (detailM === null) { modern = false; continue; }
+      const { details, error } = parseFileDetails(detailM[1]);
+      if (error !== null) { modern = false; continue; }
+      for (const d of details) {
+        if ((d.counts.get('修改') ?? 0) + (d.counts.get('重写') ?? 0) > 0) files.add(d.file);
+      }
+    }
+  }
+  return { testLines, files: modern && testLines > 0 ? files : null };
+}
+
+/**
  * T8：被修改的测试必须被声明。
  *
  * 提交规范要求测试数行写「新增/修改/删除」——但 T3 只核对新增/删除的净增量（修改是
@@ -1759,8 +1791,10 @@ function hasT8Rule(sha: string): boolean {
  * 删除 5 项（engine）」，check-commits 全绿。
  *
  * 项数无法从 diff 反推（一处断言改动算一项还是多「项」，规范没有定义），所以本项只
- * 核对**子包覆盖**：提交信息与 Changelog 的测试数行里必须有一条「修改/重写」子句，
- * 其括号覆盖到所有被修改的测试所属的子包。N 由作者按实际条目数填写。
+ * 核对声明是否覆盖被修改的测试：提交信息没有文件名，其「修改/重写」子句的括号须
+ * 覆盖被修改测试所属的子包；Changelog 有按文件明细，按文件基名核对——每个被修改的
+ * 测试文件须在明细里带「修改/重写」计数（旧格式无明细时退回按子包括号核对）。
+ * N 由作者按实际条目数填写。
  *
  * 生效范围见 hasT8Rule：T8 之前的提交不检查。
  */
@@ -1806,7 +1840,32 @@ function checkT8ModifiedTests(c: CommitInfo): void {
   const own = parseChangelogSections(clAt)
     .filter((s) => c.addedSections.some((a) => a.time === s.time));
   if (own.length === 0) return;
-  reportMissing('Changelog', parseTestDelta(own.map((s) => s.text).join('\n')));
+
+  const info = changelogModifiedDetailFiles(own);
+  if (info.testLines === 0) {
+    report('T8', MODE.ERROR, c.short, '修改了测试但Changelog没有可解析的测试数行', detail);
+    return;
+  }
+  if (info.files === null) {
+    reportMissing('Changelog', parseTestDelta(own.map((s) => s.text).join('\n')));
+    return;
+  }
+  const missingFiles: string[] = [];
+  for (const files of modified.values()) {
+    for (const f of files) {
+      const base = f.split('/').pop() ?? f;
+      if (!info.files.has(base)) missingFiles.push(f);
+    }
+  }
+  if (missingFiles.length > 0) {
+    report(
+      'T8',
+      MODE.ERROR,
+      c.short,
+      'Changelog 的测试明细缺少被修改测试的「修改/重写」声明',
+      `未列出：${missingFiles.join('、')}\n${detail}`,
+    );
+  }
 }
 
 // ────────────────────────────────────────────────────────────
@@ -1989,6 +2048,44 @@ function checkDocNoTestLine(c: CommitInfo): void {
   if (!c.isDoc || c.isMerge || !hasDocNoTestLineRule(c.sha)) return;
   if (parseTestDelta(c.body) !== null) {
     report('T9', MODE.ERROR, c.short, '纯文档提交不写测试数行');
+  }
+}
+
+/** T11 的生效基线：自描述，只对树里已含 `checkNoChangelogPkgBreakdown` 的提交生效。 */
+function hasNoChangelogPkgBreakdownRule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkNoChangelogPkgBreakdown');
+}
+
+/**
+ * T11：Changelog 的测试数行不得写「（arena）」「（ai 19 + arena 2）」这类子包归属括号——
+ * 包名可由按文件明细的文件名反推；逐包归属只写在提交信息的测试数行（T9）。
+ * 只查本提交新增的 Changelog 小节。
+ */
+function checkNoChangelogPkgBreakdown(c: CommitInfo): void {
+  if (c.isDoc || c.isMerge || c.addedSections.length === 0) return;
+  if (!hasNoChangelogPkgBreakdownRule(c.sha)) return;
+  const clAt = readFileAt(c.sha, 'CHANGELOG.md');
+  if (clAt === null) return;
+  const own = parseChangelogSections(clAt)
+    .filter((s) => c.addedSections.some((a) => a.time === s.time));
+  for (const sec of own) {
+    const testLines = sec.text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^\*\*[^*]*项测试[^*]*\*\*/.test(l));
+    for (const line of testLines) {
+      for (const m of line.matchAll(/（([^（）]*)）/g)) {
+        if (parseBreakdown(m[1]) === null) continue;
+        report(
+          'T11',
+          MODE.ERROR,
+          c.short,
+          `小节 \`## ${sec.time}\` 的测试数行含子包归属括号「${m[0]}」`,
+          'Changelog 只写按文件明细（包名由文件名反推）；逐包归属写在提交信息的测试数行',
+        );
+      }
+    }
   }
 }
 
@@ -2405,6 +2502,7 @@ async function main(): Promise<number> {
     checkS6(c, readFileAt(c.sha, 'CHANGELOG.md'));
     checkT8ModifiedTests(c);
     checkStrictTestLines(c);
+    checkNoChangelogPkgBreakdown(c);
     checkDocNoTestLine(c);
   }
   checkS9(commits);
