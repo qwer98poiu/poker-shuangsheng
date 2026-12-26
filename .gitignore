@@ -12,3 +12,6 @@ CHANGELOG_COMMITS.md
 
 # Elo 批量测量的输入（seed + 待测对决）：本地实验配置，随测量变化，不入库
 packages/arena/scripts/elo-matchups.json
+
+# 过期的计划文档：本地留档，不入库
+plans-archive/
