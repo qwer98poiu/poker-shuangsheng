@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-26 13:28
+
+### 提取 ai-1220 基线并归档 ai-1128
+
+**问题**：`ai-latest` 在 2026-12-19 之后新增 P1 加分规则（第三家跟领出含对且第二家没盖过时加分），2026-12-20 17:29 的该状态没有冻结基线，无法单独对照；归档 `ai-1128`。
+
+**修复**：用 `git archive` 提取 2026-12-20 17:29 的 `ai-latest` 为 `ai-1220`（27 个文件，逐字节保持快照），在 `@poker/ai` 注册 `ai1220` 命名空间，加入竞技场策略与合法性测试（pair 44/45）。`ai-1220` 尚无 Elo 测量，README 中英 Elo 表该行标待重测；`ai-latest` 维持待重测。归档 `ai-1128`：删除快照、导出、适配器、合法性用例与全部 Elo 边（`elo-matches.json` 删除 3 条含 `ai-1128` 的记录，重算后剩余图连通，锚点 `ai-0929` 可解），README 中英移入已归档列表；整体竞技场与 deal 竞技场的 `--strategy-b` 默认改为 `ai-1220`，record 可选策略列表同步更新。
+
+**新增 1 项测试、删除 1 项测试**（historical-strategies.test.ts：新增 1 项、删除 1 项），引擎 291 项 + ai 1464 项 + arena 394 项 + CLI 87 项 + client 256 项 = 2492 项通过。
+
+- **影响文件**：`packages/ai/src/ai-1220/`、`packages/ai/src/ai-1128/`（删除）、`packages/ai/src/index.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/record.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`、`packages/arena/scripts/elo-matches.json`、`README.md`
+
 ## 2026-12-26 11:48
 
 ### Deal 竞技场 --until-significant 改为固定 16 点网格（含 probe 双网格），删除自适应状态机

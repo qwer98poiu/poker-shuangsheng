@@ -70,7 +70,7 @@ function printUsage(): void {
   --skip-follow-verify 正式跑跳过跟牌验牌（只跳过 validateFollow；领出/甩牌照常验）；
                      仅供提速样本，不能与 --benchmark / --detail-pair 同用
   --strategy-a NAME  策略 A，默认 ai-latest
-  --strategy-b NAME  策略 B，默认 ai-1219
+  --strategy-b NAME  策略 B，默认 ai-1220
   --out PATH         JSON 导出路径，默认 results/arena-<时间>.json
   --no-json          不导出 JSON
   -h, --help         显示帮助
@@ -94,7 +94,7 @@ function parseArgs(argv: string[]): Args {
     benchmark: 0,
     detailPair: null,
     strategyA: 'ai-latest',
-    strategyB: 'ai-1219',
+    strategyB: 'ai-1220',
     out: null,
     skipFollowVerify: false,
   };

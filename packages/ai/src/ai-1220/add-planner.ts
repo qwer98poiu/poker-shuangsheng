@@ -986,12 +986,13 @@ function rankTag(c: Card): string {
 /** Add-mode pair slot: point pair 10>K>5, then smallest non-point pair.
  *  `avoidBeating` (third seat) first drops pairs that would beat the teammate. */
 export function pickAddInSuitPair(
-  pairs: readonly Card[][], ctx: AIContext, opts?: { avoidBeating?: boolean },
+  pairs: readonly Card[][], ctx: AIContext, leadCards: Card[],
+  opts?: { avoidBeating?: boolean },
 ): Card[] {
   if (pairs.length === 0) return [];
   let candidates = pairs;
   if (opts?.avoidBeating && ctx.bestSoFar) {
-    const safe = pairs.filter(p => !canBeat(p, ctx.bestSoFar, ctx));
+    const safe = pairs.filter(p => !canBeat(p, ctx.bestSoFar, leadCards, ctx));
     if (safe.length > 0) candidates = safe;
   }
   const points = candidates.filter(p => isPointRank(p[0].rank));

@@ -23,8 +23,8 @@ import {
 } from './bottom-strategy.js';
 import { annotateReason } from './reason.js';
 import {
-  discardNonTrump,
-  canAddPoints, attackerNearThreshold, canAddOnTeammateTopLead,
+  discardNonTrump, secondShouldAvoidFollowing,
+  canAddPointsWithProvenUnbeatable, attackerNearThreshold, canAddOnTeammateTopLead,
 } from './helpers.js';
 import {
   followTrumpLead,
@@ -34,12 +34,15 @@ import { probeDeclineKill } from './no-seize.js';
 import { detectTeammateSafeLead, avoidBeatingTeammate } from './flush-detector.js';
 import { followOffSuit, followOffSuitThrow } from './follow-offsuit.js';
 import {
-  pickDiscards, selectFillers, secondShouldAvoid, shouldBreakPairForPoints,
+  pickDiscards, selectFillers, shouldBreakPairForPoints,
   pickBestAddCards, pickFlushFollowCards, visibleTrickPoints,
-  isCleanAvoidLead, pickCleanFollow, type DiscardMode,
+  isCleanAvoidLead, type DiscardMode,
 } from './position-policy.js';
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
+import {
+  isThirdPairAddLead, forcedThirdPairAddMode, thirdPairAddModeFromLegacy,
+} from './third-pair-add.js';
 
 // ---- Public API ----
 
@@ -208,36 +211,32 @@ function _aiFollowPlay(
   leadSuit: CardSuit | null,
   ctx: AIContext,
 ): { cards: Card[]; reason: string } {
-  const result = _aiFollowPlayRaw(hand, leadCards, leadSuit, ctx);
-  return preferCleanLowHand(hand, leadCards, leadSuit, ctx, result);
+  const result = _aiFollowPlayRaw(hand, leadCards, leadSuit, ctx, false);
+  if (!shouldRerunAvoidSecond(hand, leadCards, ctx, result)) return result;
+  const avoided = _aiFollowPlayRaw(hand, leadCards, leadSuit, ctx, true);
+  const best = ctx.bestSoFar;
+  if (best && compareTwo(best.cards, avoided.cards, leadCards, ctx) === 'second') {
+    return result;
+  }
+  return avoided;
 }
 
 /**
- * 第二家 ≤15 张、盖不过对子/含对多张领出时，把含分的跟牌整手换成
- * 0 分且不拆结构的干净替代（STRATEGY.md 2.1 总原则 4 的 ≤15 扩展）。
- * 能盖、被迫、当前已 0 分或无干净替代时保持原结果。
+ * 第二家 ≤15 张、盖不过目标领出（对子/含对多张）且原选择含分时，
+ * 用统一避分梯子重新选牌（原干净整手替代仅保留触发条件）。
  */
-function preferCleanLowHand(
-  hand: Card[], leadCards: Card[], leadSuit: CardSuit | null, ctx: AIContext,
+function shouldRerunAvoidSecond(
+  hand: Card[], leadCards: Card[], ctx: AIContext,
   result: { cards: Card[]; reason: string },
-): { cards: Card[]; reason: string } {
-  if (ctx.myIndex < 0 || hand.length > 15) return result;
-  if (getPositionInTrick(ctx) !== 'second') return result;
+): boolean {
+  if (ctx.myIndex < 0 || hand.length > 15) return false;
+  if (getPositionInTrick(ctx) !== 'second') return false;
   const leadCombo = classifyCombo(leadCards, ctx);
-  if (!isCleanAvoidLead(leadCombo)) return result;
-  if (!result.cards.some(c => isPointRank(c.rank))) return result;
+  if (!isCleanAvoidLead(leadCombo)) return false;
+  if (!result.cards.some(c => isPointRank(c.rank))) return false;
   const best = ctx.bestSoFar;
-  if (best && compareTwo(best.cards, result.cards, leadCards, ctx) === 'second') return result;
-  const clean = pickCleanFollow(hand, leadCards, leadCombo, ctx);
-  if (!clean) return result;
-  if (best && compareTwo(best.cards, clean, leadCards, ctx) === 'second') return result;
-  const trumpCards = hand.filter(c => isTrump(c, ctx));
-  const leadSuitCards = leadSuit
-    ? hand.filter(c => c.suit === leadSuit && !isTrump(c, ctx)) : [];
-  const baseReason = leadCombo.type === 'throw' ? '垫同花色' : '同花色出小';
-  const reason = annotateReason(baseReason, clean, leadSuitCards, trumpCards,
-    leadCombo, leadCards.length, ctx, 'second', isTeammateWinning(ctx), false, 'avoid');
-  return { cards: clean, reason };
+  if (best && compareTwo(best.cards, result.cards, leadCards, ctx) === 'second') return false;
+  return true;
 }
 
 function _aiFollowPlayRaw(
@@ -245,6 +244,7 @@ function _aiFollowPlayRaw(
   leadCards: Card[],
   leadSuit: CardSuit | null,
   ctx: AIContext,
+  forceAvoid = false,
 ): { cards: Card[]; reason: string } {
   const leadLen = leadCards.length;
   const leadIsTrump = leadCards.every(c => isTrump(c, ctx));
@@ -254,7 +254,7 @@ function _aiFollowPlayRaw(
 
   // ---- Trump/Joker lead ----
   if (!leadSuit || leadSuit === SpecialSuit.Joker || leadIsTrump) {
-    return followTrumpLead(hand, leadCards, leadCombo, ctx, position, tmWin);
+    return followTrumpLead(hand, leadCards, leadCombo, ctx, position, tmWin, forceAvoid);
   }
 
   // ---- Off-suit lead ----
@@ -289,29 +289,36 @@ function _aiFollowPlayRaw(
   // ---- Throw lead (甩牌) ----
   if (leadCombo.type === 'throw') {
     if (leadIsTrump) {
-      return followTrumpThrow(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin);
+      return followTrumpThrow(hand, leadCards, leadLen, leadCombo, ctx, position, tmWin, forceAvoid);
     }
-    return followOffSuitThrow(hand, leadCards, leadSuitCards, trumpCards, leadLen, ctx, position, tmWin);
+    return followOffSuitThrow(hand, leadCards, leadSuitCards, trumpCards, leadLen, ctx, position, tmWin, forceAvoid);
   }
 
   // ---- Standard off-suit follow ----
 
   // Have enough lead-suit cards
   if (leadSuitCards.length >= leadLen) {
-    return followOffSuit(leadSuitCards, leadCards, leadLen, leadCombo, ctx, position, tmWin, trumpCards, hand);
+    return followOffSuit(leadSuitCards, leadCards, leadLen, leadCombo, ctx, position, tmWin, trumpCards, hand, forceAvoid);
   }
 
   // Short-suited - must play all lead-suit cards
   if (leadSuitCards.length > 0) {
     const other = hand.filter(c => !leadSuitCards.includes(c));
     const needed = leadLen - leadSuitCards.length;
+    const p1Active = isThirdPairAddLead(tmWin, position, leadCombo)
+      && other.some(c => isPointRank(c.rank));
+    const oldAdd = canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx);
+    const addOk = oldAdd || p1Active;
+    const legacyMode: 'add' | 'full' = (ctx.isAttacker
+      && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add';
     const mode: DiscardMode = position === 'second'
-      ? (secondShouldAvoid(hand) ? 'avoid' : 'open')
-      : (canAddOnTeammateTopLead(tmWin, position, leadCombo, hand, ctx))
-        ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
+      ? ((secondShouldAvoidFollowing(hand, leadCombo, ctx) || forceAvoid) ? 'avoid' : 'open')
+      : addOk
+        ? (p1Active ? thirdPairAddModeFromLegacy(ctx, leadCombo, legacyMode) : legacyMode)
         : 'avoid';
     const fill = selectFillers(other, needed, ctx, mode,
-      { allowBreakPair: shouldBreakPairForPoints(ctx, leadCombo), hand });
+      { allowBreakPair: p1Active ? mode === 'full' : shouldBreakPairForPoints(ctx, leadCombo), hand,
+        visiblePoints: visibleTrickPoints(ctx, leadCombo.cards) });
     const cards = [...leadSuitCards, ...fill];
     const baseReason = fill.some(c => isTrump(c, ctx))
       ? '同花色不够，垫主牌'
@@ -332,11 +339,12 @@ function _aiFollowPlayRaw(
     // 按加分优先级垫牌，且**不得盖过队友**（牌权一旦易主，剩下的牌就再也兑现不了；
     // 第二家已毙时 tmWin 为 false，走不到这里）。
     if (tmWin && detectTeammateSafeLead(ctx, leadCombo) !== null) {
-      const wantAdd = canAddPoints(tmWin, position, leadCombo, ctx);
-      const { cards: picked, added } = pickFlushFollowCards(hand, leadLen, ctx, wantAdd);
+      const wantAdd = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
+      const { cards: picked, added } = pickFlushFollowCards(
+        hand, leadLen, ctx, wantAdd, visibleTrickPoints(ctx, leadCards));
       const cards = avoidBeatingTeammate(picked, hand, leadCards, leadCombo, ctx);
       if (!added) {
-        // 禁分（庄家方 70/75 等）或只有主牌：不加分，同样不得盖过队友
+        // 不可加分或只有主牌：不加分，同样不得盖过队友
         const reason = annotateReason('垫牌', cards, [], trumpCards,
           leadCombo, leadLen, ctx, position, tmWin, false, 'none');
         return { cards, reason };
@@ -345,8 +353,17 @@ function _aiFollowPlayRaw(
     }
     // 队友已大且可加分：按加分优先级选牌（第三家有副牌垫副牌、全主出主分；
     // 第四家全手选可含主牌=毙加分；全力加分能跨 40 台阶时用全力加分优先级）
-    if (tmWin && canAddPoints(tmWin, position, leadCombo, ctx)) {
-      const cards = pickBestAddCards(hand, leadLen, leadCombo, ctx);
+    const p1Active = isThirdPairAddLead(tmWin, position, leadCombo)
+      && hand.some(c => isPointRank(c.rank));
+    if (tmWin && (canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx) || p1Active)) {
+      const forced = p1Active ? forcedThirdPairAddMode() : null;
+      const cards = forced
+        ? selectFillers(hand, leadLen, ctx, forced, {
+            allowBreakPair: forced === 'full',
+            visiblePoints: visibleTrickPoints(ctx, leadCards),
+            hand,
+          })
+        : pickBestAddCards(hand, leadLen, leadCombo, ctx);
       return finishTeammateWin(cards, leadCards, leadCombo, leadLen, ctx, position, tmWin, trumpCards);
     }
     // 第三家第3条特判：领出大（队友）且自己能毙——只有领出一对 J 以下（不含）
@@ -355,9 +372,9 @@ function _aiFollowPlayRaw(
     if (position === 'third' && tmWin && (leadCombo.type === 'pair' || leadCombo.hasTractor)) {
       const maxLeadRank = Math.max(...leadCards.map(c => getEffectiveRank(c, ctx)));
       if (leadCombo.type === 'pair' && maxLeadRank < 11) {
-        return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin);
+        return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin, { forceAvoid });
       }
-      const addMode = canAddPoints(tmWin, position, leadCombo, ctx);
+      const addMode = canAddPointsWithProvenUnbeatable(tmWin, position, leadCombo, ctx);
       const mode: DiscardMode = addMode
         ? ((ctx.isAttacker && attackerNearThreshold(ctx, visibleTrickPoints(ctx, leadCombo.cards))) ? 'full' : 'add')
         : 'open';
@@ -372,17 +389,17 @@ function _aiFollowPlayRaw(
     if (position === 'second' || position === 'third') {
       const killMode = rule1KillMode(position, tmWin, leadCombo, ctx, hand, leadCards);
       return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin,
-        { killMode });
+        { killMode, forceAvoid });
     }
     // 第四家：对手大 + 无分墩 + 抢来无牌可领 → 不抢（垫不起则照常毙）
     const declined = probeDeclineKill(
       hand, leadCards, leadCombo, leadLen, ctx, position, tmWin, trumpCards);
     if (declined) return declined;
-    return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin);
+    return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin, { forceAvoid });
   }
 
   // Can't fully trump - discard
-  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo);
+  return discardNonTrump(hand, leadLen, ctx, position, tmWin, leadCombo, forceAvoid);
 }
 
 /** add final-hand suffix to reason if applicable */

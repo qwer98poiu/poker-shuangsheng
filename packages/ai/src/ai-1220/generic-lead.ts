@@ -24,14 +24,17 @@ import { Suit } from '../types.js';
 import { Rank, SUIT_ORDER, isPointRank } from '../types.js';
 import { getEffectiveRank, isTrump } from '../model.js';
 import { classify, findAllPairs, detectTractors } from '../pattern/index.js';
+import { extractComponents } from '../comparing/index.js';
 import { suitGroup, validateThrow } from '../leading/index.js';
 import type { AIContext } from './types.js';
 import { createCard } from '../model.js';
-import { breaksPairIn, getTopOffSuitRank, levelSingleTiebreak, suitLabelCn } from './utils.js';
+import {
+  breaksPairIn, getSecondOffSuitRank, getTopOffSuitRank, levelSingleTiebreak, suitLabelCn,
+} from './utils.js';
 import { rankLabelStr } from './reason.js';
 import { topRankForSuit } from './drain.js';
 import { worstCaseSuitHand } from './throw-detector.js';
-import { knownOutOfPlay } from './suit-memory.js';
+import { knownOutOfPlay, myPlayedCards } from './suit-memory.js';
 import { pairUnitCount, pairUnitsOf } from './bottom-controls.js';
 import { shouldDrawTrumpInNT, pickNTTrumpLead } from './nt-trump.js';
 
@@ -390,6 +393,71 @@ export function tryTier12LastHand(
     || levelSingleTiebreak(a, b, hand, ctx)
     || String(a.suit).localeCompare(String(b.suit)))[0];
   return { cards: [card], reason: '出最小牌' };
+}
+
+// ---- 0d：整手副牌冒险甩 ----
+
+/** 0d 的上限张数。更大的整手副牌甩成功率太低，分差与档位都是负的。 */
+export const ZERO_D_MAX_CARDS = 5;
+/** 非 A/K 等级的最小单张 Q 档：该门初始张数下限。 */
+const ZERO_D_Q_INITIAL_COUNT = 9;
+/** 纯对子手：每个对子成分的点数下限。 */
+const ZERO_D_MIN_PAIR_RANK = Rank.Seven;
+
+/**
+ * 0d：整手副牌冒险甩。
+ *
+ * 2026-12-07 判定（12-06 两份 6 万手录像重放，按整手候选统计 validateThrow
+ * 成功率）：
+ * - 单张门槛为该门**次顶张**：常规 K；等级 A/K 时 Q（此时 Q 是次顶张，
+ *   与其它等级的 K 同判据）；次顶张档不设初始张数门槛。
+ * - 纯对子手（无单张成分）纳入，但每个对子成分必须 ≥7：最小对 ≤4 约 79.6%、
+ *   5–6 约 91%、≥7 约 94.7%；初始张数不参与纯对子手判据。
+ * - 只有非 A/K 等级、最小单张 Q 的档要求初始 ≥9。初始张数（当前整手 + 我已
+ *   打出的该门，不含底牌）只取聚合张数，不读取已出牌的点数/身份，也不使用
+ *   对手出牌或底牌。纯单张 2 张（{A,K}；等级 A/K 时 {K,Q}/{A,Q}）实测
+ *   98–100%，不设初始门槛。
+ * 甩牌失败仍由引擎罚分并强制出最小受阻子牌型。
+ */
+export function tryZeroDWholeSuitThrow(
+  hand: Card[], ctx: AIContext,
+): Proposal | null {
+  if (hand.length < 2 || hand.length > ZERO_D_MAX_CARDS) return null;
+  const group = suitGroup(hand[0], ctx);
+  if (group === '_TRUMP_') return null;
+  if (!hand.every(c => suitGroup(c, ctx) === group)) return null;
+  if (classify(hand, ctx).type !== 'throw') return null;
+  const { singles, pairs, tractors } = extractComponents(hand, ctx);
+  const suit = hand[0].suit as Suit;
+  const initCount = initialSuitCount(hand, ctx, group);
+
+  if (singles.length === 0) {
+    const pairRanks: number[] = [];
+    for (const t of tractors) {
+      for (let i = 0; i < t.length; i += 2) pairRanks.push(t[i].rank);
+    }
+    for (const p of pairs) pairRanks.push(p[0].rank);
+    if (pairRanks.length === 0) return null;
+    if (pairRanks.some(r => r < ZERO_D_MIN_PAIR_RANK)) return null;
+    return { cards: hand, reason: `冒险甩${suitLabelCn(suit)}副牌(${hand.length}张)` };
+  }
+
+  const minSingle = Math.min(...singles.map(c => c.rank));
+  const second = getSecondOffSuitRank(suit, ctx);
+  const levelAK = ctx.level === Rank.Ace || ctx.level === Rank.King;
+  const secondTopTier = minSingle >= second;
+  const qTier = !levelAK && minSingle >= Rank.Queen
+    && initCount >= ZERO_D_Q_INITIAL_COUNT;
+  if (!secondTopTier && !qTier) return null;
+  return {
+    cards: hand,
+    reason: `冒险甩${suitLabelCn(suit)}副牌(${hand.length}张)`,
+  };
+}
+
+/** 该门在开局 25 张手牌里的张数：当前整手 + 我已打出的该门（不含底牌）。 */
+function initialSuitCount(hand: Card[], ctx: AIContext, group: string): number {
+  return hand.length + myPlayedCards(ctx).filter(c => suitGroup(c, ctx) === group).length;
 }
 
 // ---- 串联 ----

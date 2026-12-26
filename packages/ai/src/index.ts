@@ -15,11 +15,11 @@ export * as ai1031 from './ai-1031/index.js';
 /** 快照基线：ai/ 在 d606bde（2026-11-22，第三/四家加分选牌器重写为 P1–P11 梯子）时的版本。 */
 export * as ai1122 from './ai-1122/index.js';
 
-/** 快照基线：ai/ 在 dedfb0（2026-11-28，第二家跟副牌顶张单张时优先不拆结构的非分单张）时的版本。 */
-export * as ai1128 from './ai-1128/index.js';
-
 /** 快照基线：ai/ 在 287f32（2026-12-19，取消避分梯子第 3 档庄家方 40 门）时的版本。 */
 export * as ai1219 from './ai-1219/index.js';
+
+/** 快照基线：ai/ 在 7bcfcd（2026-12-20，第三家跟领出含对且第二家没盖过时按 P1 加分）时的版本。 */
+export * as ai1220 from './ai-1220/index.js';
 
 // 当前策略（真实实现）。
 export {

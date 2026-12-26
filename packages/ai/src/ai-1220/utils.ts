@@ -5,6 +5,8 @@ import type { Card, CardSuit } from '../types.js';
 import { Rank, Suit, isPointRank } from '../types.js';
 import type { TrumpDeclaration } from '../types.js';
 import { isTrump, getEffectiveRank } from '../model.js';
+import { compareTwo } from '../comparing/index.js';
+import { classify } from '../pattern/index.js';
 import type { AIContext, PlayPosition } from './types.js';
 
 // ---- Position helpers ----
@@ -23,13 +25,26 @@ export function isTeammateWinning(ctx: AIContext): boolean {
   return best.playerIndex === (ctx.myIndex + 2) % 4;
 }
 
-/** Whether the given cards can beat the current best in the trick. */
+/**
+ * Whether the given cards can beat the current best in the trick.
+ *
+ * 甩牌领出且三家都完整跟牌时，引擎按「最长子牌型 / 对子成分」比较
+ * （`compareTwo`），不是整手最大点数：主牌毙副牌甩牌时两手最大牌
+ * 可能都在不受比较的子牌型里。其余情况（单张/对子/拖拉机、槽位
+ * 子集比较）仍用最大有效点数，与既有选牌分支一致。
+ */
 export function canBeat(
   cards: Card[],
   best: { cards: Card[]; playerIndex: number } | null | undefined,
+  leadCards: Card[],
   config: TrumpDeclaration,
 ): boolean {
   if (!best || best.cards.length === 0) return true;
+  if (leadCards.length === cards.length
+      && leadCards.length === best.cards.length
+      && classify(leadCards, config).type === 'throw') {
+    return compareTwo(best.cards, cards, leadCards, config) === 'second';
+  }
   const myMax = Math.max(...cards.map(c => getEffectiveRank(c, config)));
   const bestMax = Math.max(...best.cards.map(c => getEffectiveRank(c, config)));
   return myMax > bestMax;
@@ -66,6 +81,19 @@ export function getTopOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
     if (r !== config.level) return r;
   }
   return Rank.Ten; // fallback
+}
+
+/**
+ * Get the second-highest non-trump rank for a given off-suit.
+ * Level rank cards are trump and skipped: level 2 -> A, K; level=A -> K, Q;
+ * level=K -> A, Q; level=Q -> A, K.
+ */
+export function getSecondOffSuitRank(suit: Suit, config: TrumpDeclaration): Rank {
+  const top = getTopOffSuitRank(suit, config);
+  for (const r of [Rank.Ace, Rank.King, Rank.Queen, Rank.Jack, Rank.Ten]) {
+    if (r !== config.level && r !== top) return r;
+  }
+  return Rank.Nine; // fallback
 }
 
 /** Whether a card is a "big card" (大牌) in its off-suit. */
@@ -137,25 +165,8 @@ export function sortPreferLevelSingle(cards: Card[], config: TrumpDeclaration): 
 }
 
 /**
- * 盖不过 / 必输墩垫一张：按第二家第 5 条 avoid 梯子取最小——
- * 非分单 > 非分对 > 分单 > 分对；同档内优先不拆对，再取有效点数最小。
- * 第三家、第四家与缺主垫副共用。
+ * 盖不过 / 必输墩垫牌已统一由 `avoid-ladder.ts` 的 `selectAvoid` 选牌。
  */
-export function pickLowestAvoid(cards: Card[], ctx: TrumpDeclaration): Card {
-  const weight = (c: Card): number[] => [
-    isPointRank(c.rank) ? 1 : 0,
-    breaksPairIn(cards, c) ? 1 : 0,
-    getEffectiveRank(c, ctx),
-  ];
-  return cards.reduce((a, b) => {
-    const wa = weight(a);
-    const wb = weight(b);
-    for (let i = 0; i < wa.length; i++) {
-      if (wa[i] !== wb[i]) return wa[i] < wb[i] ? a : b;
-    }
-    return a;
-  });
-}
 
 // ---- Sort helpers ----
 

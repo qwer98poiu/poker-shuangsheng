@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { engineStrategy, ai0929Strategy, ai1031Strategy, ai1122Strategy, ai1128Strategy, ai1219Strategy } from '../strategies.js';
+import { engineStrategy, ai0929Strategy, ai1031Strategy, ai1122Strategy, ai1219Strategy, ai1220Strategy } from '../strategies.js';
 import { playMatch } from '../match.js';
 
 /**
@@ -8,9 +8,9 @@ import { playMatch } from '../match.js';
  * 说明该基线需要重新评估（回退会扭曲其真实行为）。
  */
 describe('historical strategies legality', () => {
-  it('ai-1128（dedfb0, 11-28 第二家跟副牌顶张单张时优先不拆结构的非分单张）：无中止、无验牌回退', () => {
-    for (const pair of [40, 41]) {
-      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1128Strategy, engineStrategy], captureEvents: true });
+  it('ai-1220（7bcfcd, 12-20 第三家跟领出含对且第二家没盖过时按 P1 加分）：无中止、无验牌回退', () => {
+    for (const pair of [44, 45]) {
+      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1220Strategy, engineStrategy], captureEvents: true });
       expect(m.abortedHands).toBe(0);
       for (const ev of m.events) expect(ev.errors).toBe(0);
     }

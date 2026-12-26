@@ -4,7 +4,7 @@
  * engine-side differential tests).
  */
 import { aiTryReveal, aiChooseBottomCards, aiLeadPlay, aiFollowPlay } from '@poker/ai';
-import { ai0929, ai1031, ai1122, ai1128, ai1219 } from '@poker/ai';
+import { ai0929, ai1031, ai1122, ai1219, ai1220 } from '@poker/ai';
 import type { Strategy } from './types.js';
 
 export const engineStrategy: Strategy = {
@@ -46,16 +46,6 @@ export const ai1122Strategy: Strategy = {
   follow: (hand, lead, suit, config) => ai1122.aiFollowPlay(hand, lead, suit, config),
 };
 
-/** 快照基线：ai/ 在 dedfb0（2026-11-28，第二家跟副牌顶张单张时优先不拆结构的非分单张）时的版本。 */
-export const ai1128Strategy: Strategy = {
-  name: 'ai-1128',
-  revealsOnlyWhenEffective: true,
-  tryReveal: (hand, dealt, pi, level, cur) => ai1128.aiTryReveal(hand, dealt, pi, level, cur),
-  chooseBottom: (hand, config) => ai1128.aiChooseBottomCards(hand, config),
-  lead: (hand, config) => ai1128.aiLeadPlay(hand, config),
-  follow: (hand, lead, suit, config) => ai1128.aiFollowPlay(hand, lead, suit, config),
-};
-
 /** 快照基线：ai/ 在 287f32（2026-12-19，取消避分梯子第 3 档庄家方 40 门）时的版本。 */
 export const ai1219Strategy: Strategy = {
   name: 'ai-1219',
@@ -66,13 +56,23 @@ export const ai1219Strategy: Strategy = {
   follow: (hand, lead, suit, config) => ai1219.aiFollowPlay(hand, lead, suit, config),
 };
 
-/** Resolve a strategy by name ('ai-latest' | 'ai-1219' | 'ai-1128' | 'ai-1122' | 'ai-1031' | 'ai-0929'). */
+/** 快照基线：ai/ 在 7bcfcd（2026-12-20，第三家跟领出含对且第二家没盖过时按 P1 加分）时的版本。 */
+export const ai1220Strategy: Strategy = {
+  name: 'ai-1220',
+  revealsOnlyWhenEffective: true,
+  tryReveal: (hand, dealt, pi, level, cur) => ai1220.aiTryReveal(hand, dealt, pi, level, cur),
+  chooseBottom: (hand, config) => ai1220.aiChooseBottomCards(hand, config),
+  lead: (hand, config) => ai1220.aiLeadPlay(hand, config),
+  follow: (hand, lead, suit, config) => ai1220.aiFollowPlay(hand, lead, suit, config),
+};
+
+/** Resolve a strategy by name ('ai-latest' | 'ai-1220' | 'ai-1219' | 'ai-1122' | 'ai-1031' | 'ai-0929'). */
 export function strategyByName(name: string): Strategy {
   if (name === 'ai-latest') return engineStrategy;
+  if (name === 'ai-1220') return ai1220Strategy;
   if (name === 'ai-1219') return ai1219Strategy;
-  if (name === 'ai-1128') return ai1128Strategy;
   if (name === 'ai-1122') return ai1122Strategy;
   if (name === 'ai-1031') return ai1031Strategy;
   if (name === 'ai-0929') return ai0929Strategy;
-  throw new Error(`未知策略: ${name}（可选: ai-latest, ai-1219, ai-1128, ai-1122, ai-1031, ai-0929）`);
+  throw new Error(`未知策略: ${name}（可选: ai-latest, ai-1220, ai-1219, ai-1122, ai-1031, ai-0929）`);
 }
