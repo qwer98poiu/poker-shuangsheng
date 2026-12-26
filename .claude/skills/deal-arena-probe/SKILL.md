@@ -352,7 +352,7 @@ pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
 **对局竞技场**（一般不跑，见注意事项）：
 
 ```markdown
-**验证（对局竞技场）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，固定 N 场（N/2 对决，M 小手）。胜率 A/B/平 = …，p̂=…，序贯判定（zc=…，K=…；双侧 99%），名义区间 …。
+**验证（对局竞技场）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x…`，固定 N 场（N/2 对决，M 小手）。胜率 A/B/平 = …，p̂=…，99% Wilson 下界=…（双侧 99%，名义判定）。
 ```
 
 - **条件行只写**：A/B 是什么策略、seed、等级、probe 条件、实际发牌；自检压成一句。不写
@@ -410,7 +410,7 @@ pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
 3. 用 `sequentialSignificance(..., c2, nominalZ)` 在合并时间轴重放，首次越界即合并结论
    （不是只看最终点）。
 4. 条件 FPR：`q = (P(前段或后段越界) − α1)/(1−α1)`，前段用 c1、后段用 c2；用同一分段递推
-   在脚本里算。给定第一次阴性的参考值：deal≈0.44%、综合≈0.34%（n1=各自上限；n1 越小越接近 1%，
+   在脚本里算。给定第一次阴性的参考值：deal≈0.44%（n1=上限；n1 越小越接近 1%，
    仍 ≤1%）。实际合并还条件在第二次阴性上，值更低。
 5. 全流程 FPR ≈ α1+(1−α1)(α2+(1−α2)q)≈2.3%（含两次运行自身的检查）。报告写
    「以第一次阴性为条件的合并 FPR ≤1%；全流程 FPR=X%」，标 `exact:false`，不能写「99% 显著」。
@@ -421,10 +421,6 @@ pHat/ciLower 为名义展示）；`tripleSignificance.basis = "nominal"`。
 pilot→M 之间的检查点、且可能未到 C 就停（futility/T′），`history` 不是完整的计划检查序列；
 不能套用上面的 K-only 规则合并。第一版 probe 与自适应互斥（`--probe-module` +
 `--until-significant` 直接报错），自适应口径单独立项。
-
-**综合竞技场变体**（对局竞技场一般不跑，仅用户明确要求时用）：`mergeStats` 合并 `strategies.A/B`；
-`scoreA = A.matches.won + 0.5*draws`，`n = matches.played`；检查点用 `generalArenaCheckpoints`；
-c2 读第二次的 zc；展示双侧 99%（名义）。
 
 **脚本输出**：combined n、p̂、名义区间、首次越界点、合并结论、条件 FPR、全流程 FPR、
 `exact:false`。不提交、不做成 CLI。

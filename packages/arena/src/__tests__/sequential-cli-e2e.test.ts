@@ -35,7 +35,7 @@ function tmpJson(): string {
 }
 
 describe('序贯判定 CLI e2e', () => {
-  it('综合：JSON 含 meta.significance / history / outcome.decision 字段', async () => {
+  it('综合：名义 99% 判定，JSON 不含序贯/自适应字段', async () => {
     const out = tmpJson();
     const r = await runCli('run.ts', [
       '--pairs', '1', '--max-matches', '2', '--step-matches', '2', '--workers', '1',
@@ -43,75 +43,35 @@ describe('序贯判定 CLI e2e', () => {
       '--skip-follow-verify', '--seed', '0x0000000000000001', '--out', out,
     ]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('显著性: 序贯常数边界 zc=');
+    expect(r.stdout).not.toContain('序贯');
+    expect(r.stdout).not.toContain('自适应');
     expect(r.stdout).toContain('已完赛');
     expect(r.stdout).toContain('leader=');
     expect(r.stdout).toContain('p̂=');
 
     const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
-    expect(doc.meta.significance.method).toBe('sequential-constant-boundary');
-    expect(doc.meta.significance.sides).toBe(2);
-    expect(doc.meta.significance.alphaOneSided).toBe(0.005);
-    expect(doc.meta.significance.nominalZ).toBe(2.576);
-    expect(doc.meta.significance.looks).toBe(1);
-    expect(doc.meta.significance.checkpoints).toEqual([2]);
-    expect(doc.meta.significance.history).toHaveLength(1);
-    expect(doc.meta.significance.history[0].n).toBe(2);
-    expect(doc.meta.significance.history[0].scoreA).toBe(1);
-    expect(doc.outcome.decisionZ).toBe(doc.meta.significance.zc);
-    expect(doc.outcome.looks).toBe(1);
-    expect(doc.outcome.nominalZ).toBe(2.576);
+    expect(doc.meta.minMatches).toBe(2);
+    expect(doc.meta.maxMatches).toBe(2);
+    expect(doc.meta.stepMatches).toBe(2);
+    expect(doc.meta).not.toHaveProperty('significance');
+    expect(doc.meta).not.toHaveProperty('untilSignificant');
     expect(doc.outcome.z).toBe(2.576);
-
-    const seqLine = r.stdout.split('\n').find(l => l.includes('序贯判定:'));
-    expect(seqLine).toBeDefined();
-    expect(seqLine).not.toContain('leader=');
+    expect(doc.outcome.pairsEvaluated).toBe(1);
+    expect(doc.outcome.n).toBe(2);
+    expect(doc.outcome).not.toHaveProperty('decisionZ');
+    expect(doc.outcome).not.toHaveProperty('decisionLower');
+    expect(doc.outcome).not.toHaveProperty('looks');
+    expect(doc.outcome).not.toHaveProperty('nominalZ');
+    expect(doc.outcome).not.toHaveProperty('stopReason');
   }, 180_000);
 
-  it('综合自适应：大 δ 小样本秒级结束，JSON 含 C/p_min/stopReason', async () => {
-    const out = tmpJson();
-    const r = await runCli('run.ts', [
-      '--until-significant', '--pairs', '50', '--step-matches', '100',
-      '--min-effect', '0.2', '--workers', '1',
-      '--strategy-a', 'ai-latest', '--strategy-b', 'ai-latest',
-      '--skip-follow-verify', '--seed', '0x0000000000000001', '--out', out,
-    ]);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('自适应 until-significant');
-    expect(r.stdout).toContain('pilot n=100');
-    expect(r.stdout).toContain('停止原因:');
-    expect(r.stdout).not.toContain('目标调整:');
-
-    const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
-    const sig = doc.meta.significance;
-    expect(sig.mode).toBe('adaptive-until-significant');
-    expect(sig.minEffect).toBe(0.2);
-    expect(sig.pMin).toBeCloseTo(0.7, 12);
-    expect(sig.cap).toBe(100);
-    expect(sig.looks).toBe(1);
-    expect(sig.possibleCheckpoints).toEqual({ first: 100, last: 100, step: 100, count: 1 });
-    expect(sig.pilot.n).toBe(100);
-    expect(sig.futility.rate).toBeCloseTo(0.7, 12);
-    expect(sig.futility.triggered).toBe(true);
-    expect(sig.history).toHaveLength(1);
-    expect(sig.history[0].n).toBe(100);
-    expect(doc.meta.minMatches).toBe(100);
-    expect(doc.meta.maxMatches).toBe(100);
-    expect(doc.outcome.stopReason).toBe('futility-rate');
-    expect(doc.outcome.cap).toBe(100);
-    expect(doc.outcome.pMin).toBeCloseTo(0.7, 12);
-    expect(doc.outcome.looksTested).toBe(1);
-    expect(doc.outcome.verdict).toContain('无法分辨');
-  }, 180_000);
-
-  it('自适应模式拒绝 --max-matches', async () => {
-    const r = await runCli('run.ts', [
-      '--until-significant', '--pairs', '50', '--max-matches', '2000',
-      '--workers', '1', '--strategy-a', 'ai-latest', '--strategy-b', 'ai-latest',
-      '--skip-follow-verify', '--seed', '0x0000000000000001', '--no-json',
-    ]);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain('自适应模式的 C 由 --min-effect 反解');
+  it('综合已移除 --until-significant 与 --min-effect（报未知参数）', async () => {
+    for (const flag of ['--until-significant', '--min-effect']) {
+      const r = await runCli('run.ts', [flag, '--no-json', '--seed', '0x1']);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain('未知参数');
+      expect(r.stderr).toContain(flag);
+    }
   }, 60_000);
 
   it('发牌自适应：大 δ 小样本，JSON 含 C/p_min/stopReason', async () => {

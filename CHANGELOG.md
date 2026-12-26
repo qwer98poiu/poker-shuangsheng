@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-26 11:30
+
+### 综合竞技场还原为名义 99% 判定并移除 --until-significant / --min-effect
+
+**问题**：综合竞技场原本用名义双侧 99% Wilson 判定；2026-12-12 引入按 K 校准的序贯常数边界 `zc` 后，停止与结论改用 `zc`（综合竞技场主要用于测量，名义显著区间已足够）；后续 `--until-significant` 的 pilot/M/T′/C 自适应状态机也套在序贯判定上，与还原后的普通模式行为完全相同。
+
+**修复**：`run.ts` 回到引入序贯判定前的逻辑：`checkSignificance`（名义双侧 99%，Z=2.576）判定，达到最小样本（2×pairs）且显著即停，动态进度目标按名义 `requiredMatchesForSignificance` 重估；删除 `--until-significant`、`--min-effect`（未知参数报错）、自适应状态机与上限反解接线、`meta.significance` 与 `outcome` 的序贯字段、报告「序贯判定」行，checkpoint/JSON meta 去掉 `untilSignificant`（`progress.ts` 的 `CheckpointMeta` 同步清理 `untilSignificant`/`significance`/`adaptive`）；保留 `ai-1219` 默认 `--strategy-b` 与 `--skip-follow-verify`。同步更新 README 中英、CLAUDE.md 与 `deal-arena-probe` skill 的综合竞技场说明。
+
+**新增 2 项测试、删除 3 项测试、修改 1 项测试**（sequential-cli-e2e.test.ts：新增 2 项、删除 3 项；progress.test.ts：修改 1 项），引擎 291 项 + ai 1464 项 + arena 397 项 + CLI 87 项 + client 256 项 = 2495 项通过。
+
+- **影响文件**：`packages/arena/src/run.ts`、`packages/arena/src/progress.ts`、`packages/arena/src/__tests__/sequential-cli-e2e.test.ts`、`packages/arena/src/__tests__/progress.test.ts`、`README.md`、`CLAUDE.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-12-25 22:24
 
 ### 补齐加分选牌的 add/full 比较并优先第四家常主分单张（级 10/K）

@@ -62,7 +62,7 @@ Cards are played in patterns that must be **matched** by subsequent players:
 - **AI** ([`packages/ai`](packages/ai/)) — The live `ai-latest` strategy (including NT trump tracking) plus frozen historical strategy snapshots behind one facade; newly extracted baselines land here verbatim.
 - **CLI** ([`packages/cli`](packages/cli/)) — Terminal-based interactive play with full-color card display.
 - **Client** ([`packages/client`](packages/client/)) — React + Vite web frontend with Zustand state management (playable: south-seat human vs 3 AIs, or 4-AI spectator).
-- **Arena** ([`packages/arena`](packages/arena/)) — Headless strategy tournament: mirrored full matches (2→A, with 必打 K/A) and a per-deal arena (configurable declarer seats × three legs; fixed P0 by default), K-calibrated sequential 99% significance testing, and 17+ technical metrics.
+- **Arena** ([`packages/arena`](packages/arena/)) — Headless strategy tournament: mirrored full matches (2→A, with 必打 K/A) and a per-deal arena (configurable declarer seats × three legs; fixed P0 by default), 99%-CI significance testing, and 17+ technical metrics.
 
 ### NT Trump Tracker
 
@@ -70,12 +70,11 @@ In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2
 
 ## Strategy Arena
 
-`packages/arena` pits two AI strategies against each other over full matches (2→A) to decide, at a K-calibrated sequential 99% level, whether one wins significantly more than the other.
+`packages/arena` pits two AI strategies against each other over full matches (2→A) to decide, at 99% confidence, whether one wins significantly more than the other.
 
 - **Mirror pairs (对决)** — One 对决 = two matches: strategy A sits seats 0&2 in one, strategy B sits 0&2 in the other. Both matches share the same decks (hand i of both matches uses the same deal), so P0 holds identical 25 cards in both — different strategies still produce different trumps, upgrade pacing, and outcomes.
 - **必打 K/A** — Levels K and A must be *won while banker* to pass: a 闲家 taking over at K stays at K; the banker winning at A ends the match. Takeover/advancement both use the attacker's final points including the bottom (抠底).
-- **Significance** — p̂ = (wins + 0.5×draws)/n. Stopping and the verdict use a sequential constant boundary `zc` calibrated for the number of stopping checks K actually planned (two-sided overall 99%, 0.5% per direction); the displayed p̂ and 99% Wilson interval are **nominal**. K follows from `--pairs` / `--step-matches` / `--max-matches`, so fix the budget before the run — a two-sided 99% design needs ~15% more samples than a one-sided one at p=0.51. Dynamic target projection uses `zc`. A draw exists only at the **mirrored-pair** level: a pair whose two legs split 1-1 gives each side one win and one loss (0.5 wins per match). A single match always ends with a winner — the 200-hand cap's draw path has never fired (measured: 300 pairs / 600 matches, `drawn` = 0, 132 pairs split 1-1).
-- **Budget and merging** — If the budget is uncertain, set `--max-matches` high up front; the run still stops early when significant. Post-hoc merging of two runs is an ad-hoc conditional analysis (K-only boundary, labelled nominal with the actual FPR), not a CLI feature.
+- **Significance** — p̂ = (wins + 0.5×draws)/n; the 99% Wilson lower bound must exceed 0.5. Checks begin at the minimum sample (2×pairs) and repeat every `stepMatches` matches; the run stops immediately once significant. A draw exists only at the **mirrored-pair** level: a pair whose two legs split 1-1 gives each side one win and one loss (0.5 wins per match). A single match always ends with a winner — the 200-hand cap's draw path has never fired (measured: 300 pairs / 600 matches, `drawn` = 0, 132 pairs split 1-1).
 - **Dynamic progress target** — Before the minimum sample the progress denominator is fixed at 2×pairs; afterwards, if not yet significant, it projects the total matches needed under the current p̂ (rounded up to a `stepMatches` multiple), with the reason printed when it changes.
 - **Progress & checkpoints** — A progress line every 100 matches (with ETA); every `stepMatches` matches the significance result is printed and `results/checkpoint.json` is written; Ctrl+C saves partial results and exits gracefully. No resume — every run starts from 0.
 - **Upgrade log** — `--detail-pair N` prints the per-hand upgrade records of both mirrored matches side by side (same deck), showing banker side, both levels at hand start, attacker points, and the upgrade result.
@@ -184,10 +183,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1219
 
 | Flag | Default | Description |
 |---|---|---|
-| `--pairs N` | 5000 | Minimum sample (= 2N matches; adaptive mode uses the first possible checkpoint ≥ 2N as M) |
-| `--until-significant` | — | Adaptive mode: run a pilot at the first possible checkpoint; at M stop if the leader's p̂ < p_min (futility), otherwise run to T′ = min(2×required, C) and stop there if still not significant. C is reverse-solved from `--min-effect`; the sequential zc is calibrated over the full possible-checkpoint plan, so skipped checks do not change it. Rejected together with `--max-matches` |
-| `--min-effect D` | 0.002 | Minimum detectable effect δ (p_min = 0.5+δ); sets the futility threshold and the reverse-solved cap C |
-| `--max-matches N` | 100000 | Match cap (must be ≥ 2×pairs; not allowed with `--until-significant`) |
+| `--pairs N` | 5000 | Minimum sample (= 2N matches) |
+| `--max-matches N` | 100000 | Match cap (must be ≥ 2×pairs) |
 | `--step-matches N` | 1000 | Interval (in matches) for significance checks and checkpoints |
 | `--seed SEED` | random | 64-bit seed (decimal or `0x` hex) — same seed + flags reproduce identical decks and results |
 | `--workers W` | logical cores | Parallel child processes (1 = in-process) |
@@ -198,8 +195,6 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1219
 | `--skip-follow-verify` | — | Formal runs only (rejected with `--benchmark` / `--detail-pair`): skip `validateFollow` on follows; lead and throw validation stay. Speeds up large runs at the cost of losing the follow-legality check; JSON/checkpoint record `followVerify: false` |
 | `--out PATH` | `results/arena-<ts>.json` | JSON report path |
 | `--no-json` | — | Skip JSON export |
-
-With `--until-significant` the ladder is adaptive: the pilot at the first possible checkpoint decides whether the pilot→M checks run (its projected required ≤ M) or are skipped; at M an unresolved leader with p̂ < p_min stops immediately (`无法分辨`, not a proof of p = 0.5), otherwise the target becomes T′, the smallest possible checkpoint ≥ min(2×required, C). C is the sample at which the sequential boundary calibrated over the full possible-checkpoint plan would just declare significance at true p = p_min; it is a fixed point because zc depends on the number of checkpoints K(C), and startup prints C, K and zc. With the default δ = 0.002 the cap is in the hundreds of thousands of matches, so the startup line also serves as a runtime warning. Stopping at T′ or C means the effect is below the configured resolution; it does not certify equivalence.
 
 #### Deal arena
 
@@ -360,7 +355,7 @@ MIT — see [LICENSE](LICENSE).
 - **[`packages/ai`](packages/ai/)** — AI 策略：现行 `ai-latest`（含 NT 记牌器）与冻结的历史基线，统一 facade；新提取的基线原样放入此包。
 - **[`packages/cli`](packages/cli/)** — 终端交互版，支持全色彩牌面显示。
 - **[`packages/client`](packages/client/)** — React 网页前端（可玩：南座人类 vs 3 AI，或 4 AI 观战）。
-- **[`packages/arena`](packages/arena/)** — 策略竞技场：完整对局（2→A，含必打 K/A）镜像对决，以及按发牌统计、庄位可配置（默认固定 P0）的三腿竞技场；按 K 校准的序贯 99% 显著性判定，输出 17+ 项技术指标。
+- **[`packages/arena`](packages/arena/)** — 策略竞技场：完整对局（2→A，含必打 K/A）镜像对决，以及按发牌统计、庄位可配置（默认固定 P0）的三腿竞技场；99% 置信度显著性判定，输出 17+ 项技术指标。
 
 ### NT 记牌器
 
@@ -368,12 +363,11 @@ MIT — see [LICENSE](LICENSE).
 
 ## 策略竞技场
 
-`packages/arena` 让两套 AI 策略在完整对局（2→A）中镜像对决，以按 K 校准的序贯 99% 水平判定一方胜率是否显著优于另一方。
+`packages/arena` 让两套 AI 策略在完整对局（2→A）中镜像对决，以 99% 置信度判定一方胜率是否显著优于另一方。
 
 - **镜像对决（对决）**：每对决 = 两场对局——策略 A 坐 0/2 号位一场、策略 B 坐 0/2 号位一场；两场共享同一发牌序列（第 i 小局同副牌），P0 两场拿到相同的 25 张——不同策略仍会产生不同的主花色、升级节奏与结果。
 - **必打 K/A**：K 和 A 必须**当庄打赢**才能越过——闲家在 K 上台只能停在 K；庄家在 A 打赢即胜出。上台判定与升级统一用含抠底的闲家最终分。
-- **显著性判定**：p̂ = (胜 + 0.5×平)/n。停止与结论用按计划检查次数 K 校准的序贯常数边界 `zc`（双侧整体 99%，每方向 0.5%）；展示的 p̂ 与 99% Wilson 区间是**名义值**。K 由 `--pairs` / `--step-matches` / `--max-matches` 决定，预算须在开跑前定好——双侧 99% 在 p=0.51 时约比单向多 15% 样本；动态目标推算用 `zc`。「平」只出现在**镜像对决**层面：一对的两条腿各赢一场（1-1）时两边各记一胜一负，折合每场 0.5 胜。单场必有胜负——200 小局封顶的平局分支从未触发（实测 300 对决 / 600 场，`drawn` 恒为 0，其中 132 对 1-1）。
-- **预算与合并**：预算不确定就把 `--max-matches` 开大，显著会早停；两次运行的事后合并是临时条件分析（K-only 边界，标 nominal 并写实际 FPR），不提供 CLI。
+- **显著性判定**：p̂ = (胜 + 0.5×平)/n，99% Wilson 区间下界 > 0.5 即显著。最小样本（2×pairs）后每 `stepMatches` 场检查一次，显著立即停止；「平」只出现在**镜像对决**层面：一对的两条腿各赢一场（1-1）时两边各记一胜一负，折合每场 0.5 胜。单场必有胜负——200 小局封顶的平局分支从未触发（实测 300 对决 / 600 场，`drawn` 恒为 0，其中 132 对 1-1）。
 - **动态进度基准**：最小样本前进度分母固定为 2×pairs；之后未显著时按当前胜率推算显著所需总场数（向上取整到 stepMatches 的倍数），基准变化时说明原因。
 - **进度与检查点**：每 100 场一行进度（含 ETA）；每 `stepMatches` 场输出显著性并写 `results/checkpoint.json`；Ctrl+C 保存部分结果后优雅退出。不支持恢复，每次从 0 开始。
 - **升级记录**：`--detail-pair N` 并排输出该对决镜像两场的逐手升级记录（同一副牌），含庄家方、双方等级、闲家得分与升级结果。
@@ -482,10 +476,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1219
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--pairs N` | 5000 | 最小样本（=2N 场对局；自适应模式取第一个 ≥ 2N 的可能检查点为 M） |
-| `--until-significant` | — | 自适应：第一个可能检查点跑 pilot；到 M 仍未显著且领先方 p̂ < p_min 即停（无法分辨），否则跑到 T′ = min(2×required, C) 再判。C 由 `--min-effect` 反解；序贯 zc 按可能检查点全集校准，跳过的检查不改变 zc。与 `--max-matches` 同用报错 |
-| `--min-effect D` | 0.002 | 最小可检出效应 δ（p_min = 0.5+δ）；决定 futility 阈值与反解上限 C |
-| `--max-matches N` | 100000 | 对局上限（须 ≥ 2×pairs；自适应模式禁用） |
+| `--pairs N` | 5000 | 初始对决数（=2N 场对局，最小样本） |
+| `--max-matches N` | 100000 | 对局上限（须 ≥ 2×pairs） |
 | `--step-matches N` | 1000 | 显著性检查与检查点的间隔场数 |
 | `--seed SEED` | 随机 | 64 位随机种子（十进制或 `0x` 十六进制）——同 seed 同参数的每手 deck 与结果完全复现 |
 | `--workers W` | 逻辑核数 | 并行子进程数（1 = 进程内） |
@@ -496,8 +488,6 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1219
 | `--skip-follow-verify` | — | 仅正式跑可用（与 `--benchmark` / `--detail-pair` 同用会报错）：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。用于大样本提速，代价是失去跟牌合法性检查；JSON/checkpoint 记录 `followVerify: false` |
 | `--out PATH` | `results/arena-<时间>.json` | JSON 报告导出路径 |
 | `--no-json` | — | 不导出 JSON |
-
-`--until-significant` 下的样本阶梯是自适应的：第一个可能检查点的 pilot 按实际胜率推算 required，决定 pilot→M 之间的检查是启用（required ≤ M）还是跳过；到 M 仍未显著时，领先方 p̂ < p_min 立即停（「无法分辨」，不是 p = 0.5 的等价证明），否则目标改为 T′——不小于 min(2×required, C) 的最小可能检查点。C 是「真实 p = p_min 时，按可能检查点全集校准的序贯边界刚好显著」的样本数；zc 依赖检查点数量 K(C)，因此 C 是固定点迭代解出的，启动时打印 C/K/zc。默认 δ = 0.002 时 C 在几十万场量级，启动行同时也是运行时长警告。在 T′ 或 C 停下只说明效应低于当前 δ 的分辨率，不构成等价性结论。
 
 #### Deal（发牌）竞技场
 

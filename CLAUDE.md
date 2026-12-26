@@ -47,7 +47,7 @@
 
 | 改动 | 连带义务 |
 |---|---|
-| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（竞技场序贯判定：按 K 校准；综合=双侧 99%，deal=单侧 99%；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 README）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
+| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（综合=名义双侧 99%，99% Wilson 下界 > 0.5；deal=序贯判定，按 K 校准、单侧 99%；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 README）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
 | 共享引擎代码（`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌） | README 中英「现行刻度」表全表重测（口径变了另开一表） |
 | GUI 组件位置 | 跑 `layout-regression` skill |
 | 提取/归档 AI 基线 | `extract-ai-baseline` skill |
@@ -140,7 +140,7 @@ Co-Authored-By: DeepSeek V4.1 Flash (Claude Code) <noreply@deepseek.com>
 分析产物是草稿，不进 main。分析没有固定流程，按问题选方法；硬约束：
 
 - **先拿事实**：先执行代码拿到结果，再思考；不要先手推逻辑或凭规格推断。按问题形态选工具（见下）。
-- **样本有预算**：开跑前定样本上限，到上限即停。不得为追求显著性反复加大样本，也不要把竞技场的默认上限当作“跑完再说”（默认值会变，必须自己设预算）。有限样本下若有变显著的趋势（p̂ > 0.5 但序贯未过，或随样本单调改善），停下来报告趋势与已测样本；大样本由用户手动跑，或取得明确授权后再跑。
+- **样本有预算**：开跑前定样本上限，到上限即停。不得为追求显著性反复加大样本，也不要把竞技场的默认上限当作“跑完再说”（默认值会变，必须自己设预算）。有限样本下若有变显著的趋势（p̂ > 0.5 但下界仍 ≤ 0.5，或随样本单调改善），停下来报告趋势与已测样本；大样本由用户手动跑，或取得明确授权后再跑。
   - 固定样本：对局用 `--max-matches 2×pairs`，发牌用 `--max-deals = --min-deals`。
 - **结论自足**：数字 + 样本量 + 显著性 + 可复现命令（种子、环境）；读者只 checkout main 就能理解并验证。区分「可疑候选」与「定论」：只比较本墩、不看未来价值的结果不能当最终结论。
 - **显著性单位是发牌**：三元组共享牌局、不独立。
@@ -164,7 +164,7 @@ Co-Authored-By: DeepSeek V4.1 Flash (Claude Code) <noreply@deepseek.com>
 | 对局 | `npm run arena -- --pairs <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 对局 |
 | 发牌 | `npm run arena:deal -- --min-deals <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 一副牌 |
 
-判据：竞技场输出的序贯 `significant`/verdict（按 K 校准；综合=双侧 99%，deal=单侧 99%）；报告中的 p̂/区间是名义展示值。带 `--until-significant` 的自适应模式上限 C 由 `--min-effect` 反解（p_min=0.5+δ），M 处 p̂<p_min 即停「无法分辨」，否则到 T′/C 停；判据读 `stopReason`/verdict，样本预算由 δ 决定而不是 `--max-*`。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
+判据：综合竞技场用 99% Wilson 下界 > 0.5（名义双侧 99%）；deal 竞技场用输出的序贯 `significant`/verdict（单侧 99%，按 K 校准）；报告中的 p̂/区间是名义展示值。deal 带 `--until-significant` 的自适应模式上限 C 由 `--min-effect` 反解（p_min=0.5+δ），M 处 p̂<p_min 即停「无法分辨」，否则到 T′/C 停；判据读 `stopReason`/verdict，样本预算由 δ 决定而不是 `--max-*`。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
 
 ## 参考
 

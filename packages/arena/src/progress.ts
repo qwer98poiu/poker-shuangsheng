@@ -73,17 +73,11 @@ export interface CheckpointMeta {
   strategyA: string;
   strategyB: string;
   minMatches: number;
-  /** 不设最小样本、任一显著即停（--until-significant）。 */
-  untilSignificant: boolean;
   maxMatches: number;
   stepMatches: number;
   /** false = 本次正式跑跳过了跟牌验牌（--skip-follow-verify）。 */
   followVerify: boolean;
   startedAt: string;
-  /** 序贯判定元数据（zc/K/α/名义 z），写入检查点供事后查看。 */
-  significance?: Record<string, unknown>;
-  /** 自适应 until-significant 的运行状态（仅自适应模式）。 */
-  adaptive?: Record<string, unknown>;
 }
 
 /**
