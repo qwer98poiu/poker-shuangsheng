@@ -103,9 +103,9 @@ In NT (no-trump) mode, 12 constant trump cards (Big Joker × 2, Small Joker × 2
 
     | Strategy | Elo |
     |---|---|
-    | `ai-latest` | TBD |
+    | `ai-latest` | 1523 |
     | `ai-1220` | 1483 |
-    | `ai-1219` | 1424 |
+    | `ai-1219` | 1422 |
     | `ai-1128` | 1396 |
     | `ai-1122` | 1374 |
     | `ai-1115` | 1363 |
@@ -399,9 +399,9 @@ MIT — see [LICENSE](LICENSE).
 
     | 策略 | Elo |
     |---|---|
-    | `ai-latest` | 待重测 |
+    | `ai-latest` | 1523 |
     | `ai-1220` | 1483 |
-    | `ai-1219` | 1424 |
+    | `ai-1219` | 1422 |
     | `ai-1128` | 1396 |
     | `ai-1122` | 1374 |
     | `ai-1115` | 1363 |
