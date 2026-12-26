@@ -4,30 +4,37 @@
  * 与 CLI 分离：`deal-run.ts` 在模块加载时执行 `main()`，测试 import 它会直接跑 CLI；
  * 这里只放与进程/IO 无关的循环逻辑，批量跑牌、时钟、输出经 `deps` 注入。
  *
- * 统计单位 = 发牌。进度行每 `PROGRESS_DEALS` 副刷新一次；min-deals 之前只在总副数
- * step 格点输出参考行（不判定显著性）；到达 min-deals 后才开始全场景判定，并在这时
- * 惰性构造 probe 网格。之后两套网格独立判定：全场景只在总副数 step 格点判定，
- * probe 每跨过一个受影响检查点即判定，未触发停止时不输出，触发停止（含 affected-cap）
- * 时输出带 CI 的进度行并停止。max-deals 处全场景冻结（不再判定），
- * 若 probe 尚未停止则继续追加发牌并在每个 probe 格点输出，最多再发 max-deals 副。
+ * 统计单位 = 发牌。进度行每 `PROGRESS_DEALS` 副刷新一次。两种模式：
  *
- * 目标（进度基准）是纯显示状态：最小样本边界先重估一次，之后每
- * `TARGET_RETARGET_CHECKS` 个显著性检查点重估一次；候选相对当前目标变化超过
- * ±33% 才采纳，目标被跑满时立即重估。最小样本边界同时是一次检查/停止点。
+ * - 普通（非 until-significant）：min-deals 之前只在总副数 step 格点输出参考行
+ *   （不判定显著性）；到达 min-deals 后才开始全场景判定，并在这时惰性构造 probe
+ *   网格。之后两套网格独立判定：全场景只在总副数 step 格点判定，probe 每跨过一个
+ *   受影响检查点即判定。max-deals 处全场景冻结（不再判定），若 probe 尚未停止则
+ *   继续追加发牌并在每个 probe 格点输出，最多再发 max-deals 副。进度目标初始为
+ *   min-deals，到达且未停后改为 max-deals（之后不再重估；追加阶段以 max-deals 为
+ *   基准，百分比可 >100%）。
+ * - until-significant：min-deals 之前不判定；到达 min-deals（M）时按当前胜率
+ *   （全局 / probe 受影响时钟）用固定 zc 推算 d，构造 0.5d…2.0d 标准 16 点网格并
+ *   截断（见 deal-until-grid.ts），双网格独立判定、终点较小者为主网格；M 处 B 领先、
+ *   平局、probe 无受影响发牌或主网格被裁空均立即停「无法分辨」。max-deals 处若主
+ *   网格为受影响且尚未到终点则冻结全场景并追加发牌（上限 2×max-deals）。进度目标
+ *   在 M 处调整为 zc 推算所需、到达后调整为终点（追加阶段基准为 max-deals）。
  */
 import { mergeDealStats } from './deal-arena.js';
 import type { DealStats } from './deal-arena.js';
-import { requiredMatchesForSignificance, Z } from './significance.js';
+import { Z } from './significance.js';
 import { coreStopKind, coreStopKindForStats, corePtsBucket, ptsSignificance } from './deal-criteria.js';
+import type { CoreStopKind } from './deal-criteria.js';
 import type { PairedBucket } from './intervals.js';
 import type { ProbeStop } from './probe-clock.js';
 import { sequentialSignificance } from './sequential.js';
 import type { SequentialSignificance } from './sequential.js';
 import { formatDuration, estimateRemaining } from './progress.js';
 import type { ProgressLines } from './progress.js';
-import { reviseTarget, TARGET_RETARGET_CHECKS } from './target.js';
-import { recordAdaptive, shouldTestAdaptive } from './until-significant.js';
-import type { AdaptiveFlowConfig, AdaptiveFlowState } from './until-significant.js';
+import {
+  firstTargetDeals, planUntilGrids,
+} from './deal-until-grid.js';
+import type { DealUntilPlan, UntilStopReason } from './deal-until-grid.js';
 
 /** 工作分块粒度（发牌数）：一批最多跑这么多副，也是最小样本的下限。 */
 export const BATCH_DEALS = 25;
@@ -35,22 +42,14 @@ export const BATCH_DEALS = 25;
 /** 进度行刷新节奏（发牌数），与整体竞技场的每 100 场一致。 */
 export const PROGRESS_DEALS = 100;
 
-/** 自适应 until-significant 的运行时（配置 + 可变状态）。 */
-export interface AdaptiveLadder {
-  config: AdaptiveFlowConfig;
-  flow: AdaptiveFlowState;
-}
-
 export interface DealLadderArgs {
   workers: number;
   minDeals: number;
   stepDeals: number;
   maxDeals: number;
-  /** 自适应 until-significant（= 旧 --until-significant；普通模式为 false）。 */
+  /** until-significant：M 处固定网格 + 双时钟（普通模式为 false）。 */
   untilSignificant: boolean;
-  /** 自适应模式：pilot/M/T′ 状态机；提供时 maxDeals 不再作为上限。 */
-  adaptive?: AdaptiveLadder;
-  /** 序贯判定边界；默认 Z（保持旧行为）。 */
+  /** 序贯判定边界；默认 Z（非 until 旧行为）。 */
   zc?: number;
   /** 展示用名义 z；默认 Z。 */
   nominalZ?: number;
@@ -105,13 +104,17 @@ export interface ProbeCheckpointResult {
 export interface DealLadderState {
   acc: DealStats;
   outcome: SequentialSignificance;
-  /** 当前目标发牌数（达标未显著时被推算上调）。 */
+  /** 当前目标发牌数。 */
   target: number;
   interrupted: boolean;
   /** 每个可停检查点的累计快照。 */
   history: DealCheckpointRecord[];
-  /** 停止触发源（非自适应模式）；报告口径据此选择。 */
+  /** 停止触发源；报告口径据此选择。 */
   stopTrigger?: StopTrigger | null;
+  /** until-significant 的停止原因（新枚举）。 */
+  stopReason?: UntilStopReason | null;
+  /** until-significant 的主网格（M 处确定）。 */
+  primaryGrid?: 'global' | 'probe' | null;
   /** probe 时钟触发停止时的判定快照。 */
   probeStop?: ProbeStop | null;
   /** 全场景统计冻结的发牌数（max-deals 后只跑 probe）；未冻结为 null。 */
@@ -129,13 +132,12 @@ export interface DealLadderDeps {
   lines: ProgressLines;
   /** probe 受影响子集的累计显著性快照；null/未提供 = 不打印。 */
   probeStatus?(): ProbeStatus | null;
-  /**
-   * probe 模式的目标推算（总发牌单位）；null/未提供 = 按总胜率推算。
-   * 改牌子集显著所需样本换算回总发牌数，进度与 ETA 才对应实际早停点。
-   */
-  probeProjectTarget?(): { target: number; why: string } | null;
-  /** min-deals 边界初始化 probe 网格；返回 inert=true 表示 s=0 立即停止。 */
+  /** min-deals 边界初始化 probe 网格（非 until）；inert=true 表示 s=0 立即停止。 */
   probeOnMinDeals?(): { inert: boolean } | null;
+  /** until-significant：按受影响检查点构造 probe 时钟。 */
+  initUntilProbeClock?(checkpoints: number[], zc: number): void;
+  /** until-significant：M 处网格计划确定后的回调（供 JSON meta）。 */
+  onUntilPlan?(plan: DealUntilPlan): void;
   /** 评估新到达的 probe 受影响检查点（按顺序）；返回本轮新评估结果。 */
   probePoll?(): ProbeCheckpointResult[];
   /** 全场景统计在 max-deals 处冻结时的回调（用于保存全局快照）。 */
@@ -202,31 +204,6 @@ export function verdictOf(
 }
 
 /**
- * 按当前胜率推算显著所需发牌数（动态目标，与整体竞技场同一函数同一口径）。
- * 中止局已结算，不再有「作废」折算；p̂ ≤ 0.5 或推算值超过上限时取上限。
- */
-export function projectTarget(
-  acc: DealStats,
-  stepDeals: number,
-  maxDeals: number,
-  zc: number = Z,
-): { target: number; why: string } {
-  const n = acc.dealOutcome.n;
-  if (n === 0) return { target: maxDeals, why: '尚无发牌，按上限计' };
-  const required = requiredMatchesForSignificance(
-    acc.dealOutcome.a, acc.dealOutcome.b, acc.dealOutcome.draw, n, stepDeals, maxDeals, zc,
-  );
-  const p = dealOutcome(acc).pHat;
-  if (!Number.isFinite(required)) {
-    return { target: maxDeals, why: `当前 p̂=${p.toFixed(4)} 未过半，显著性不可达，按上限计` };
-  }
-  if (required > maxDeals) {
-    return { target: maxDeals, why: `按当前 p̂=${p.toFixed(4)} 推算需 ${required} 副，超过上限，按上限计` };
-  }
-  return { target: required, why: `按当前 p̂=${p.toFixed(4)} 推算显著所需（向上取整到 ${stepDeals} 的倍数）` };
-}
-
-/**
  * 每次显著性检查后是否立即停止：已满最小样本，且核心停止判据成立
  * （净升级 zc 显著且得分差单侧名义显著；任一方向 B 显著也为有害停止）。
  */
@@ -249,34 +226,124 @@ function triggerForProbeStop(kind: ProbeStop['kind']): StopTrigger {
     : kind === 'harmful' ? 'probe-harmful' : 'probe-affected-cap';
 }
 
-/**
- * 样本阶梯主循环：跑到最近的检查点 → 显著即停；未显著则在固定节奏上重估目标。
- *
- * 检查点 = stepDeals 的整数倍 ∪ 最小样本边界 ∪ 上限。最小样本之前只输出参考行，
- * 不判定显著性；之后全场景与 probe 两套网格独立判定。
- */
-export async function runDealLadder(
+/** 进度行文本（发牌/进度/用时/ETA/目标）。 */
+function progressLine(
+  state: DealLadderState,
+  deps: DealLadderDeps,
+): string {
+  const elapsedMs = deps.elapsedMs();
+  const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
+  const abortNote = state.acc.abortedHands > 0
+    ? `（已中止 ${state.acc.abortedHands} 小局）`
+    : '';
+  return `发牌 ${state.acc.acceptedDeals} 副${abortNote}`
+    + ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
+    + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
+}
+
+/** 成对 sticky 行（改牌/全局）。 */
+function emitPaired(
+  lines: ProgressLines,
+  state: DealLadderState,
+  deps: DealLadderDeps,
+  probe: ProbeStatus,
+  globalOutcome: SequentialSignificance,
+  probeToken: string,
+  globalToken: string,
+): void {
+  const elapsedMs = deps.elapsedMs();
+  const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
+  const abortNote = state.acc.abortedHands > 0
+    ? `（已中止 ${state.acc.abortedHands} 小局）`
+    : '';
+  const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
+  const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
+    + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
+  const affected = probe.affectedDeals > 0;
+  const fmt = (v: number): string => affected ? v.toFixed(4) : '—';
+  const probeLeader = affected ? (probe.leader ?? '—') : '—';
+  const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
+  lines.sticky(
+    `${base} | 改牌 ${probe.affectedDeals} 副（${rate.toFixed(2)}%）${tail}`
+    + ` | leader=${probeLeader}/${globalOutcome.leader ?? '—'}`
+    + ` p̂=${fmt(probe.pHat)}/${globalOutcome.pHat.toFixed(4)}`
+    + ` | 99% CI 下界=${fmt(probe.ciLower)}/${globalOutcome.ciLower.toFixed(4)}`
+    + ` | ${probeToken}/${globalToken}（改牌/全局）`,
+  );
+}
+
+/** 全局 sticky 行（无 probe 或 probe 未评估时）。 */
+function emitGlobal(
+  lines: ProgressLines,
+  state: DealLadderState,
+  deps: DealLadderDeps,
+  globalOutcome: SequentialSignificance,
+  status: string,
+  suffix = '',
+): void {
+  const elapsedMs = deps.elapsedMs();
+  const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
+  const abortNote = state.acc.abortedHands > 0
+    ? `（已中止 ${state.acc.abortedHands} 小局）`
+    : '';
+  const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
+  const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
+    + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
+  lines.sticky(
+    `${base}${tail} | leader=${globalOutcome.leader ?? '—'} p̂=${globalOutcome.pHat.toFixed(4)}`
+    + ` | 99% CI 下界=${globalOutcome.ciLower.toFixed(4)} | ${status}${suffix}`,
+  );
+}
+
+function probeTokenOf(p: ProbeStatus): string {
+  return p.affectedDeals > 0 ? statusToken(p.significant, true) : '—';
+}
+
+/** 跑一批（workers 轮转 + 合并 + 让出宏任务），返回是否已中断。 */
+async function runOneBatch(
   args: DealLadderArgs,
   state: DealLadderState,
   deps: DealLadderDeps,
+  ctx: { nextDeal: number; nextChunk: number },
+  aim: number,
+): Promise<number> {
+  const attempts = Math.max(1, aim - state.acc.acceptedDeals);
+  const W = args.workers;
+  const chunk = Math.ceil(attempts / W);
+  const tasks: Promise<DealStats>[] = [];
+  for (let i = 0; i < W; i++) {
+    const start = ctx.nextDeal + i * chunk;
+    const count = Math.min(chunk, attempts - i * chunk);
+    if (count <= 0) break;
+    tasks.push(deps.runBatch(start, count));
+  }
+  const results = await Promise.all(tasks);
+  for (const r of results) state.acc = mergeDealStats(state.acc, r);
+  ctx.nextDeal += attempts;
+  ctx.nextChunk += BATCH_DEALS;
+  // 让出一个宏任务，让 --workers 1 时也能收到 SIGINT。
+  await new Promise<void>(resolve => setImmediate(resolve));
+  return attempts;
+}
+
+/**
+ * 样本阶梯主循环（普通模式）：step 格点判定 + probe 旧网格，max-deals 冻结/追加。
+ */
+async function runStandardLadder(
+  args: DealLadderArgs,
+  state: DealLadderState,
+  deps: DealLadderDeps,
+  zc: number,
+  nominalZ: number,
 ): Promise<void> {
   const { lines } = deps;
-  const zc = args.zc ?? Z;
-  const nominalZ = args.nominalZ ?? Z;
-  const policy = { step: args.stepDeals, max: args.maxDeals };
-  const adaptive = args.adaptive ?? null;
-  // 自适应模式的相位边界与上限来自状态机（M、C）；普通模式沿用 --min/--max。
-  const minUnits = adaptive ? adaptive.config.minUnits : args.minDeals;
-  let nextDeal = 0;
-  let nextChunk = BATCH_DEALS;
+  const minUnits = args.minDeals;
+  const ctx = { nextDeal: 0, nextChunk: BATCH_DEALS };
   let nextProgress = PROGRESS_DEALS;
   let nextSignificance = args.stepDeals;
   state.target = minUnits;
   state.frozenAt = state.frozenAt ?? null;
   state.frozenOutcome = state.frozenOutcome ?? null;
-  // 最小样本边界先重估一次，之后每 TARGET_RETARGET_CHECKS 个显著性检查点一次
-  let retargeted = false;
-  let checksSinceRetarget = 0;
   const probeEnabled = deps.probeStatus !== undefined || deps.probeOnMinDeals !== undefined
     || deps.probePoll !== undefined;
   // 有真正 probe 网格（min-deals 构造 / 受影响检查点轮询）才启用冻结与续跑。
@@ -285,92 +352,17 @@ export async function runDealLadder(
   let probeActive = probeEnabled;
   let probeEverEvaluated = false;
 
-  /** 进度行：原地覆盖上一行（显著性行自带进度信息，不重复输出）。 */
   const printProgress = (): void => {
-    const elapsedMs = deps.elapsedMs();
-    const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
-    const abortNote = state.acc.abortedHands > 0
-      ? `（已中止 ${state.acc.abortedHands} 小局）`
-      : '';
-    lines.progress(
-      `发牌 ${state.acc.acceptedDeals} 副${abortNote}`
-      + ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
-      + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`,
-    );
+    lines.progress(progressLine(state, deps));
   };
 
-  /**
-   * 目标重估：最小样本边界先重估，之后每 TARGET_RETARGET_CHECKS 个检查点一次；
-   * 候选相对当前目标变化超过 ±33% 才采纳（死区），当前样本已跑满目标时跳过死区。
-   */
-  const maybeRetarget = (): void => {
-    if (state.frozenAt != null) return;
-    const force = state.acc.acceptedDeals >= state.target;
-    const due = !retargeted || checksSinceRetarget >= TARGET_RETARGET_CHECKS || force;
-    if (!due) return;
-    const probeProj = deps.probeProjectTarget?.() ?? null;
-    const proj = probeProj ?? projectTarget(state.acc, args.stepDeals, args.maxDeals, zc);
-    const rev = reviseTarget(state.target, proj.target, policy, force);
-    if (rev.changed) {
-      if (probeProj) {
-        const p = deps.probeStatus?.() ?? null;
-        const detail = p && p.affectedDeals > 0
-          ? `改牌 p̂=${p.pHat.toFixed(4)}，99% CI 下界=${p.ciLower.toFixed(4)}`
-          : '尚无实际改牌';
-        lines.sticky(
-          `probe 尚未显著（${detail}），目标调整: ${state.target} → ${rev.target} 副（${proj.why}）`,
-        );
-      } else {
-        lines.sticky(
-          `总胜率尚未显著（p̂=${state.outcome.pHat.toFixed(4)}，99% CI 下界=${state.outcome.ciLower.toFixed(4)}）`
-          + `，目标调整: ${state.target} → ${rev.target} 副（${proj.why}）`,
-        );
-      }
-      state.target = rev.target;
-    }
-    retargeted = true;
-    checksSinceRetarget = 0;
-  };
-
-  /** 成对 sticky 行（改牌/全局）。 */
-  const emitPaired = (
-    probe: ProbeStatus,
-    globalOutcome: SequentialSignificance,
-    probeToken: string,
-    globalToken: string,
-  ): void => {
-    const elapsedMs = deps.elapsedMs();
-    const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
-    const abortNote = state.acc.abortedHands > 0
-      ? `（已中止 ${state.acc.abortedHands} 小局）`
-      : '';
-    const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
-    const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
-      + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
-    const affected = probe.affectedDeals > 0;
-    const fmt = (v: number): string => affected ? v.toFixed(4) : '—';
-    const probeLeader = affected ? (probe.leader ?? '—') : '—';
-    const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
-    lines.sticky(
-      `${base} | 改牌 ${probe.affectedDeals} 副（${rate.toFixed(2)}%）${tail}`
-      + ` | leader=${probeLeader}/${globalOutcome.leader ?? '—'}`
-      + ` p̂=${fmt(probe.pHat)}/${globalOutcome.pHat.toFixed(4)}`
-      + ` | 99% CI 下界=${fmt(probe.ciLower)}/${globalOutcome.ciLower.toFixed(4)}`
-      + ` | ${probeToken}/${globalToken}（改牌/全局）`,
-    );
-  };
-
-  const probeTokenOf = (p: ProbeStatus): string =>
-    p.affectedDeals > 0 ? statusToken(p.significant, true) : '—';
-
-  /** probe 事件里打印一个检查点结果（不处理停止；停止由调用方按优先级处理）。 */
   const printProbeTick = (
     tick: ProbeCheckpointResult,
     globalOutcome: SequentialSignificance,
     globalToken: string,
   ): void => {
     probeEverEvaluated = true;
-    emitPaired(tick.status, globalOutcome, probeTokenOf(tick.status), globalToken);
+    emitPaired(lines, state, deps, tick.status, globalOutcome, probeTokenOf(tick.status), globalToken);
   };
 
   const applyProbeStop = (stop: ProbeStop): void => {
@@ -385,32 +377,14 @@ export async function runDealLadder(
     if (state.interrupted) break;
     const frozen = state.frozenAt != null;
     // 最近的检查点：下一个显著性检查点、最小样本边界（若未到）、上限。
-    // 自适应模式到 M 后上限改为 T′（到 M 前按 C），普通模式仍为 --max-deals；
     // 全场景冻结后只跑 probe，上限为 2 × max-deals。
     const minBoundary = !frozen && state.acc.acceptedDeals < minUnits ? minUnits : Infinity;
-    const limit = adaptive
-      ? (adaptive.flow.adaptiveTarget ?? adaptive.config.cap)
-      : (frozen ? args.maxDeals * 2 : args.maxDeals);
+    const limit = frozen ? args.maxDeals * 2 : args.maxDeals;
     const stopAt = frozen ? limit : Math.min(nextSignificance, minBoundary, limit);
     let probeStoppedMidLoop = false;
     while (state.acc.acceptedDeals < stopAt && !state.interrupted) {
-      const aim = Math.min(nextChunk, stopAt);
-      const attempts = Math.max(1, aim - state.acc.acceptedDeals);
-      const W = args.workers;
-      const chunk = Math.ceil(attempts / W);
-      const tasks: Promise<DealStats>[] = [];
-      for (let i = 0; i < W; i++) {
-        const start = nextDeal + i * chunk;
-        const count = Math.min(chunk, attempts - i * chunk);
-        if (count <= 0) break;
-        tasks.push(deps.runBatch(start, count));
-      }
-      const results = await Promise.all(tasks);
-      for (const r of results) state.acc = mergeDealStats(state.acc, r);
-      nextDeal += attempts;
-      nextChunk += BATCH_DEALS;
-      // 让出一个宏任务，让 --workers 1 时也能收到 SIGINT。
-      await new Promise<void>(resolve => setImmediate(resolve));
+      const aim = Math.min(ctx.nextChunk, stopAt);
+      await runOneBatch(args, state, deps, ctx, aim);
 
       const progressDue = state.acc.acceptedDeals >= nextProgress;
       const significanceDue = state.acc.acceptedDeals >= nextSignificance;
@@ -422,7 +396,7 @@ export async function runDealLadder(
       // probe 网格：批边界独立评估新跨过的受影响检查点（不在总副格点上等待）。
       // 若本批恰好到达 stopAt（总副格点 / min 边界 / 上限），推迟到主事件里与全局合并。
       if (
-        !adaptive && probeActive && state.acc.acceptedDeals >= minUnits
+        probeActive && state.acc.acceptedDeals >= minUnits
         && state.acc.acceptedDeals < stopAt
       ) {
         const ticks = deps.probePoll?.() ?? [];
@@ -447,69 +421,6 @@ export async function runDealLadder(
     }
     if (state.interrupted) break;
     if (probeStoppedMidLoop) break main;
-
-    if (adaptive) {
-      state.outcome = dealOutcome(state.acc, zc, nominalZ);
-      const reachedMin = state.acc.acceptedDeals >= minUnits;
-      const atSignificance = state.acc.acceptedDeals >= nextSignificance;
-      const probe = deps.probeStatus?.() ?? null;
-      const tested = shouldTestAdaptive(adaptive.flow, adaptive.config, state.acc.acceptedDeals);
-      if (atSignificance) {
-        nextSignificance = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
-      }
-      if (!tested) continue;
-      recordAdaptive(adaptive.flow, adaptive.config, state.acc.acceptedDeals, {
-        winsA: state.acc.dealOutcome.a,
-        winsB: state.acc.dealOutcome.b,
-        draws: state.acc.dealOutcome.draw,
-        significant: state.outcome.significant,
-        leader: state.outcome.leader,
-        pHat: state.outcome.pHat,
-      });
-      state.target = adaptive.flow.target;
-      if (adaptive || reachedMin) {
-        const b = state.acc.dealOutcome;
-        state.history.push({
-          n: state.acc.acceptedDeals,
-          scoreA: b.a + 0.5 * b.draw,
-          outcome: state.outcome,
-          probe: probe
-            ? { n: probe.affectedDeals, scoreA: probe.scoreA, status: probe }
-            : null,
-        });
-      }
-      const elapsedMs = deps.elapsedMs();
-      const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
-      const abortNote = state.acc.abortedHands > 0
-        ? `（已中止 ${state.acc.abortedHands} 小局）`
-        : '';
-      const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
-      const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
-        + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
-      const adaptiveNote = adaptive.flow.note ? ` | ${adaptive.flow.note}` : '';
-      if (probe) {
-        const rate = probe.acceptedDeals > 0 ? (probe.affectedDeals / probe.acceptedDeals) * 100 : 0;
-        const affected = probe.affectedDeals > 0;
-        const fmt = (v: number): string => affected ? v.toFixed(4) : '—';
-        const probeLeader = affected ? (probe.leader ?? '—') : '—';
-        const probeStatus = affected ? statusToken(probe.significant, reachedMin) : '—';
-        lines.sticky(
-          `${base} | 改牌 ${probe.affectedDeals} 副（${rate.toFixed(2)}%）${tail}`
-          + ` | leader=${probeLeader}/${state.outcome.leader ?? '—'}`
-          + ` p̂=${fmt(probe.pHat)}/${state.outcome.pHat.toFixed(4)}`
-          + ` | 99% CI 下界=${fmt(probe.ciLower)}/${state.outcome.ciLower.toFixed(4)}`
-          + ` | ${probeStatus}/${statusToken(state.outcome.significant, reachedMin)}（改牌/全局）`,
-        );
-      } else {
-        const status = state.outcome.significant ? '★ 显著' : '未显著';
-        lines.sticky(
-          `${base}${tail} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
-          + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}${adaptiveNote}`,
-        );
-      }
-      if (adaptive.flow.stopReason !== null) break;
-      continue;
-    }
 
     const isFrozenNow = state.frozenAt != null;
     if (!isFrozenNow) {
@@ -557,26 +468,17 @@ export async function runDealLadder(
       }
       probeActive = true;
     }
+    // 进度目标：到达最小样本且未停后改为 max-deals（之后不再重估）。
+    if (reachedMin && state.target !== args.maxDeals) state.target = args.maxDeals;
 
     // min-deals 之前：只在总副数 step 格点输出参考行，不判定显著性、不入停止逻辑。
     if (!reachedMin) {
       if (atSignificance) {
         const probe = deps.probeStatus?.() ?? null;
         if (probe) {
-          emitPaired(probe, state.outcome, '参考（未判定）', '参考（未判定）');
+          emitPaired(lines, state, deps, probe, state.outcome, '参考（未判定）', '参考（未判定）');
         } else {
-          const elapsedMs = deps.elapsedMs();
-          const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
-          const abortNote = state.acc.abortedHands > 0
-            ? `（已中止 ${state.acc.abortedHands} 小局）`
-            : '';
-          const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
-          const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
-            + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
-          lines.sticky(
-            `${base}${tail} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
-            + '| 99% CI 下界=' + state.outcome.ciLower.toFixed(4) + ' | 参考（未判定）',
-          );
+          emitGlobal(lines, state, deps, state.outcome, '参考（未判定）');
         }
       }
       continue main;
@@ -600,8 +502,6 @@ export async function runDealLadder(
     const globalToken = statusToken(state.outcome.significant, reachedMin);
     let probeTickStop: ProbeStop | null = null;
     if (ticks.length > 0) {
-      // 未触发停止的 probe 格点静默；本事件照常输出全局判定行。
-      // 触发停止（含 affected-cap）的检查点先输出带 CI 的进度行，再停。
       for (const t of ticks) {
         if (t.stop) {
           printProbeTick(t, state.outcome, globalToken);
@@ -616,21 +516,10 @@ export async function runDealLadder(
       const probeToken = probe.affectedDeals === 0
         ? '—'
         : (probeEverEvaluated ? statusToken(probe.significant, reachedMin) : '未判定');
-      emitPaired(probe, state.outcome, probeToken, globalToken);
+      emitPaired(lines, state, deps, probe, state.outcome, probeToken, globalToken);
     } else {
-      const elapsedMs = deps.elapsedMs();
-      const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
-      const abortNote = state.acc.abortedHands > 0
-        ? `（已中止 ${state.acc.abortedHands} 小局）`
-        : '';
-      const base = `发牌 ${state.acc.acceptedDeals} 副${abortNote}`;
-      const tail = ` | 进度 ${((state.acc.acceptedDeals / state.target) * 100).toFixed(1)}%`
-        + ` | 已用 ${formatDuration(elapsedMs)} | 预计剩余 ${eta} | 目标 ${state.target} 副`;
       const status = state.outcome.significant ? '★ 显著' : '未显著，继续';
-      lines.sticky(
-        `${base}${tail} | leader=${state.outcome.leader ?? '—'} p̂=${state.outcome.pHat.toFixed(4)} `
-        + `| 99% CI 下界=${state.outcome.ciLower.toFixed(4)} | ${status}`,
-      );
+      emitGlobal(lines, state, deps, state.outcome, status);
     }
 
     // 全局优先：同一事件全局触发显著停止时不采用 probe 停止。
@@ -653,16 +542,386 @@ export async function runDealLadder(
       state.frozenAt = args.maxDeals;
       state.frozenOutcome = state.outcome;
       deps.onGlobalFreeze?.();
-      state.target = args.maxDeals * 2;
       lines.sticky(
         `全场景统计冻结于 ${args.maxDeals} 副；probe 尚未停止，继续追加发牌（上限 ${args.maxDeals * 2} 副）`,
       );
       continue main;
     }
-
-    if (!state.outcome.significant) {
-      if (atSignificance) checksSinceRetarget += 1;
-      maybeRetarget();
-    }
   }
+}
+
+const STOP_REASON_TEXT: Record<UntilStopReason, string> = {
+  significant: 'A 正向显著',
+  harmful: 'B 显著（有害）',
+  'inconclusive-b-leads': '无法分辨（min-deals 处 B 领先）',
+  'inconclusive-tie': '无法分辨（min-deals 处平局）',
+  'inconclusive-no-affected': '无法分辨（probe 无受影响发牌）',
+  'inconclusive-grid-empty': '无法分辨（主网格被上限裁空）',
+  'inconclusive-endpoint': '无法分辨（到达主网格终点仍未显著）',
+  'inconclusive-extra-cap': '无法分辨（追加发牌达到上限仍未到主网格终点）',
+  sigint: '已中断',
+};
+
+export function untilStopReasonText(reason: UntilStopReason): string {
+  return STOP_REASON_TEXT[reason];
+}
+
+/**
+ * 样本阶梯主循环（until-significant 模式）：固定 16 点网格 + 双时钟（全局 / probe）。
+ */
+async function runUntilLadder(
+  args: DealLadderArgs,
+  state: DealLadderState,
+  deps: DealLadderDeps,
+  zc: number,
+  nominalZ: number,
+): Promise<void> {
+  const { lines } = deps;
+  const ctx = { nextDeal: 0, nextChunk: BATCH_DEALS };
+  let nextProgress = PROGRESS_DEALS;
+  let nextRefStep = args.stepDeals;
+  state.target = args.minDeals;
+  state.frozenAt = state.frozenAt ?? null;
+  state.frozenOutcome = state.frozenOutcome ?? null;
+  state.stopReason = null;
+  state.primaryGrid = null;
+
+  const probeOn = deps.probeStatus !== undefined || deps.probePoll !== undefined;
+  let planned = false;
+  let plan: DealUntilPlan | null = null;
+  let primary: 'global' | 'probe' | null = null;
+  let globalCps: number[] = [];
+  let globalIdx = 0;
+  let globalDone = true;
+  let probeCps: number[] = [];
+  let probeDone = true;
+  let probeStarted = false;
+  let target1Value: number | null = null;
+  let target1Set = false;
+  let target2Set = false;
+
+  const printProgress = (): void => {
+    lines.progress(progressLine(state, deps));
+  };
+
+  const currentOutcome = (): SequentialSignificance => {
+    if (state.frozenAt != null && state.frozenOutcome) return state.frozenOutcome;
+    return dealOutcome(state.acc, zc, nominalZ);
+  };
+
+  const pushHistory = (outcome: SequentialSignificance, probe: ProbeStatus | null): void => {
+    const b = state.acc.dealOutcome;
+    state.history.push({
+      n: state.acc.acceptedDeals,
+      scoreA: b.a + 0.5 * b.draw,
+      outcome,
+      probe: probe
+        ? { n: probe.affectedDeals, scoreA: probe.scoreA, status: probe }
+        : null,
+    });
+  };
+
+  const logTargetAdjust = (from: number, to: number, why: string): void => {
+    lines.sticky(`目标调整: ${from} → ${to} 副（${why}）`);
+  };
+
+  /** M 处：早停判定 → 规划双网格 → 进度第一次调整；返回是否停止。 */
+  const handleMin = (): boolean => {
+    state.outcome = dealOutcome(state.acc, zc, nominalZ);
+    const n = state.acc.acceptedDeals;
+    if (state.outcome.leader === 'B') {
+      state.stopReason = 'inconclusive-b-leads';
+      lines.sticky(`min-deals 处 B 领先（p̂=${state.outcome.pHat.toFixed(4)}），无法分辨：发牌 ${n} 副`);
+      return true;
+    }
+    if (state.outcome.leader === null) {
+      state.stopReason = 'inconclusive-tie';
+      lines.sticky(`min-deals 处平局（p̂=${state.outcome.pHat.toFixed(4)}），无法分辨：发牌 ${n} 副`);
+      return true;
+    }
+    if (probeOn && state.acc.probe.affectedDeals === 0) {
+      state.stopReason = 'inconclusive-no-affected';
+      state.stopTrigger = 'probe-inert';
+      lines.sticky(`probe 前 ${args.minDeals} 副无实际改牌（A_pre=0），无法分辨：发牌 ${n} 副`);
+      return true;
+    }
+    const g = state.acc.dealOutcome;
+    const p = state.acc.probe;
+    plan = planUntilGrids({
+      minDeals: args.minDeals,
+      maxDeals: args.maxDeals,
+      global: { winsA: g.a, winsB: g.b, draws: g.draw, n: g.n },
+      probe: probeOn
+        ? { aPre: p.affectedDeals, dealA: p.dealA, dealB: p.dealB, dealDraw: p.dealDraw }
+        : null,
+      zc,
+    });
+    deps.onUntilPlan?.(plan);
+    primary = plan.primaryGrid;
+    state.primaryGrid = primary;
+    if (plan.primaryEndpointTotal === null) {
+      state.stopReason = 'inconclusive-grid-empty';
+      lines.sticky(`主网格被 max-deals 裁空（${primary}），无法分辨：发牌 ${n} 副`);
+      return true;
+    }
+    globalCps = plan.global.checkpoints;
+    globalIdx = 0;
+    globalDone = globalCps.length === 0;
+    if (probeOn && plan.probe && plan.probe.checkpoints.length > 0) {
+      probeCps = plan.probe.checkpoints;
+      probeDone = false;
+      probeStarted = true;
+      deps.initUntilProbeClock?.(probeCps, zc);
+    } else {
+      probeCps = [];
+      probeDone = true;
+    }
+    const gDesc = `全局 d=${plan.global.d ?? '空'} K=${plan.global.checkpoints.length}`
+      + ` 终点=${plan.global.endpoint ?? '空'}`;
+    const pDesc = plan.probe
+      ? `；probe A_pre=${plan.probe.aPre} 率=${(plan.probe.rate * 100).toFixed(2)}%`
+        + ` d_aff=${plan.probe.dAff ?? '空'} K=${plan.probe.checkpoints.length}`
+        + ` 终点=${plan.probe.endpoint ?? '空'}`
+      : '';
+    lines.sticky(
+      `until-significant 网格（zc=${zc.toFixed(3)}，16 点标准网格 0.5d–2.0d）：`
+      + `${gDesc}${pDesc}；主网格=${primary} 终点=${plan.primaryEndpointTotal} 副`,
+    );
+    // 进度第一次调整：zc 推算所需换算总副数，向上取 100，钳在 [minDeals, 主终点]。
+    const t1 = firstTargetDeals(plan, args.minDeals);
+    if (t1 !== null) {
+      if (t1 <= state.acc.acceptedDeals) {
+        const prev = state.target;
+        state.target = plan.primaryEndpointTotal;
+        target2Set = true;
+        if (state.target !== prev) {
+          logTargetAdjust(prev, state.target, 'zc 推算所需不超过当前样本，直接采用主网格终点');
+        }
+      } else {
+        const prev = state.target;
+        state.target = t1;
+        target1Value = t1;
+        if (t1 !== prev) {
+          logTargetAdjust(prev, t1, `主网格${primary === 'probe' ? '受影响' : '全局'} zc 推算所需`);
+        }
+      }
+      target1Set = true;
+    }
+    return false;
+  };
+
+  /** 评估当前 acceptedDeals 上的全局检查点与 probe 检查点；返回是否停止。 */
+  const evaluateEvent = (): boolean => {
+    const accepted = state.acc.acceptedDeals;
+    const isFrozen = state.frozenAt != null;
+    let gReached = false;
+    let gKind: CoreStopKind | null = null;
+    let gEndpoint = false;
+    if (!isFrozen && !globalDone && globalIdx < globalCps.length && accepted >= globalCps[globalIdx]) {
+      const cp = globalCps[globalIdx];
+      globalIdx += 1;
+      gReached = true;
+      state.outcome = dealOutcome(state.acc, zc, nominalZ);
+      pushHistory(state.outcome, deps.probeStatus?.() ?? null);
+      gKind = coreStopKindForStats(state.acc, state.outcome);
+      if (gKind === null && globalIdx >= globalCps.length) {
+        globalDone = true;
+        if (primary === 'global') gEndpoint = true;
+      }
+      // cp 记录用于日志/排查；实际判定只看 state.outcome 与 gKind。
+      void cp;
+    } else if (!isFrozen) {
+      state.outcome = dealOutcome(state.acc, zc, nominalZ);
+    } else if (state.frozenOutcome) {
+      state.outcome = state.frozenOutcome;
+    }
+
+    let ticks: ProbeCheckpointResult[] = [];
+    if (!isFrozen || state.frozenAt != null) {
+      // 冻结后只判 probe；未冻结时也判 probe。
+      if (probeStarted && !probeDone && deps.probePoll) {
+        ticks = deps.probePoll();
+      }
+    }
+    let stopTick: ProbeCheckpointResult | null = null;
+    let endpointTick: ProbeCheckpointResult | null = null;
+    for (const t of ticks) {
+      const out = currentOutcome();
+      state.outcome = out;
+      pushHistory(out, t.status);
+      if (t.stop) {
+        if (t.stop.kind === 'affected-cap') endpointTick = t;
+        else stopTick = t;
+        break;
+      }
+    }
+
+    const gToken = statusToken(state.outcome.significant, true);
+    const probeNow = deps.probeStatus?.() ?? null;
+
+    // 1. 全局显著/有害：同一事件全局优先。
+    if (gReached && gKind !== null) {
+      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken);
+      else emitGlobal(lines, state, deps, state.outcome, gToken);
+      state.stopTrigger = gKind === 'positive' ? 'global-positive' : 'global-harmful';
+      state.stopReason = gKind === 'positive' ? 'significant' : 'harmful';
+      return true;
+    }
+    // 2. probe 正向/有害停止。
+    if (stopTick !== null) {
+      emitPaired(
+        lines, state, deps, stopTick.status, state.outcome,
+        probeTokenOf(stopTick.status), gToken,
+      );
+      state.probeStop = stopTick.stop;
+      state.stopTrigger = triggerForProbeStop(stopTick.stop!.kind);
+      state.stopReason = stopTick.stop!.kind === 'positive' ? 'significant' : 'harmful';
+      return true;
+    }
+    // 3. 全局检查点行（非停止）。
+    if (gReached) {
+      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken);
+      else emitGlobal(lines, state, deps, state.outcome, gToken);
+    }
+    // 4. probe 到达终点（ProbeClock 的 affected-cap）。
+    if (endpointTick !== null) {
+      state.probeStop = endpointTick.stop;
+      if (primary === 'probe') {
+        state.stopTrigger = 'probe-affected-cap';
+        state.stopReason = 'inconclusive-endpoint';
+        lines.sticky(
+          `probe 受影响网格到达终点（${endpointTick.checkpoint} 副受影响），`
+          + `主网格终点仍未显著：发牌 ${accepted} 副`,
+        );
+        return true;
+      }
+      probeDone = true;
+    }
+    // 5. 主网格为全局且到达终点。
+    if (gEndpoint) {
+      state.stopReason = 'inconclusive-endpoint';
+      lines.sticky(
+        `全局网格到达终点（${globalCps[globalCps.length - 1]} 副），仍未显著：发牌 ${accepted} 副`,
+      );
+      return true;
+    }
+    return false;
+  };
+
+  /** max-deals 处冻结（主网格为受影响）与 2×max-deals 追加上限；返回是否停止。 */
+  const handleFreezeAndCap = (): boolean => {
+    const accepted = state.acc.acceptedDeals;
+    if (
+      state.frozenAt == null && primary === 'probe' && !probeDone
+      && accepted >= args.maxDeals
+    ) {
+      const g = dealOutcome(state.acc, zc, nominalZ);
+      state.frozenAt = args.maxDeals;
+      state.frozenOutcome = g;
+      state.outcome = g;
+      state.target = args.maxDeals;
+      target2Set = true;
+      deps.onGlobalFreeze?.();
+      lines.sticky(
+        `全场景统计冻结于 ${args.maxDeals} 副；主网格为受影响且未到终点，`
+        + `继续追加发牌（上限 ${args.maxDeals * 2} 副）`,
+      );
+      return false;
+    }
+    if (
+      state.frozenAt != null && !probeDone
+      && accepted >= args.maxDeals * 2
+    ) {
+      state.stopTrigger = 'probe-extra-cap';
+      state.stopReason = 'inconclusive-extra-cap';
+      lines.sticky(
+        `达到额外发牌上限 ${args.maxDeals * 2} 副，主网格终点仍未到达：发牌 ${accepted} 副`,
+      );
+      return true;
+    }
+    return false;
+  };
+
+  /** 进度第二次调整：到达第一次目标仍未停时改为主网格终点。 */
+  const maybeTarget2 = (): void => {
+    if (!planned || !target1Set || target2Set || target1Value === null || plan === null) return;
+    if (state.acc.acceptedDeals >= target1Value) {
+      const end = plan.primaryEndpointTotal;
+      const prev = state.target;
+      if (end !== null && end !== prev) {
+        state.target = end;
+        logTargetAdjust(prev, end, '主网格终点');
+      }
+      target2Set = true;
+    }
+  };
+
+  for (;;) {
+    if (state.interrupted) break;
+    if (!planned && state.acc.acceptedDeals >= args.minDeals) {
+      planned = true;
+      if (handleMin()) break;
+      // M 处可能立即有计划检查点（min 边界补点 / A_pre），下一轮 evaluateEvent 处理。
+      if (evaluateEvent()) break;
+      continue;
+    }
+    let aimTarget: number;
+    if (!planned) {
+      aimTarget = Math.min(nextRefStep, args.minDeals);
+    } else {
+      const nextG = !globalDone && globalIdx < globalCps.length ? globalCps[globalIdx] : Infinity;
+      const freezeBoundary = (state.frozenAt == null && primary === 'probe' && !probeDone)
+        ? args.maxDeals
+        : Infinity;
+      const capBoundary = state.frozenAt != null ? args.maxDeals * 2 : Infinity;
+      aimTarget = Math.min(nextG, freezeBoundary, capBoundary);
+      if (aimTarget <= state.acc.acceptedDeals) {
+        if (evaluateEvent()) break;
+        if (handleFreezeAndCap()) break;
+        maybeTarget2();
+        continue;
+      }
+    }
+    const aim = Math.min(ctx.nextChunk, aimTarget);
+    await runOneBatch(args, state, deps, ctx, aim);
+
+    // 进度行。
+    if (state.acc.acceptedDeals >= nextProgress) {
+      nextProgress = (Math.floor(state.acc.acceptedDeals / PROGRESS_DEALS) + 1) * PROGRESS_DEALS;
+      printProgress();
+    }
+    // min-deals 之前：在 step 格点输出名义参考行（不判定）。
+    if (!planned) {
+      if (state.acc.acceptedDeals >= nextRefStep && state.acc.acceptedDeals < args.minDeals) {
+        nextRefStep = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
+        const out = dealOutcome(state.acc, zc, nominalZ);
+        state.outcome = out;
+        const probe = deps.probeStatus?.() ?? null;
+        if (probe) emitPaired(lines, state, deps, probe, out, '参考（未判定）', '参考（未判定）');
+        else emitGlobal(lines, state, deps, out, '参考（未判定）');
+      }
+      continue;
+    }
+    if (evaluateEvent()) break;
+    if (handleFreezeAndCap()) break;
+    maybeTarget2();
+  }
+}
+
+/**
+ * 样本阶梯主循环：普通模式跑 step 格点与旧 probe 网格；until-significant 走固定 16 点
+ * 网格与双时钟。两条路径在 min-deals 之前都只输出参考行，不判定显著性。
+ */
+export async function runDealLadder(
+  args: DealLadderArgs,
+  state: DealLadderState,
+  deps: DealLadderDeps,
+): Promise<void> {
+  const zc = args.zc ?? Z;
+  const nominalZ = args.nominalZ ?? Z;
+  if (args.untilSignificant) {
+    await runUntilLadder(args, state, deps, zc, nominalZ);
+    return;
+  }
+  await runStandardLadder(args, state, deps, zc, nominalZ);
 }

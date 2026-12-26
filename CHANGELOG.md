@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-26 11:48
+
+### Deal 竞技场 --until-significant 改为固定 16 点网格（含 probe 双网格），删除自适应状态机
+
+**问题**：`--until-significant` 的 pilot/M/T′/C 自适应流程依赖 `--min-effect` 与固定点反解上限，且与 `--probe-module` 互斥；probe 下无法在 until 模式按受影响发牌时钟推算网格。
+
+**修复**：Deal `--until-significant` 改为在 min-deals（M）处按当前胜率用固定 `zc`（`requiredAtRate` 二分）推算 d，构造尺度无关的标准 16 点比例网格 0.5d–2.0d（q=d/10 整数，格点 5q..20q）；全局 d 向上取整 1000，受影响 d 向上取整 10 且下限 100；min 侧截断丢弃小点并补边界为首检查点，max 侧截断丢弃大点并补上限为末检查点（全丢为空）。M 处 B 领先/平局/probe A_pre=0/主网格被裁空立即停「无法分辨」；双网格（全局 + probe 受影响，`r=A_pre/min-deals`、`maxAffected=floor(max-deals×r)`）各自判定，计划终点换算总副数较小者为主网格（相等取受影响），顺便网格显著/有害同样早停、同事件全局优先；max-deals 处若主网格为受影响且未到终点则冻结全场景并追加到 2×max-deals；进度目标在 M 处调整为 zc 推算所需、到达后调整为终点，追加阶段以 max-deals 为基准（可 >100%）。非 until 取消动态重估与 probe 目标换算，目标仅从 min-deals 变为 max-deals。新增 `deal-until-grid.ts` 纯函数模块；删除 `adaptive-cap.ts`、`until-significant.ts` 及对应测试，`requiredAtRate` 迁到 `significance.ts`，`sequential.ts` 移除 `generalArenaCheckpoints`；CLI 删除 `--min-effect`，允许 until+probe，until 下 max-deals 默认 800000 且须 > min-deals、放宽 step 整除校验；JSON 新增 until 网格 meta 与 stopReason 枚举。H0 蒙特卡洛（`scripts/calibrate-sequential.ts`）显示标准 16 点网格校准值 2.8734 在数据依赖 M→d 规则下单侧误报率约 1.46%（>1%）；默认配置下全局最接近 1% 的边界在 3.016 附近，取两位小数固定 `zc=3.02`：N=1,000,000 seed 3 全局 0.986%、受影响 r=0.02/0.1/0.6 为 0.988%/0.989%/0.999%；N=200,000 seed 3 全局 0.974%、r=0.02/0.05/0.1/0.3/0.6 为 0.987%/0.990%/0.986%/0.993%/1.011%（r=0.6 在 0.5 MCSE 内）；更小 max-deals 配置（max=100000 全局 0.834%，min=1000/max=20000 全局 0.758%）与 Bernoulli 精确核对（N=2000，1.10%，MCSE 0.23%）一致；`--check` 通过。同步更新 README 中英、CLAUDE.md 与 `deal-arena-probe` skill。
+
+**新增 46 项测试、删除 49 项测试、修改 2 项测试**（deal-until-grid.test.ts：新增 20 项、修改 1 项；significance.test.ts：新增 3 项；deal-ladder.test.ts：新增 17 项、删除 11 项；sequential.test.ts：新增 4 项、删除 10 项；sequential-cli-e2e.test.ts：新增 2 项、删除 2 项、修改 1 项；adaptive-cap.test.ts：删除 12 项；until-significant.test.ts：删除 14 项），引擎 291 项 + ai 1464 项 + arena 394 项 + CLI 87 项 + client 256 项 = 2492 项通过。
+
+- **影响文件**：`packages/arena/src/deal-until-grid.ts`、`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/significance.ts`、`packages/arena/src/sequential.ts`、`packages/arena/src/adaptive-cap.ts`、`packages/arena/src/until-significant.ts`、`packages/arena/scripts/calibrate-sequential.ts`、`packages/arena/src/__tests__/deal-until-grid.test.ts`、`packages/arena/src/__tests__/deal-ladder.test.ts`、`packages/arena/src/__tests__/sequential.test.ts`、`packages/arena/src/__tests__/significance.test.ts`、`packages/arena/src/__tests__/sequential-cli-e2e.test.ts`、`packages/arena/src/__tests__/adaptive-cap.test.ts`、`packages/arena/src/__tests__/until-significant.test.ts`、`README.md`、`CLAUDE.md`、`.claude/skills/deal-arena-probe/SKILL.md`
+
 ## 2026-12-26 11:30
 
 ### 综合竞技场还原为名义 99% 判定并移除 --until-significant / --min-effect

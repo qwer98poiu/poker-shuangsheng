@@ -3,12 +3,72 @@ import { createDealStats, scenarioKey } from '../deal-arena.js';
 import type { DealStats } from '../deal-arena.js';
 import { ProgressLines } from '../progress.js';
 import {
-  dealOutcome, projectTarget, runDealLadder, verdictOf, shouldStopAfterCheck,
+  dealOutcome, runDealLadder, verdictOf, shouldStopAfterCheck,
 } from '../deal-ladder.js';
 import type { DealLadderState, ProbeCheckpointResult, ProbeStatus } from '../deal-ladder.js';
 import type { ProbeStop } from '../probe-clock.js';
-import { createAdaptiveFlow } from '../until-significant.js';
-import type { AdaptiveFlowConfig } from '../until-significant.js';
+import {
+  DEAL_UNTIL_ZC, firstTargetDeals, planUntilGrids,
+} from '../deal-until-grid.js';
+import type { DealUntilPlan } from '../deal-until-grid.js';
+
+function pStatus(affectedDeals: number, pHat = 0.5, significant = false): ProbeStatus {
+  return {
+    leader: affectedDeals > 0 ? 'A' : null, pHat, ciLower: pHat - 0.01,
+    significant, affectedDeals, acceptedDeals: 0, scoreA: affectedDeals * pHat,
+  };
+}
+
+function tick(
+  checkpoint: number, stopKind: ProbeStop['kind'] | null = null, affectedDeals = checkpoint,
+  pHat = 0.6,
+): ProbeCheckpointResult {
+  const stop: ProbeStop | null = stopKind === null ? null : {
+    kind: stopKind,
+    snapshot: {
+      affectedDeals, probe: {} as never, probeScenarios: new Map(),
+    },
+    testedAt: affectedDeals, plannedAt: checkpoint, leftoverRecheck: false,
+  };
+  return { checkpoint, status: pStatus(affectedDeals, pHat, stopKind === 'positive'), stop };
+}
+
+/** 按累计胜场函数切出一个 batch 的统计（statsWith 的 delta）。 */
+function batchFromCum(
+  start: number,
+  end: number,
+  cumWins: (t: number) => number,
+  probe?: { r: number; pA: number },
+): DealStats {
+  const w = cumWins(end) - cumWins(start);
+  const count = end - start;
+  const s = statsWith(w, count - w, 0);
+  if (probe) {
+    const affE = Math.floor(end * probe.r);
+    const affS = Math.floor(start * probe.r);
+    const aE = Math.floor(end * probe.r * probe.pA);
+    const aS = Math.floor(start * probe.r * probe.pA);
+    s.probe = {
+      ...s.probe,
+      affectedDeals: affE - affS,
+      dealA: aE - aS,
+      dealB: (affE - aE) - (affS - aS),
+      dealDraw: 0,
+    };
+  }
+  return s;
+}
+
+/** 固定比例的累计胜场函数。 */
+function flatRate(p: number): (t: number) => number {
+  return t => Math.floor(t * p);
+}
+
+/** M 处切换比例的累计胜场函数（M 前 p1，之后 p2）。 */
+function splitRate(m: number, p1: number, p2: number): (t: number) => number {
+  const base = Math.floor(m * p1);
+  return t => (t <= m ? Math.floor(t * p1) : base + Math.floor((t - m) * p2));
+}
 
 /** 构造一副只带发牌口径计数的统计。 */
 function statsWith(wonA: number, wonB: number, drawn: number): DealStats {
@@ -104,7 +164,7 @@ describe('probe-aware 早停', () => {
     expect(text).toContain('—/未显著（改牌/全局）');
   });
 
-  it('probeProjectTarget 覆盖总胜率目标；目标调整行用 probe 文案', async () => {
+  it('非 until 进度目标：min→max，无动态重估', async () => {
     const { lines, out } = sink();
     const acc = createDealStats([2]);
     const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
@@ -119,31 +179,12 @@ describe('probe-aware 早停', () => {
           leader: 'A', pHat: 0.55, ciLower: 0.4, significant: false,
           affectedDeals: 2, acceptedDeals: 20, scoreA: 1.1,
         }),
-        probeProjectTarget: () => ({ target: 200, why: '测试推算' }),
       },
     );
     const text = out.join('\n');
-    expect(text).toContain('probe 尚未显著（改牌 p̂=0.5500，99% CI 下界=0.4000）');
-    expect(text).toContain('目标调整: 20 → 200 副（测试推算）');
-    // 目标只是显示基准：一直未显著时跑到上限，不再在目标处提前结束。
+    expect(text).not.toContain('目标调整:');
+    expect(state.target).toBe(1000);
     expect(state.acc.acceptedDeals).toBe(1000);
-  });
-});
-
-describe('projectTarget', () => {
-  it('p̂ 未过半（全平）→ 上限', () => {
-    const acc = statsWith(0, 0, 30);
-    expect(projectTarget(acc, 10, 500)).toEqual({
-      target: 500,
-      why: expect.stringContaining('未过半'),
-    });
-  });
-
-  it('按当前 p̂ 推算所需发牌数（向上取整到 step）', () => {
-    const acc = statsWith(60, 40, 0);
-    const p = projectTarget(acc, 100, 10000);
-    expect(p.target % 100).toBe(0);
-    expect(p.target).toBeGreaterThan(100);
   });
 });
 
@@ -288,7 +329,7 @@ describe('样本阶梯控制流', () => {
   });
 });
 
-describe('目标重估', () => {
+describe('目标与进度（非 until）', () => {
   it('最小样本边界显著 → 恰在下限停止，不等下一个 step 检查点', async () => {
     const { lines } = sink();
     const acc = createDealStats([2]);
@@ -307,218 +348,363 @@ describe('目标重估', () => {
     expect(state.acc.acceptedDeals).toBe(25);
     expect(dealOutcome(state.acc).significant).toBe(true);
   });
-
-  it('每 5 个显著性检查点重估一次（最小样本边界先重估）', async () => {
-    const { lines } = sink();
-    const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
-    const calls: number[] = [];
-    await runDealLadder(
-      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 100, untilSignificant: false },
-      state,
-      {
-        runBatch: async (_start, count) => statsWith(0, 0, count),
-        elapsedMs: () => 0,
-        lines,
-        probeProjectTarget: () => {
-          calls.push(state.acc.acceptedDeals);
-          return { target: 100, why: '测试推算' };
-        },
-      },
-    );
-    expect(calls).toEqual([20, 70]);
-  });
-
-  it('目标被跑满立即重估，且跳过 ±33% 死区', async () => {
-    const { lines, out } = sink();
-    const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
-    const calls: number[] = [];
-    await runDealLadder(
-      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 200, untilSignificant: false },
-      state,
-      {
-        runBatch: async (_start, count) => statsWith(0, 0, count),
-        elapsedMs: () => 0,
-        lines,
-        probeProjectTarget: () => {
-          calls.push(state.acc.acceptedDeals);
-          return { target: calls.length === 1 ? 50 : 60, why: '测试推算' };
-        },
-      },
-    );
-    expect(calls[0]).toBe(20);
-    expect(calls[1]).toBe(50); // 恰在跑满 50 时重估
-    const text = out.join('\n');
-    expect(text).toContain('目标调整: 20 → 50 副');
-    expect(text).toContain('目标调整: 50 → 60 副'); // 1.2× 仍在死区内，但跑满目标
-  });
-
-  it('候选变化不超过 33% 不更新目标', async () => {
-    const { lines, out } = sink();
-    const acc = createDealStats([2]);
-    const state: DealLadderState = { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
-    // 目标取上限附近，避免跑到目标触发 force 干扰固定节奏：
-    // 1000（首次）→ 900（0.9×，带内不动）→ 600（0.6×，下调）→ 1000（上调）。
-    const seq = [1000, 900, 600, 1000];
-    let i = 0;
-    await runDealLadder(
-      { workers: 1, minDeals: 20, stepDeals: 10, maxDeals: 1000, untilSignificant: false },
-      state,
-      {
-        runBatch: async (_start, count) => statsWith(0, 0, count),
-        elapsedMs: () => 0,
-        lines,
-        probeProjectTarget: () => ({ target: seq[i++], why: '测试推算' }),
-      },
-    );
-    const text = out.join('\n');
-    expect(text).toContain('目标调整: 20 → 1000 副');
-    expect(text).not.toContain('1000 → 900 副'); // 0.9× 在死区内
-    expect(text).toContain('目标调整: 1000 → 600 副'); // 0.6× 超过 33%
-    expect(text).toContain('目标调整: 600 → 1000 副');
-  });
 });
 
-describe('自适应 until-significant', () => {
-  function adaptiveConfig(over: Partial<AdaptiveFlowConfig> = {}): AdaptiveFlowConfig {
-    const cfg: AdaptiveFlowConfig = {
-      pilotN: 10,
-      minUnits: 100,
-      cap: 1000,
-      pMin: 0.502,
-      zc: 3,
-      step: 10,
-      nextCheckpoint: (x): number | null => (x > cfg.cap
-        ? null
-        : (x <= cfg.minUnits ? cfg.minUnits : Math.min(Math.ceil(x / cfg.step) * cfg.step, cfg.cap))),
-      ...over,
+describe('until-significant 固定网格', () => {
+  function untilState(): DealLadderState {
+    const acc = createDealStats([2]);
+    return {
+      acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [],
+      stopReason: null, primaryGrid: null,
     };
-    return cfg;
   }
 
-  function adaptiveState(acc: DealStats): DealLadderState {
-    return { acc, outcome: dealOutcome(acc), target: 0, interrupted: false, history: [] };
-  }
-
-  /** 按累计比例分配胜场：第 [start, start+count) 副的 A 胜数，使前缀≈p。 */
-  function approxStats(start: number, count: number, p: number): DealStats {
-    const wins = Math.floor((start + count) * p) - Math.floor(start * p);
-    return statsWith(wins, count - wins, 0);
-  }
-
-  it('pilot 未显著且 required > M：跳过 pre-min；M 处 p̂<p_min → futility-rate', async () => {
-    const { lines } = sink();
-    const config = adaptiveConfig();
-    const flow = createAdaptiveFlow(config);
-    const acc = createDealStats([2]);
-    const state = adaptiveState(acc);
+  it('M 处 B 领先 → 立即停 inconclusive-b-leads', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
     await runDealLadder(
-      {
-        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
-        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
-      },
-      state,
-      { runBatch: async (_start, count) => statsWith(0, 0, count), elapsedMs: () => 0, lines },
-    );
-    expect(state.acc.acceptedDeals).toBe(100);
-    expect(flow.stopReason).toBe('futility-rate');
-    // pilot(10) 与 M(100)；pre-min 的 20..90 被跳过。
-    expect(flow.tested).toBe(2);
-    expect(state.history.map(h => h.n)).toEqual([10, 100]);
-  });
-
-  it('pilot required ≤ M → 启用 pre-min，显著即停（未到 M）', async () => {
-    const { lines } = sink();
-    const config = adaptiveConfig();
-    const flow = createAdaptiveFlow(config);
-    const acc = createDealStats([2]);
-    const state = adaptiveState(acc);
-    await runDealLadder(
-      {
-        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
-        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
-      },
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
       state,
       {
-        // pilot n=10 的 80% 在 zc=3 下不显著，但 required≈20 ≤ M=100 → 启用 pre-min。
-        runBatch: async (_start, count) =>
-          statsWith(count - Math.ceil(count * 0.2), Math.ceil(count * 0.2), 0),
+        runBatch: async (start, count) => batchFromCum(start, start + count, flatRate(0.3)),
         elapsedMs: () => 0,
         lines,
       },
     );
-    expect(flow.pilot?.enabled).toBe(true);
-    expect(flow.stopReason).toBe('significant');
-    expect(state.acc.acceptedDeals).toBeLessThan(100);
-    expect(state.acc.acceptedDeals).toBeGreaterThan(10);
-  });
-
-  it('M 处 p̂ 接近 p_min：T′ 被 C 截断，跑到上限 → cap', async () => {
-    const { lines } = sink();
-    const config = adaptiveConfig();
-    const flow = createAdaptiveFlow(config);
-    const acc = createDealStats([2]);
-    const state = adaptiveState(acc);
-    await runDealLadder(
-      {
-        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 1000,
-        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
-      },
-      state,
-      {
-        runBatch: async (start, count) => approxStats(start, count, 0.51),
-        elapsedMs: () => 0,
-        lines,
-      },
-    );
-    expect(flow.adaptiveTarget).toBe(1000);
-    expect(flow.stopReason).toBe('cap');
     expect(state.acc.acceptedDeals).toBe(1000);
-    expect(state.history.length).toBe(2 + 90); // pilot、M、110..1000
+    expect(state.stopReason).toBe('inconclusive-b-leads');
+    expect(state.history).toEqual([]);
+    expect(out.join('\n')).toContain('无法分辨');
   });
 
-  it('T′ < C：到自适应上限仍未显著 → adaptive-max', async () => {
+  it('M 处平局 → 立即停 inconclusive-tie', async () => {
     const { lines } = sink();
-    const config = adaptiveConfig({ cap: 10000 });
-    const flow = createAdaptiveFlow(config);
-    const acc = createDealStats([2]);
-    const state = adaptiveState(acc);
+    const state = untilState();
     await runDealLadder(
-      {
-        workers: 1, minDeals: 100, stepDeals: 10, maxDeals: 10000,
-        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
-      },
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
       state,
       {
-        // M 处 53%（required≈2500 → T′=5000）；之后回落到 52%，到 T′ 仍不显著。
-        runBatch: async (start, count) => approxStats(start, count, start < 100 ? 0.53 : 0.52),
+        runBatch: async (_start, count) => statsWith(0, 0, count),
         elapsedMs: () => 0,
         lines,
       },
     );
-    expect(flow.adaptiveTarget).toBe(5000);
-    expect(flow.stopReason).toBe('adaptive-max');
-    expect(state.acc.acceptedDeals).toBe(5000);
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.stopReason).toBe('inconclusive-tie');
+    expect(state.history).toEqual([]);
   });
 
-  it('M 不是 step 倍数（25 / step 10）：M 仍是可停检查点', async () => {
-    const { lines } = sink();
-    const config = adaptiveConfig({ minUnits: 25, cap: 1000 });
-    const flow = createAdaptiveFlow(config);
-    const acc = createDealStats([2]);
-    const state = adaptiveState(acc);
+  it('probe A_pre=0 → 立即停 inconclusive-no-affected', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
     await runDealLadder(
-      {
-        workers: 1, minDeals: 25, stepDeals: 10, maxDeals: 1000,
-        untilSignificant: true, adaptive: { config, flow }, zc: 3, nominalZ: 2.3263,
-      },
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
       state,
-      { runBatch: async (_start, count) => statsWith(0, 0, count), elapsedMs: () => 0, lines },
+      {
+        runBatch: async (start, count) => batchFromCum(start, start + count, flatRate(0.53)),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(0),
+        probePoll: () => [],
+      },
     );
-    expect(state.acc.acceptedDeals).toBe(25);
-    expect(flow.stopReason).toBe('futility-rate');
-    expect(state.history.map(h => h.n)).toEqual([10, 25]);
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.stopReason).toBe('inconclusive-no-affected');
+    expect(state.stopTrigger).toBe('probe-inert');
+    expect(out.join('\n')).toContain('无法分辨');
+  });
+
+  it('主网格被 max-deals 裁空 → 立即停 inconclusive-grid-empty', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    let plan: DealUntilPlan | null = null;
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 1500, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) => batchFromCum(start, start + count, flatRate(0.51)),
+        elapsedMs: () => 0,
+        lines,
+        onUntilPlan: p => { plan = p; },
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.stopReason).toBe('inconclusive-grid-empty');
+    expect(state.primaryGrid).toBe('global');
+    expect(plan).not.toBeNull();
+    expect(plan!.global.d).toBeNull();
+    expect(plan!.global.checkpoints).toEqual([]);
+  });
+
+  it('强效应在 M 边界检查点立即判显著（grid 首点 = min-deals）', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) => batchFromCum(start, start + count, flatRate(0.7)),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.stopReason).toBe('significant');
+    expect(state.stopTrigger).toBe('global-positive');
+    expect(state.primaryGrid).toBe('global');
+    expect(state.target).toBe(2000);
+    expect(out.join('\n')).toContain('直接采用主网格终点');
+  });
+
+  it('后续检查点显著即停（p 在 M 后上升）', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    let plan: DealUntilPlan | null = null;
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, splitRate(1000, 0.53, 0.6)),
+        elapsedMs: () => 0,
+        lines,
+        onUntilPlan: p => { plan = p; },
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1500);
+    expect(state.stopReason).toBe('significant');
+    expect(state.stopTrigger).toBe('global-positive');
+    expect(plan!.global.d).toBe(3000);
+    expect(plan!.global.checkpoints).toHaveLength(16);
+    expect(plan!.global.endpoint).toBe(6000);
+    expect(state.history.map(h => h.n)).toContain(1500);
+  });
+
+  it('后续检查点 B 显著 → 有害停止', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, splitRate(1000, 0.53, 0.1)),
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1500);
+    expect(state.stopReason).toBe('harmful');
+    expect(state.stopTrigger).toBe('global-harmful');
+  });
+
+  it('主网格到终点仍未显著 → inconclusive-endpoint；进度两次调整', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    const targetsAtStart = new Map<number, number>();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) => {
+          if (!targetsAtStart.has(start)) targetsAtStart.set(start, state.target);
+          return batchFromCum(start, start + count, splitRate(1000, 0.53, 0.51));
+        },
+        elapsedMs: () => 0,
+        lines,
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(6000);
+    expect(state.stopReason).toBe('inconclusive-endpoint');
+    expect(state.history.map(h => h.n)).toEqual([
+      1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600,
+      3900, 4200, 4500, 4800, 5100, 5400, 5700, 6000,
+    ]);
+    // 第一次调整为 zc 推算所需 (d=3000)；到达后调整为终点 6000。
+    expect(targetsAtStart.get(1000)).toBe(3000);
+    expect(targetsAtStart.get(3000)).toBe(6000);
+    const text = out.join('\n');
+    expect(text).toContain('目标调整: 1000 → 3000 副');
+    expect(text).toContain('目标调整: 3000 → 6000 副');
+  });
+
+  it('max 侧截断：超出上限的格点丢弃并补上限为终点', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    let plan: DealUntilPlan | null = null;
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 4400, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, splitRate(1000, 0.53, 0.51)),
+        elapsedMs: () => 0,
+        lines,
+        onUntilPlan: p => { plan = p; },
+      },
+    );
+    expect(plan!.global.checkpoints[plan!.global.checkpoints.length - 1]).toBe(4400);
+    expect(plan!.global.checkpoints).not.toContain(4500);
+    expect(state.acc.acceptedDeals).toBe(4400);
+    expect(state.stopReason).toBe('inconclusive-endpoint');
+  });
+
+  it('step-deals 只影响参考行节奏，不改变判定检查点', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    let plan: DealUntilPlan | null = null;
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 7, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, splitRate(1000, 0.53, 0.6)),
+        elapsedMs: () => 0,
+        lines,
+        onUntilPlan: p => { plan = p; },
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1500);
+    expect(state.stopReason).toBe('significant');
+    expect(plan!.global.checkpoints[0]).toBe(1500);
+  });
+
+  it('双网格（probe 为主）：M 处受影响检查点显著即停', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    const initCps: number[][] = [];
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, flatRate(0.53), { r: 0.5, pA: 0.6 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(500, 0.6, true),
+        initUntilProbeClock: cps => { initCps.push([...cps]); },
+        probePoll: () => (state.acc.acceptedDeals >= 1000
+          ? [tick(500, 'positive', 500)]
+          : []),
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1000);
+    expect(state.primaryGrid).toBe('probe');
+    expect(state.stopReason).toBe('significant');
+    expect(state.stopTrigger).toBe('probe-positive');
+    expect(initCps).toEqual([[500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000]]);
+  });
+
+  it('双网格（全局为主）：顺便网格显著也早停', async () => {
+    const { lines } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, flatRate(0.53), { r: 0.1, pA: 0.55 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(100, 0.55, false),
+        initUntilProbeClock: () => {},
+        probePoll: () => (state.acc.acceptedDeals >= 1200
+          ? [tick(500, 'positive', 100)]
+          : []),
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1200);
+    expect(state.primaryGrid).toBe('global');
+    expect(state.stopReason).toBe('significant');
+    expect(state.stopTrigger).toBe('probe-positive');
+  });
+
+  it('同一事件全局与 probe 同时触发 → 全局优先', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, splitRate(1000, 0.53, 0.6), { r: 0.1, pA: 0.55 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(100, 0.55, false),
+        initUntilProbeClock: () => {},
+        probePoll: () => (state.acc.acceptedDeals >= 1500
+          ? [tick(500, 'positive', 100)]
+          : []),
+      },
+    );
+    expect(state.acc.acceptedDeals).toBe(1500);
+    expect(state.stopReason).toBe('significant');
+    expect(state.stopTrigger).toBe('global-positive');
+    expect(state.probeStop ?? null).toBeNull();
+    expect(out.join('\n')).not.toContain('probe 受影响发牌停止判定');
+  });
+
+  it('max-deals 冻结全场景，追加到受影响终点即停', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    let frozen = 0;
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 2000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, flatRate(0.53), { r: 0.5, pA: 0.6 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(500, 0.6, false),
+        initUntilProbeClock: () => {},
+        probePoll: () => (state.acc.acceptedDeals >= 2075
+          ? [tick(1000, 'affected-cap', 1000)]
+          : []),
+        onGlobalFreeze: () => { frozen += 1; },
+      },
+    );
+    expect(state.primaryGrid).toBe('probe');
+    expect(state.frozenAt).toBe(2000);
+    expect(frozen).toBe(1);
+    expect(state.acc.acceptedDeals).toBe(2075);
+    expect(state.stopReason).toBe('inconclusive-endpoint');
+    expect(state.target).toBe(2000);
+    expect(out.join('\n')).toContain('全场景统计冻结于 2000 副');
+  });
+
+  it('追加到 2×max-deals 仍未到终点 → inconclusive-extra-cap（进度 >100%）', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 2000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, flatRate(0.53), { r: 0.5, pA: 0.6 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(500, 0.6, false),
+        initUntilProbeClock: () => {},
+        probePoll: () => [],
+      },
+    );
+    expect(state.frozenAt).toBe(2000);
+    expect(state.acc.acceptedDeals).toBe(4000);
+    expect(state.stopReason).toBe('inconclusive-extra-cap');
+    expect(state.stopTrigger).toBe('probe-extra-cap');
+    expect(state.target).toBe(2000);
+    expect(out.join('\n')).toContain('进度 105.0%');
+  });
+
+  it('主网格与进度换算：firstTargetDeals 钳制在 [min, 终点]', () => {
+    const plan = planUntilGrids({
+      minDeals: 1000, maxDeals: 8000, zc: DEAL_UNTIL_ZC,
+      global: { winsA: 530, winsB: 470, draws: 0, n: 1000 },
+      probe: null,
+    });
+    expect(plan.global.d).toBe(3000);
+    expect(firstTargetDeals(plan, 1000)).toBe(3000);
   });
 });
 
@@ -603,27 +789,6 @@ describe('联合停止判据与 probe 时钟钩子', () => {
       n, sumD: d * n, sumD2: Math.abs(d) * n,
       pos: d > 0 ? n : 0, neg: d < 0 ? n : 0, zero: d === 0 ? n : 0,
     };
-  }
-
-  function pStatus(affectedDeals: number, pHat = 0.5, significant = false): ProbeStatus {
-    return {
-      leader: affectedDeals > 0 ? 'A' : null, pHat, ciLower: pHat - 0.01,
-      significant, affectedDeals, acceptedDeals: 0, scoreA: affectedDeals * pHat,
-    };
-  }
-
-  function tick(
-    checkpoint: number, stopKind: ProbeStop['kind'] | null = null, affectedDeals = checkpoint,
-    pHat = 0.6,
-  ): ProbeCheckpointResult {
-    const stop: ProbeStop | null = stopKind === null ? null : {
-      kind: stopKind,
-      snapshot: {
-        affectedDeals, probe: {} as never, probeScenarios: new Map(),
-      },
-      testedAt: affectedDeals, plannedAt: checkpoint, leftoverRecheck: false,
-    };
-    return { checkpoint, status: pStatus(affectedDeals, pHat, stopKind === 'positive'), stop };
   }
 
   it('净升级显著但得分差不显著：不早停，跑到上限 deals-cap', async () => {
@@ -880,7 +1045,7 @@ describe('联合停止判据与 probe 时钟钩子', () => {
     expect(state.frozenAt).toBe(50);
     expect(state.acc.acceptedDeals).toBe(100);
     expect(state.stopTrigger).toBe('probe-extra-cap');
-    expect(state.target).toBe(100);
+    expect(state.target).toBe(50);
     expect(out.join('\n')).toContain('达到额外发牌上限 100 副');
   });
 

@@ -74,43 +74,73 @@ describe('序贯判定 CLI e2e', () => {
     }
   }, 60_000);
 
-  it('发牌自适应：大 δ 小样本，JSON 含 C/p_min/stopReason', async () => {
+  it('发牌 until：M 处平局停「无法分辨」，默认 max-deals=800000，放宽 step 整除', async () => {
     const out = tmpJson();
     const r = await runCli('deal-run.ts', [
-      '--until-significant', '--min-deals', '25', '--step-deals', '25',
-      '--min-effect', '0.2', '--level', '2', '--declarer-seats', '0', '--workers', '1',
+      '--until-significant', '--min-deals', '25', '--step-deals', '10',
+      '--level', '2', '--declarer-seats', '0', '--workers', '1',
       '--strategy-a', 'ai-latest', '--strategy-b', 'ai-latest',
       '--skip-follow-verify', '--seed', '0x0000000000000001', '--out', out,
     ]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('自适应 until-significant');
+    expect(r.stdout).toContain('until-significant: zc=3.020');
     expect(r.stdout).toContain('停止原因:');
+    expect(r.stdout).toContain('无法分辨');
 
     const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
-    const sig = doc.meta.significance;
-    expect(sig.mode).toBe('adaptive-until-significant');
-    expect(sig.minEffect).toBe(0.2);
-    expect(sig.pMin).toBeCloseTo(0.7, 12);
-    expect(sig.cap).toBe(50);
-    expect(sig.looks).toBe(2);
-    expect(sig.possibleCheckpoints).toEqual({ first: 25, last: 50, step: 25, count: 2 });
-    expect(sig.pilot.n).toBe(25);
     expect(doc.meta.minDeals).toBe(25);
-    expect(doc.meta.maxDeals).toBe(50);
-    expect(doc.outcome.cap).toBe(50);
-    expect(['futility-rate', 'adaptive-max', 'cap', 'significant']).toContain(doc.outcome.stopReason);
-    expect([25, 50]).toContain(doc.stats.acceptedDeals);
-  }, 300_000);
+    expect(doc.meta.stepDeals).toBe(10);
+    expect(doc.meta.maxDeals).toBe(800000);
+    expect(doc.meta.untilSignificant).toBe(true);
+    const sig = doc.meta.significance;
+    expect(sig.mode).toBe('until-significant-grid');
+    expect(sig.alphaOneSided).toBe(0.01);
+    expect(sig.nominalZ).toBe(2.3263);
+    expect(sig.zc).toBeCloseTo(3.02, 3);
+    expect(sig.canonicalGrid).toEqual({ first: 0.5, last: 2.0, step: 0.1, count: 16 });
+    expect(sig.stopReason).toBe('inconclusive-tie');
+    expect(sig).not.toHaveProperty('pilot');
+    expect(sig).not.toHaveProperty('cap');
+    expect(sig).not.toHaveProperty('pMin');
+    expect(sig).not.toHaveProperty('futility');
+    expect(sig).not.toHaveProperty('adaptiveTarget');
+    expect(doc.outcome.stopReason).toBe('inconclusive-tie');
+    expect(doc.outcome.verdict).toContain('无法分辨');
+    expect(doc.stats.acceptedDeals).toBe(25);
+  }, 180_000);
 
-  it('发牌自适应模式拒绝 probe', async () => {
-    const r = await runCli('deal-run.ts', [
-      '--until-significant', '--min-deals', '25', '--probe-module', '/nonexistent.js',
-      '--workers', '1', '--strategy-a', 'ai-latest', '--strategy-b', 'ai-latest',
-      '--no-json', '--seed', '0x0000000000000001',
+  it('发牌 until 校验：max ≤ min 报错；--min-effect 报未知参数；允许与 probe 同用', async () => {
+    const r1 = await runCli('deal-run.ts', [
+      '--until-significant', '--min-deals', '25', '--max-deals', '25',
+      '--no-json', '--seed', '0x1',
     ]);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain('probe 第一版不支持自适应');
-  }, 60_000);
+    expect(r1.code).toBe(1);
+    expect(r1.stderr).toContain('--max-deals');
+    expect(r1.stderr).toContain('--min-deals');
+    const r2 = await runCli('deal-run.ts', ['--min-effect', '0.01', '--no-json', '--seed', '0x1']);
+    expect(r2.code).toBe(1);
+    expect(r2.stderr).toContain('未知参数');
+    expect(r2.stderr).toContain('--min-effect');
+    const out = tmpJson();
+    const r3 = await runCli('deal-run.ts', [
+      '--until-significant', '--min-deals', '25', '--step-deals', '25', '--max-deals', '50',
+      '--level', '2', '--declarer-seats', '0', '--workers', '1',
+      '--strategy-a', 'ai-latest', '--strategy-b', 'ai-1122',
+      '--probe-module', 'src/__tests__/fixtures/probe-fixture.mjs',
+      '--no-skip-legs', '--probe-check', '0', '--skip-follow-verify',
+      '--seed', '0x0000000000000001', '--out', out,
+    ]);
+    expect(r3.code).toBe(0);
+    expect(r3.stdout).not.toContain('第一版不支持');
+    expect(r3.stdout).toContain('until-significant');
+    const doc = JSON.parse(fs.readFileSync(out, 'utf-8'));
+    expect(doc.meta.significance.mode).toBe('until-significant-grid');
+    expect([
+      'significant', 'harmful',
+      'inconclusive-b-leads', 'inconclusive-tie', 'inconclusive-no-affected',
+      'inconclusive-grid-empty', 'inconclusive-endpoint', 'inconclusive-extra-cap',
+    ]).toContain(doc.outcome.stopReason);
+  }, 300_000);
 
   it('deal：JSON 含单侧序贯字段与 history；报告标名义', async () => {
     const out = tmpJson();

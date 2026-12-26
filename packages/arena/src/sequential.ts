@@ -74,41 +74,11 @@ function invNormalUpperTail(alpha: number): number {
 // ---- 检查点 ----
 
 /**
- * 综合竞技场的可停检查点（场数）。按 run.ts 的真实循环模拟：
- * 每批 `progressMatches/2` 对（默认 50 对 = 100 场），只在
- * `matches % stepMatches === 0` 或跑满上限时检查；达到最小样本前的检查
- * 不会停止，因此不计入可停检查点。
- */
-export function generalArenaCheckpoints(
-  minMatches: number,
-  stepMatches: number,
-  maxMatches: number,
-  progressMatches = 100,
-): number[] {
-  const out: number[] = [];
-  if (!Number.isFinite(maxMatches) || maxMatches < 2 || progressMatches < 2) return out;
-  const maxPairs = Math.floor(maxMatches / 2);
-  const batchPairs = Math.floor(progressMatches / 2);
-  if (batchPairs < 1 || maxPairs < 1) return out;
-  let pairsDone = 0;
-  while (pairsDone < maxPairs) {
-    pairsDone += Math.min(batchPairs, maxPairs - pairsDone);
-    const matches = pairsDone * 2;
-    if (
-      matches >= minMatches &&
-      (pairsDone >= maxPairs || (stepMatches > 0 && matches % stepMatches === 0))
-    ) {
-      out.push(matches);
-    }
-  }
-  return out;
-}
-
-/**
- * Deal 竞技场的可停检查点（发牌数）。按 deal-ladder 的真实循环模拟
+ * Deal 竞技场普通模式的可停检查点（发牌数）。按 deal-ladder 的真实循环模拟
  * `stopAt = min(nextSignificance, minBoundary, maxDeals)`；只计入
  * `accepted >= minDeals` 的停点。CLI 要求 min/max 整除 step；默认
  * min=3000, step=1000, max=10000 → [3000, 4000, ..., 10000]（K=8）。
+ * （until-significant 的固定 16 点网格见 deal-until-grid.ts。）
  */
 export function dealCheckpoints(
   minDeals: number,

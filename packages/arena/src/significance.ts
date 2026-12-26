@@ -77,3 +77,43 @@ export function requiredMatchesForSignificance(
   }
   return n;
 }
+
+/** requiredAtRate 未传 maxN 时的扫描上限。 */
+const MAX_REQUIRED_SCAN = 50_000_000;
+
+/**
+ * 从 currentN 的实际 wins/draws 出发，按比例缩放到 n，返回第一个显著的最小整数 n
+ * （至多 maxN）。p̂ ≤ 0.5 时返回 Infinity；到 maxN 仍未显著时返回 maxN + 1。
+ *
+ * 与 `requiredMatchesForSignificance(..., step=1)` 同口径：后者按 step 扫描，
+ * 这里用二分求精确交点（固定 p 下 Wilson 下界随 n 单调）。
+ */
+export function requiredAtRate(
+  winsA: number,
+  winsB: number,
+  draws: number,
+  currentN: number,
+  z: number,
+  maxN: number = MAX_REQUIRED_SCAN,
+): number {
+  if (currentN <= 0) return Infinity;
+  const scoreA = winsA + 0.5 * draws;
+  const scoreB = winsB + 0.5 * draws;
+  const p = Math.max(scoreA, scoreB) / currentN;
+  if (p <= 0.5) return Infinity;
+
+  const significantAt = (n: number): boolean => {
+    const scale = n / currentN;
+    return checkSignificance(winsA * scale, winsB * scale, draws * scale, n, z).significant;
+  };
+  if (!significantAt(maxN)) return maxN + 1;
+
+  let lo = currentN;
+  let hi = Math.max(currentN, maxN);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (significantAt(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}

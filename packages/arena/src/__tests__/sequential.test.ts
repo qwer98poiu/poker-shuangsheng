@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
-  calibrateZ, dealCheckpoints, generalArenaCheckpoints,
+  calibrateZ, dealCheckpoints,
   sequentialSignificance, stoppingPlan,
 } from '../sequential.js';
 import {
-  checkSignificance, requiredMatchesForSignificance, Z, Z_ONE_SIDED,
+  checkSignificance, requiredMatchesForSignificance, Z_ONE_SIDED,
 } from '../significance.js';
 
 /** 参考值容差（计划约定 ±0.02）。 */
@@ -13,34 +13,6 @@ function expectNear(actual: number, expected: number): void {
 }
 
 describe('检查点', () => {
-  it('综合默认：10000..100000 step 1000，K=91', () => {
-    const pts = generalArenaCheckpoints(10000, 1000, 100000);
-    expect(pts).toHaveLength(91);
-    expect(pts[0]).toBe(10000);
-    expect(pts[pts.length - 1]).toBe(100000);
-    for (let i = 1; i < pts.length; i++) expect(pts[i]).toBeGreaterThan(pts[i - 1]);
-  });
-
-  it('step=250：按真实 100 场批次落在 500 的栅格', () => {
-    expect(generalArenaCheckpoints(1000, 250, 5000)).toEqual([
-      1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000,
-    ]);
-  });
-
-  it('min 不对齐：首个可停检查点取到 min 之后的 step 倍数', () => {
-    const pts = generalArenaCheckpoints(10100, 1000, 30000);
-    expect(pts[0]).toBe(11000);
-    expect(pts).toHaveLength(20);
-  });
-
-  it('奇数 max 的最终检查点按真实批次计入', () => {
-    expect(generalArenaCheckpoints(1000, 3000, 5001)).toEqual([3000, 5000]);
-  });
-
-  it('--until-significant：min=0 → K=100', () => {
-    expect(generalArenaCheckpoints(0, 1000, 100000)).toHaveLength(100);
-  });
-
   it('deal 默认：3000,4000..10000，K=8', () => {
     expect(dealCheckpoints(3000, 1000, 10000)).toEqual([
       3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
@@ -74,18 +46,16 @@ describe('检查点', () => {
     expect(dealCheckpoints(2500, 20000, 10000)).toEqual([2500, 10000]);
   });
 
-  it('deal --until-significant：1000..10000，K=10', () => {
+  it('dealCheckpoints(0, 1000, 10000)：1000..10000，K=10', () => {
     expect(dealCheckpoints(0, 1000, 10000)).toEqual([
       1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
     ]);
   });
 
-  it('退化输入返回空（或单个合法点）', () => {
+  it('退化输入返回空', () => {
     expect(dealCheckpoints(0, 0, 10000)).toEqual([]);
     expect(dealCheckpoints(5000, 1000, 4000)).toEqual([]);
     expect(dealCheckpoints(0, 1000, 0)).toEqual([]);
-    expect(generalArenaCheckpoints(1000, 1000, 0)).toEqual([]);
-    expect(generalArenaCheckpoints(1000, 1000, 1000, 0)).toEqual([]);
   });
 });
 
@@ -108,15 +78,7 @@ describe('校准 zc', () => {
     }
   });
 
-  it('综合参考值', () => {
-    expectNear(calibrateZ(generalArenaCheckpoints(10000, 1000, 100000), 0.005).zc, 3.3116);
-    expectNear(calibrateZ(generalArenaCheckpoints(0, 1000, 100000), 0.005).zc, 3.4159);
-    expectNear(calibrateZ(generalArenaCheckpoints(10000, 1000, 200000), 0.005).zc, 3.4014);
-  });
-
-  it('另一侧 alpha 对照（综合 α=0.01 / deal α=0.005）', () => {
-    expectNear(calibrateZ(generalArenaCheckpoints(10000, 1000, 100000), 0.01).zc, 3.0832);
-    expectNear(calibrateZ(generalArenaCheckpoints(10000, 1000, 200000), 0.01).zc, 3.1763);
+  it('另一侧 alpha 对照（deal α=0.005）', () => {
     expectNear(calibrateZ(dealCheckpoints(2500, 1000, 10000), 0.005).zc, 3.0544);
     expectNear(calibrateZ(dealCheckpoints(2500, 1000, 20000), 0.005).zc, 3.1838);
   });
@@ -139,18 +101,18 @@ describe('校准 zc', () => {
 });
 
 describe('匹配性质与判定/显示分离', () => {
-  it('zc >= nominalZ；K=1 取等号', () => {
-    expect(stoppingPlan([10000], 0.005, Z, 2).zc).toBe(Z);
-    expect(stoppingPlan(generalArenaCheckpoints(10000, 1000, 100000), 0.005, Z, 2).zc)
-      .toBeGreaterThanOrEqual(Z);
+  it('zc >= nominalZ；K=1 退化为名义分位', () => {
+    const k1 = stoppingPlan([10000], 0.01, Z_ONE_SIDED, 1).zc;
+    expect(k1).toBeGreaterThanOrEqual(Z_ONE_SIDED);
+    expect(k1).toBeCloseTo(Z_ONE_SIDED, 3);
     expect(stoppingPlan(dealCheckpoints(2500, 1000, 10000), 0.01, Z_ONE_SIDED, 1).zc)
       .toBeGreaterThanOrEqual(Z_ONE_SIDED);
   });
 
   it('5135/4865：名义 99% 显著，但序贯 zc 下不显著', () => {
-    const plan = stoppingPlan(generalArenaCheckpoints(10000, 1000, 100000), 0.005, Z, 2);
-    const nominal = checkSignificance(5135, 4865, 0, 10000, Z);
-    const r = sequentialSignificance(5135, 4865, 0, 10000, plan.zc, Z);
+    const plan = stoppingPlan(dealCheckpoints(2500, 1000, 10000), 0.01, Z_ONE_SIDED, 1);
+    const nominal = checkSignificance(5135, 4865, 0, 10000, Z_ONE_SIDED);
+    const r = sequentialSignificance(5135, 4865, 0, 10000, plan.zc, Z_ONE_SIDED);
     expect(nominal.significant).toBe(true);
     expect(r.significant).toBe(false);
     expect(r.decisionLower).toBeLessThanOrEqual(0.5);
@@ -158,15 +120,15 @@ describe('匹配性质与判定/显示分离', () => {
     expect(r.leader).toBe('A');
     expect(r.pHat).toBe(0.5135);
     expect(r.zc).toBe(plan.zc);
-    expect(r.nominalZ).toBe(Z);
+    expect(r.nominalZ).toBe(Z_ONE_SIDED);
   });
 
   it('B 领先镜像与完全平局', () => {
-    const plan = stoppingPlan(generalArenaCheckpoints(10000, 1000, 100000), 0.005, Z, 2);
-    const b = sequentialSignificance(4865, 5135, 0, 10000, plan.zc, Z);
+    const plan = stoppingPlan(dealCheckpoints(2500, 1000, 10000), 0.01, Z_ONE_SIDED, 1);
+    const b = sequentialSignificance(4865, 5135, 0, 10000, plan.zc, Z_ONE_SIDED);
     expect(b.leader).toBe('B');
     expect(b.significant).toBe(false);
-    const tie = sequentialSignificance(5000, 5000, 0, 10000, plan.zc, Z);
+    const tie = sequentialSignificance(5000, 5000, 0, 10000, plan.zc, Z_ONE_SIDED);
     expect(tie.leader).toBeNull();
     expect(tie.pHat).toBe(0.5);
     expect(tie.ciLower).toBe(0.5);
@@ -177,13 +139,13 @@ describe('匹配性质与判定/显示分离', () => {
 describe('投影（动态目标）', () => {
   it('默认名义 z 不变；传序贯 zc 需要更多样本', () => {
     expect(requiredMatchesForSignificance(5100, 4900, 0, 10000, 1000, 100000)).toBe(17000);
-    const plan = stoppingPlan(generalArenaCheckpoints(10000, 1000, 100000), 0.005, Z, 2);
+    const plan = stoppingPlan(dealCheckpoints(2500, 1000, 10000), 0.01, Z_ONE_SIDED, 1);
     const withZc = requiredMatchesForSignificance(5100, 4900, 0, 10000, 1000, 100000, plan.zc);
     expect(withZc).toBeGreaterThan(17000);
   });
 
   it('p̂=0.5032 两种 z 都到 101000', () => {
-    const plan = stoppingPlan(generalArenaCheckpoints(10000, 1000, 100000), 0.005, Z, 2);
+    const plan = stoppingPlan(dealCheckpoints(2500, 1000, 10000), 0.01, Z_ONE_SIDED, 1);
     expect(requiredMatchesForSignificance(5032, 4968, 0, 10000, 1000, 100000)).toBe(101000);
     expect(requiredMatchesForSignificance(5032, 4968, 0, 10000, 1000, 100000, plan.zc))
       .toBe(101000);

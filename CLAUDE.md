@@ -47,7 +47,7 @@
 
 | 改动 | 连带义务 |
 |---|---|
-| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（综合=名义双侧 99%，99% Wilson 下界 > 0.5；deal=序贯判定，按 K 校准、单侧 99%；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 README）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
+| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（综合=名义双侧 99%，99% Wilson 下界 > 0.5；deal=序贯单侧 99%，非 until 按 K 校准，until 用固定 zc=3.02 的 16 点网格与 probe 双网格，B 领先/平局/无受影响/裁空即停「无法分辨」；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 README）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
 | 共享引擎代码（`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌） | README 中英「现行刻度」表全表重测（口径变了另开一表） |
 | GUI 组件位置 | 跑 `layout-regression` skill |
 | 提取/归档 AI 基线 | `extract-ai-baseline` skill |
@@ -164,7 +164,7 @@ Co-Authored-By: DeepSeek V4.1 Flash (Claude Code) <noreply@deepseek.com>
 | 对局 | `npm run arena -- --pairs <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 对局 |
 | 发牌 | `npm run arena:deal -- --min-deals <n> --seed <n> --strategy-a ai-latest --strategy-b <基线>` | 一副牌 |
 
-判据：综合竞技场用 99% Wilson 下界 > 0.5（名义双侧 99%）；deal 竞技场用输出的序贯 `significant`/verdict（单侧 99%，按 K 校准）；报告中的 p̂/区间是名义展示值。deal 带 `--until-significant` 的自适应模式上限 C 由 `--min-effect` 反解（p_min=0.5+δ），M 处 p̂<p_min 即停「无法分辨」，否则到 T′/C 停；判据读 `stopReason`/verdict，样本预算由 δ 决定而不是 `--max-*`。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
+判据：综合竞技场用 99% Wilson 下界 > 0.5（名义双侧 99%）；deal 竞技场用输出的序贯 `significant`/verdict（单侧 99%；非 until 按 K 校准；until 用固定 zc=3.02 的 16 点网格与 probe 双网格）；报告中的 p̂/区间是名义展示值。deal 带 `--until-significant` 时 min-deals 处 B 领先/平局/probe 无受影响/主网格被 max-deals 裁空即停「无法分辨」，否则按 M 处胜率推算 d 建 0.5d–2.0d 网格并到主网格终点（可与 `--probe-module` 同用），判据读 `stopReason`/verdict；样本预算由 `--max-deals` 决定（默认 800000，主网格为受影响时最多追加到 2×max-deals）。**不要依赖 `--strategy-b` 的默认值**（会随基线更新而变）；必须显式指定改动前的基线。
 
 ## 参考
 

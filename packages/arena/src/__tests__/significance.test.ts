@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  checkSignificance, requiredMatchesForSignificance, wilsonInterval, Z,
+  checkSignificance, requiredAtRate, requiredMatchesForSignificance, wilsonInterval, Z,
+  Z_ONE_SIDED,
 } from '../significance.js';
 
 describe('checkSignificance (99% Wilson 下界)', () => {
@@ -93,5 +94,26 @@ describe('requiredMatchesForSignificance（动态进度基准）', () => {
     const b = requiredMatchesForSignificance(1000, 900, 100, 2000, 100, 100000);
     expect(a).toBe(b);
     expect(a).toBe(2700);
+  });
+});
+
+describe('requiredAtRate（精确最小 n，二分）', () => {
+  it('与 requiredMatchesForSignificance 在取整后一致', () => {
+    const z = Z;
+    const exact = requiredAtRate(5100, 4900, 0, 10000, z);
+    const stepped = requiredMatchesForSignificance(5100, 4900, 0, 10000, 1000, 100000, z);
+    expect(stepped).toBe(17000);
+    expect(Math.ceil(exact / 1000) * 1000).toBe(stepped);
+  });
+
+  it('p̂ ≤ 0.5 → Infinity；到上限未显著 → maxN + 1', () => {
+    expect(requiredAtRate(5000, 5000, 0, 10000, Z)).toBe(Infinity);
+    expect(requiredAtRate(5010, 4990, 0, 10000, Z, 20000)).toBe(20001);
+  });
+
+  it('平局折半：6000 胜 + 1000 平 = 0.55', () => {
+    const exact = requiredAtRate(6000, 3000, 1000, 10000, Z_ONE_SIDED);
+    const stepped = requiredMatchesForSignificance(6000, 3000, 1000, 10000, 1000, 200000, Z_ONE_SIDED);
+    expect(Math.ceil(exact / 1000) * 1000).toBe(stepped);
   });
 });
