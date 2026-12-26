@@ -12,7 +12,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Card, CardSuit, Suit, TrumpDeclaration } from '@poker/engine';
-import type { AIContext } from '@poker/ai';
+import type { AIContext, RevealContext } from '@poker/ai';
 import type { RevealDecision, Strategy } from './types.js';
 import { checkSignificance, Z } from './significance.js';
 import type { SignificanceResult } from './significance.js';
@@ -225,9 +225,9 @@ export class LegShadowTracker {
         this.observePlay('follow', hand, leadCards, leadSuit, config, actual.cards);
         return actual;
       },
-      tryReveal: (hand, dealt, playerIndex, level, currentReveal) => {
-        const actual = base.tryReveal(hand, dealt, playerIndex, level, currentReveal);
-        this.observeReveal(hand, dealt, playerIndex, level, currentReveal, actual);
+      tryReveal: (hand, dealt, playerIndex, level, currentReveal, context) => {
+        const actual = base.tryReveal(hand, dealt, playerIndex, level, currentReveal, context);
+        this.observeReveal(hand, dealt, playerIndex, level, currentReveal, actual, context);
         return actual;
       },
       chooseBottom: (hand, config) => {
@@ -269,12 +269,13 @@ export class LegShadowTracker {
     dealt: Card[],
     playerIndex: number,
     level: number,
-    currentReveal: { suit: Suit | null; strength: number } | null,
+    currentReveal: { suit: Suit | null; strength: number; playerIndex?: number } | null,
     actual: RevealDecision | null,
+    context?: RevealContext,
   ): void {
     const stats = this.stats(this.legOf(playerIndex));
     if (stats.diverged) return;
-    const alt = this.a.tryReveal(hand, dealt, playerIndex, level, currentReveal);
+    const alt = this.a.tryReveal(hand, dealt, playerIndex, level, currentReveal, context);
     if (!sameReveal(actual, alt)) stats.diverged = true;
   }
 

@@ -41,6 +41,10 @@ import {
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
 import { isThirdPairAddLead } from './third-pair-add.js';
+import {
+  chooseNonFirstReveal,
+  type RevealContext,
+} from './reveal-policy.js';
 
 // ---- Public API ----
 
@@ -56,9 +60,31 @@ export { findThrowableOffSuitCombos } from './throw-detector.js';
 export { computeOffSuitControls } from './bottom-controls.js';
 export type { OffSuitControlInfo } from './bottom-controls.js';
 export { longShape } from './bottom-strategy.js';
+export type { RevealContext, NonFirstRevealOptions } from './reveal-policy.js';
+export { DEFAULT_NON_FIRST_REVEAL_OPTIONS, chooseNonFirstReveal } from './reveal-policy.js';
 
-/** try to reveal trump during dealing */
+/**
+ * try to reveal trump during dealing.
+ *
+ * 首局（或未传 context）保持原有「能亮就亮」逻辑；非首局走独立的等待/价值
+ * 策略（见 reveal-policy.ts）。context 为可选参数，保证历史调用点与基线
+ * 快照的 5 参数契约不变。
+ */
 export function aiTryReveal(
+  hand: Card[],
+  _dealtCards: Card[],
+  playerIndex: number,
+  level: number,
+  currentReveal: { suit: Suit | null; strength: number; playerIndex?: number } | null,
+  context?: RevealContext,
+): { suit: Suit | null; reason: string } | null {
+  if (context?.isFirstHand === false) {
+    return chooseNonFirstReveal(hand, playerIndex, level, currentReveal);
+  }
+  return aiTryRevealLegacy(hand, _dealtCards, playerIndex, level, currentReveal);
+}
+
+function aiTryRevealLegacy(
   hand: Card[],
   _dealtCards: Card[],
   playerIndex: number,

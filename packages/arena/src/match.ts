@@ -155,6 +155,7 @@ function dealAndReveal(
       }
       const rev = s.tryReveal(
         state.players[pj].hand, dealt[pj], pj, level, state.currentReveal,
+        { isFirstHand, dealIndex: i, reveals: state.reveals },
       );
       if (rev) {
         const beforeReveal = state.currentReveal;

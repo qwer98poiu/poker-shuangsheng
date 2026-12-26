@@ -26,7 +26,9 @@ export {
   aiTryReveal, aiChooseBottomCards, aiLeadPlay, aiFollowPlay, suggestPlay,
   buildAIContext, computeBestSoFar, groupBySuit,
   findThrowableOffSuitCombos, computeOffSuitControls, longShape,
+  chooseNonFirstReveal, DEFAULT_NON_FIRST_REVEAL_OPTIONS,
 } from './ai-latest/index.js';
 export type {
   AIResult, AIContext, NTTrumpState, PlayPosition, OffSuitControlInfo,
+  RevealContext, NonFirstRevealOptions,
 } from './ai-latest/index.js';

@@ -267,7 +267,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     // AI reveal check — all four seats, same as CLI (no break: tryReveal
     // itself applies the strength hierarchy). 托管中的本地座位也用同一节奏逐张评估。
-    const { aiPlayers, custody, localPlayerIndex } = get();
+    const { aiPlayers, custody, localPlayerIndex, roundNumber } = get();
     let afterReveal = newState;
     for (const pi of [0, 1, 2, 3]) {
       if (!aiPlayers[pi] && !(custody && pi === localPlayerIndex)) continue;
@@ -281,6 +281,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         pi,
         newState.currentLevel,
         newState.currentReveal,
+        {
+          isFirstHand: roundNumber === 0,
+          dealIndex: totalDealt,
+          reveals: afterReveal.reveals,
+        },
       );
       if (rev) afterReveal = tryReveal(afterReveal, pi, rev.suit);
     }
@@ -719,7 +724,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     }
   },
 
-  /** 托管亮主：与 AI 座位同语义（能亮/自保/反则亮，无主也亮）。 */
+  /** 托管亮主：与 AI 座位同语义（首局能亮就亮；非首局按 aiTryReveal 的等待策略）。 */
   decideCustodyReveal: () => {
     const st = get();
     const gs = st.gameState;
@@ -729,7 +734,12 @@ export const useGameStore = create<GameStore>((set, get) => {
     const hand = gs.players[pi].hand;
     // aiTryReveal 只在能生效时返回；规则上不可能生效就不调用。
     if (!canRevealOrOverride(hand, pi, gs.currentLevel, gs.currentReveal)) return;
-    const rev = aiTryReveal(hand, hand, pi, gs.currentLevel, gs.currentReveal);
+    const dealtCount = gs.dealtCards.reduce((sum, cards) => sum + cards.length, 0);
+    const rev = aiTryReveal(hand, hand, pi, gs.currentLevel, gs.currentReveal, {
+      isFirstHand: st.roundNumber === 0,
+      dealIndex: Math.max(0, dealtCount - 1),
+      reveals: gs.reveals,
+    });
     if (!rev) return;
     const revealed = tryReveal(gs, pi, rev.suit);
     if (revealed.currentReveal === gs.currentReveal && revealed.reveals.length === gs.reveals.length) return;

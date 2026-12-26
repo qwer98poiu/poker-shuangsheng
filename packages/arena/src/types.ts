@@ -2,7 +2,7 @@
  * Strategy arena — shared types.
  */
 import type { Card, CardSuit, Suit, TrumpDeclaration } from '@poker/engine';
-import type { AIContext } from '@poker/ai';
+import type { AIContext, RevealContext } from '@poker/ai';
 
 /** A strategy's reveal decision (suit=null → 无主 NT). */
 export interface RevealDecision {
@@ -30,7 +30,8 @@ export interface Strategy {
     dealtCards: Card[],
     playerIndex: number,
     level: number,
-    currentReveal: { suit: Suit | null; strength: number } | null,
+    currentReveal: { suit: Suit | null; strength: number; playerIndex?: number } | null,
+    context?: RevealContext,
   ): RevealDecision | null;
   chooseBottom(hand: Card[], config: TrumpDeclaration): { keep: Card[]; discard: Card[]; reason: string };
   lead(hand: Card[], config: AIContext): { cards: Card[]; reason: string };

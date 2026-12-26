@@ -367,7 +367,7 @@ async function startNewRound(
   const skipAiRevealInDeal = (DEBUG && declarerIndex === 0)
     || (forcedDeclarer !== undefined && forcedDeclarer >= 0);
 
-  await doDeal(skipAiRevealInDeal);
+  await doDeal(skipAiRevealInDeal, isFirstRound);
 
   // Auto-reveal only when user explicitly chose a suit
   if (autoReveal && forcedDeclarer !== undefined && forcedDeclarer >= 0
@@ -381,7 +381,7 @@ async function startNewRound(
 }
 
 // ---- deal ----
-async function doDeal(skipAiReveal = false) {
+async function doDeal(skipAiReveal = false, isFirstRound = true) {
   console.log('\n' + BOLD + '=== 发牌 ===' + RESET);
 
   const dealt: Card[][] = [[], [], [], []];
@@ -417,6 +417,7 @@ async function doDeal(skipAiReveal = false) {
             pj,
             gameState.currentLevel,
             gameState.currentReveal,
+            { isFirstHand: isFirstRound, dealIndex: i, reveals: gameState.reveals },
           );
           if (rev) {
             gameState = tryReveal(gameState, pj, rev.suit);

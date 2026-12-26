@@ -10,7 +10,7 @@ import type { Strategy } from './types.js';
 export const engineStrategy: Strategy = {
   name: 'ai-latest',
   revealsOnlyWhenEffective: true,
-  tryReveal: (hand, dealt, pi, level, cur) => aiTryReveal(hand, dealt, pi, level, cur),
+  tryReveal: (hand, dealt, pi, level, cur, ctx) => aiTryReveal(hand, dealt, pi, level, cur, ctx),
   chooseBottom: (hand, config) => aiChooseBottomCards(hand, config),
   lead: (hand, config) => aiLeadPlay(hand, config),
   follow: (hand, lead, suit, config) => aiFollowPlay(hand, lead, suit, config),

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-26 16:24
+
+### 非首局亮主改为等待与最长非级牌策略
+
+**问题**：`aiTryReveal` 一直是首局与非首局共用的「能亮就亮」规则：按花色枚举序选第一门可亮花色、只要有对级牌就反别人亮的主、有对王就亮/反无主。非首局亮主不改变庄家，这套规则会过早锁死在短门，并把本该选有主的主花色主动换成主牌更少的无主。
+
+**修复**：非首局拆出 `reveal-policy.ts`，以发牌结束时的期望主牌张数为代理目标：常主属共同项，同力量档按非级牌张数选最长合法花色；无人亮主时默认等待，合法花色非级牌达到 4 张或到最后一张才亮；他人已亮时只反严格更长的花色，同长度不反；纯张数目标下不主动亮/反无主；自己亮单张且同花色有对时仍自保。首局与未传上下文的旧调用保持原逻辑。为 `aiTryReveal` 增加可选 `RevealContext`（`isFirstHand`、`dealIndex`、`reveals`），竞技场、probe、CLI 与 client 的亮主调用点透传上下文；更新 STRATEGY.md、README 中英「现行刻度」说明与策略指纹（`ai-latest` 维持待重测）。
+
+**验证（综合竞技场）**：A=本提交 ai-latest，B=改动前 ai-latest 的临时快照；seed 42，`--pairs 250 --max-matches 1000`，实际 1000 场（500 对决）。
+
+- 结论：A 显著优于 B；leader=A，p̂=0.5510，99% CI 下界=0.5103（n=1000）。
+- 小局胜率 0.5096（15228/29883）对 0.4904（14655/29883）；每墩胜率 0.5031 对 0.4969。
+
+**新增 12 项测试、修改 3 项测试**（revealing-non-first.test.ts：新增 11 项；natural-declaration.test.ts：新增 1 项、修改 1 项；strategy-fingerprint.test.ts：修改 2 项），引擎 291 项 + ai 1475 项 + arena 395 项 + CLI 87 项 + client 256 项 = 2504 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/reveal-policy.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/index.ts`、`packages/ai/src/__tests__/revealing-non-first.test.ts`、`packages/arena/src/types.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/match.ts`、`packages/arena/src/probe.ts`、`packages/arena/src/__tests__/natural-declaration.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`packages/cli/src/index.ts`、`packages/client/src/store/gameStore.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`README.md`
+
 ## 2026-12-26 13:28
 
 ### 提取 ai-1220 基线并归档 ai-1128

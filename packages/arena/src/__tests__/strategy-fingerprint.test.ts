@@ -88,8 +88,9 @@ describe('AI 策略指纹', () => {
     // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 184
     // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 184
     // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 184
-    expect(statsA.matches.oppLevel).toEqual({ n: 184, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 184, d: 20 });
+    // 2026-12-26 非首局亮主改为等待/最长非级牌/不主动无主后为 211
+    expect(statsA.matches.oppLevel).toEqual({ n: 211, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 211, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -138,11 +139,12 @@ describe('AI 策略指纹', () => {
     // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 7
     // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 7
     // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 7
+    // 2026-12-26 非首局亮主改为等待/最长非级牌/不主动无主后为 5
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
 
-    expect(sizes.length).toBe(7);
+    expect(sizes.length).toBe(5);
     expect([...new Set(sizes)]).toEqual([33]);
   });
 
