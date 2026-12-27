@@ -86,6 +86,7 @@ Measured after the 2026-09-16 fix; the declarer now chooses the 8 bottom discard
 | Strategy | Elo |
 |---|---|
 | **`ai-latest`** | 待重测 |
+| **`ai-1226`** | 1523 |
 | **`ai-1220`** | 1483 |
 | **`ai-1219`** | 1422 |
 | `ai-1128` | 1396 |
@@ -93,7 +94,7 @@ Measured after the 2026-09-16 fix; the declarer now chooses the 8 bottom discard
 | `ai-1115` | 1363 |
 | `ai-1108` | 1332 |
 | `ai-1106` | 1304 |
-| **`ai-1031`** | 1299 |
+| `ai-1031` | 1299 |
 | `ai-1024` | 1290 |
 | `ai-1018` | 1281 |
 | `ai-1005` | 1271 |
@@ -173,7 +174,7 @@ npm run test -w packages/arena       # single-package tests (names: engine / ai 
 ### Arena and recording
 
 ```bash
-npm run arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
+npm run arena -- --pairs 5000 --seed 42 --strategy-b ai-1226
 npm run arena:deal -- --min-deals 3000 --seed 42
 npm run record -- --hands 1000000 --workers 8
 ```
@@ -329,7 +330,7 @@ npm run test -w packages/arena       # 单包测试（包名可选：engine / ai
 ### 竞技场与录制
 
 ```bash
-npm run arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
+npm run arena -- --pairs 5000 --seed 42 --strategy-b ai-1226
 npm run arena:deal -- --min-deals 3000 --seed 42
 npm run record -- --hands 1000000 --workers 8
 ```

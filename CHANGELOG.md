@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-28 00:08
+
+### 提取 ai-1226 基线并归档 ai-1031
+
+**问题**：`ai-latest` 在 2026-12-20 之后新增多项策略改动（加分选牌 add/full 统一、非首局亮主等待且不主动亮无主、末张反制无主），2026-12-26 20:48 的该状态没有冻结基线，无法单独对照；归档 `ai-1031`。
+
+**修复**：用 `git archive` 提取 2026-12-26 20:48 的 `ai-latest` 为 `ai-1226`（28 个文件，逐字节保持快照），在 `@poker/ai` 注册 `ai1226` 命名空间，加入竞技场策略与合法性测试（pair 46/47）。快照仅规范 2 处注释与 `STRATEGY.md` 1 处旧措辞为「副级牌」「主级牌」（行为与快照一致）。`ai-1226` 沿用 2026-12-26 的 Elo 测量（1523）：`elo-matches.json` 的 3 条 `ai-latest` 边改名为 `ai-1226`；`ai-latest` 因 2026-12-27 的最小毙策略改动标待重测。归档 `ai-1031`：删除快照、导出、适配器、合法性用例与全部 Elo 边（`elo-matches.json` 删除 1 条 `ai-1031` 记录，重算后剩余图连通，锚点 `ai-0929` 可解），README Elo 行保留展示并取消加粗。整体竞技场与 deal 竞技场的 `--strategy-b` 默认改为 `ai-1226`，示例命令与 record 可选策略列表同步更新。
+
+**新增 1 项测试、删除 1 项测试**（historical-strategies.test.ts：新增 1 项、删除 1 项），引擎 291 项 + ai 1490 项 + arena 396 项 + CLI 87 项 + client 262 项 = 2526 项通过。
+
+- **影响文件**：`packages/ai/src/ai-1226/`、`packages/ai/src/ai-1031/`（删除）、`packages/ai/src/index.ts`、`packages/arena/src/strategies.ts`、`packages/arena/src/run.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/src/record.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`、`packages/arena/scripts/elo-matches.json`、`README.md`、`packages/arena/README.md`
+
 ## 2026-12-27 23:50
 
 ### deal 竞技场 until-significant 恢复 M 后 sticky 行并把目标调整并入行尾

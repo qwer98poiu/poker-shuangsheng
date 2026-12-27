@@ -10,7 +10,7 @@
  *   2. 有主与 NT 均适用。NT 的主牌只有级牌与王，一律不得垫，故 NT 版等价于
  *      "只垫副牌，垫不起就照常毙"（详见 `pickNoSeizeDiscards`）
  *   3. 当前最大是队友 → 走加分分支，不适用；对手最大才考虑
- *   4. 本墩前三家都没出分（`trickPlays` 精确判定，未知按"有分"退回现行为）
+ *   4. 本墩前三家都没出分（`trickPlays` 精确判定）
  *   5. 建议出牌是真毙、且里面没有分牌（能用分牌毙就照常毙）
  *   6. 没有值得出的牌（优先级 1–4 全找不出含副牌的结果）
  *   7. 垫得起（`pickNoSeizeDiscards` 取满 leadLen 张）
@@ -24,15 +24,8 @@ import { trumpKill, isBeatingTrumpKill, type KillMode } from './follow-trump.js'
 import { pickNoSeizeDiscards } from './position-policy.js';
 import { hasWorthLeadCards } from './lead.js';
 
-/** 本墩已出牌是否全知（`trickPlays` 长度与 `playCount` 相符）。 */
-function trickFullyKnown(ctx: AIContext): boolean {
-  return ctx.playCount > 0 && ctx.trickPlays.length === ctx.playCount;
-}
-
-/** 本墩已出的牌是否都没分。未知一律按"有分"处理——退回改动前的行为（照常毙）。
- *  第三家"无分墩不毙"（`followOffSuitThrow`）复用同一口径。 */
+/** 本墩已出的牌是否都没分。第三家"无分墩不毙"（`followOffSuitThrow`）复用同一口径。 */
 export function trickHasNoPoints(ctx: AIContext): boolean {
-  if (!trickFullyKnown(ctx)) return false;
   return !ctx.trickPlays.some(p => p.cards.some(c => isPointRank(c.rank)));
 }
 

@@ -82,9 +82,8 @@ export interface AIContext extends TrumpDeclaration {
    *  the losing plays too — needed to tell whether a middle player has thrown
    *  points into the trick.
    *
-   *  完整性契约：`trickPlays.length === playCount` 才算"全知"。`buildAIContext`
-   *  恒满足；手工构造的 ctx（测试/兼容路径）可以留空或只列部分，消费者必须把
-   *  "长度不符"当作**未知**处理，退回改动前的行为，不得把缺项当作"这几家没出分"。 */
+   *  `buildAIContext` 保证 `trickPlays.length === playCount`；手工构造的 ctx 也必须
+   *  给出与 `playCount` 相符的完整记录，消费者按完整记录判断。 */
   readonly trickPlays: readonly { cards: Card[] }[];
   /** Current best play in this trick and who played it. */
   readonly bestSoFar: { cards: Card[]; playerIndex: number } | null;

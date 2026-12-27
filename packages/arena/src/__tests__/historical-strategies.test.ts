@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { engineStrategy, ai0929Strategy, ai1031Strategy, ai1122Strategy, ai1219Strategy, ai1220Strategy } from '../strategies.js';
+import { engineStrategy, ai0929Strategy, ai1122Strategy, ai1219Strategy, ai1220Strategy, ai1226Strategy } from '../strategies.js';
 import { playMatch } from '../match.js';
 
 /**
@@ -24,9 +24,9 @@ describe('historical strategies legality', () => {
     }
   });
 
-  it('ai-1031（accffd, 10-31 0b 队友对子检查与跟牌拆拖拉机改版）：无中止、无验牌回退', () => {
-    for (const pair of [28, 29]) {
-      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1031Strategy, engineStrategy], captureEvents: true });
+  it('ai-1226（8c8358, 12-26 末张反制无主）：无中止、无验牌回退', () => {
+    for (const pair of [46, 47]) {
+      const m = playMatch({ seed: 42, pairIndex: pair, strategies: [ai1226Strategy, engineStrategy], captureEvents: true });
       expect(m.abortedHands).toBe(0);
       for (const ev of m.events) expect(ev.errors).toBe(0);
     }

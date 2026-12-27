@@ -17,7 +17,7 @@ Pits two AI strategies against each other over full matches (2→A) to decide, a
 
 
 ```bash
-npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
+npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1226
 # or from the repo root: npm run arena -- --pairs 5000 ...
 ```
 
@@ -28,8 +28,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
 | `--step-matches N` | 1000 | Interval (in matches) for significance checks and checkpoints |
 | `--seed SEED` | random | 64-bit seed (decimal or `0x` hex) — same seed + flags reproduce identical decks and results |
 | `--workers W` | logical cores | Parallel child processes (1 = in-process) |
-| `--strategy-a NAME` | `ai-latest` | Strategy A (`ai-latest` / `ai-1220` / `ai-1219` / `ai-1122` / `ai-1031` / `ai-0929`) |
-| `--strategy-b NAME` | `ai-1220` | Strategy B |
+| `--strategy-a NAME` | `ai-latest` | Strategy A (`ai-latest` / `ai-1226` / `ai-1220` / `ai-1219` / `ai-1122` / `ai-0929`) |
+| `--strategy-b NAME` | `ai-1226` | Strategy B |
 | `--benchmark N` | — | Run N matches for speed measurement, then exit |
 | `--detail-pair N` | — | Print the mirrored upgrade log of 对决 N, then exit |
 | `--skip-follow-verify` | — | Formal runs only (rejected with `--benchmark` / `--detail-pair`): skip `validateFollow` on follows; lead and throw validation stay. Speeds up large runs at the cost of losing the follow-legality check; JSON/checkpoint record `followVerify: false` |
@@ -116,7 +116,7 @@ Each metric is broken down by **scenario**: level (overall or one specific level
 | `--probe-module PATH` | — | Probe mode: load a temporary module exporting `hit(decision)`; without `--until-significant` the affected grid is estimated at `--min-deals` (see above); in until mode the affected grid uses the same fixed 16-point rule; sticky lines show affected/global pairs; the two scenario tables use affected-deal denominators when the report scope is `probe`; the affected-deal clock stops on the dual-metric criterion (net upgrade `zc` AND score difference one-sided nominal 99%; any B-significant metric stops as harmful) |
 | `--probe-check N` | 200 | Before the run, compare A/B at every decision for the first N deals; abort if the condition misses any actual card change (false negative). `0` skips the check — debugging only |
 | `--skip-follow-verify` | — | Formal large-sample runs only: skip `validateFollow` on follows; lead and throw validation stay. Do not pass it for the 3,000-deal coarse screen or the pilot. JSON metadata records `followVerify: false` |
-| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1220` |
+| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | as above | `--strategy-b` defaults to `ai-1226` |
 
 - **Progress target (non-until)** — Without `--until-significant` the progress target starts at `--min-deals` and moves to `--max-deals` once the minimum sample is reached (no dynamic re-estimation; probe mode no longer projects the affected subset back to total deals).
 - **Probe meta** — In probe mode, `meta.probeBudget` records `s` / `aPre` / `fixedBudget` / `singleBoundaryCheck` / `inert` / `stepAffected` / `maxAffected` / `skipped` / `looks` / `checkpoints` / `zc`, and `meta.probeSignificance` records the affected-grid `looks` / `zc` / `checkpoints` / `testedLooks`; `meta.actualDeals` and `meta.globalFrozenAt` record the actual total deals and the freeze point.
@@ -148,7 +148,7 @@ Format, guarantees and reader API: [`packages/arena/src/record-format.md`](packa
 
 
 ```bash
-npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
+npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1226
 # 仓库根目录也可直接：npm run arena -- --pairs 5000 ...
 ```
 
@@ -159,8 +159,8 @@ npm run arena -w packages/arena -- --pairs 5000 --seed 42 --strategy-b ai-1220
 | `--step-matches N` | 1000 | 显著性检查与检查点的间隔场数 |
 | `--seed SEED` | 随机 | 64 位随机种子（十进制或 `0x` 十六进制）——同 seed 同参数的每手 deck 与结果完全复现 |
 | `--workers W` | 逻辑核数 | 并行子进程数（1 = 进程内） |
-| `--strategy-a NAME` | `ai-latest` | 策略 A（`ai-latest` / `ai-1220` / `ai-1219` / `ai-1122` / `ai-1031` / `ai-0929`） |
-| `--strategy-b NAME` | `ai-1220` | 策略 B |
+| `--strategy-a NAME` | `ai-latest` | 策略 A（`ai-latest` / `ai-1226` / `ai-1220` / `ai-1219` / `ai-1122` / `ai-0929`） |
+| `--strategy-b NAME` | `ai-1226` | 策略 B |
 | `--benchmark N` | — | 跑 N 场测速后退出 |
 | `--detail-pair N` | — | 输出第 N 个对决的镜像升级记录后退出 |
 | `--skip-follow-verify` | — | 仅正式跑可用（与 `--benchmark` / `--detail-pair` 同用会报错）：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。用于大样本提速，代价是失去跟牌合法性检查；JSON/checkpoint 记录 `followVerify: false` |
@@ -247,7 +247,7 @@ npm run arena:deal -w packages/arena -- --min-deals 3000 --seed 42
 | `--probe-module PATH` | — | probe 模式：动态加载临时模块（导出 `hit(decision)`）；非 until 下受影响网格在 `--min-deals` 处运行时估算（见上），until 下用同一套固定 16 点规则；sticky 行成对展示改牌/全局；报告口径为 `probe` 时两张场景表用实际改牌的发牌作分母；受影响发牌时钟按联合判据停止（净升级 `zc` 显著且得分差单侧名义 99% 显著；任一指标 B 显著早停报有害） |
 | `--probe-check N` | 200 | 正式跑前在前 N 副的每个决策对比 A/B；条件漏判（假阴性）非 0 直接中止。`0` = 跳过，仅调试用 |
 | `--skip-follow-verify` | — | 仅正式大样本可用：跳过跟牌的 `validateFollow`，领出与甩牌判据保留。粗筛（3000 副）与 pilot 不得传。JSON 元数据记录 `followVerify: false` |
-| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1220` |
+| `--seed SEED` / `--workers W` / `--strategy-a NAME` / `--strategy-b NAME` / `--out PATH` / `--no-json` | 同上 | `--strategy-b` 默认 `ai-1226` |
 
 - **进度目标（非 until）** — 非 until 的进度目标初始为 `--min-deals`，到达最小样本且未停后改为 `--max-deals`（不再动态重估；probe 模式也不再按受影响率换算目标）。
 - **probe 元数据** — probe JSON 的 `meta.probeBudget` 记录 `s` / `aPre` / `fixedBudget` / `singleBoundaryCheck` / `inert` / `stepAffected` / `maxAffected` / `skipped` / `looks` / `checkpoints` / `zc`，`meta.probeSignificance` 记录受影响网格的 `looks` / `zc` / `checkpoints` / `testedLooks`；`meta.actualDeals` 与 `meta.globalFrozenAt` 记录实际总发牌与冻结点。
