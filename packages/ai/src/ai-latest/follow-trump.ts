@@ -75,8 +75,8 @@ function pickFourthTrumpAddSingle(
 }
 
 /**
- * 第四家单张主牌加分：add/full 选出 0 分时，优先出不成对的副牌级牌分单张
- * （常主，级 10/K）。级 5 与主牌级牌仍按原梯子后置；常主对子不拆。
+ * 第四家单张主牌加分：add/full 选出 0 分时，优先出不成对的副级牌分单张
+ * （常主，级 10/K）。级 5 与主级牌仍按原梯子后置；常主对子不拆。
  */
 function preferOffSuitLevelPointSingle(
   current: Card | undefined, myTrump: Card[], ctx: AIContext,

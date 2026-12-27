@@ -77,9 +77,9 @@ describe('sortDiscards avoid（统一避分梯子）', () => {
     expect(order.indexOf('S2')).toBeLessThan(order.indexOf('S5'));
   });
 
-  it('副牌级牌分归入第 9 档 5 组，在非分副牌之后', () => {
+  it('副级牌分归入第 9 档 5 组，在非分副牌之后', () => {
     const hand = [
-      c('D', 2, 1),   // 副牌级牌（打2，非分）→ 第 8 档
+      c('D', 2, 1),   // 副级牌（打2，非分）→ 第 8 档
       c('D', 3, 2),   // 副非分单 → 第 1 档
     ];
     const sorted = sortDiscards(hand, cfg2, 'avoid');
@@ -284,7 +284,7 @@ describe('sortDiscards full（第三家原则7）', () => {
   it('打10时级牌10归其他主牌，排在副K、副5之后', () => {
     const hand = [
       c('S', 10, 1),            // 主花色级牌10（其他主牌）
-      c('D', 10, 2),            // 副牌级牌10（其他主牌，打10时四花色级牌都算主牌）
+      c('D', 10, 2),            // 副级牌10（其他主牌，打10时四花色级牌都算主牌）
       c('H', 13, 3),            // 副K
       c('C', 5, 4),             // 副5
     ];

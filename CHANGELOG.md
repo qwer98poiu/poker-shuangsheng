@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27 09:44
+
+### 规范级牌措辞，STRATEGY.md 改为纯自然语言
+
+**问题**：STRATEGY.md、README、注释与测试名中把副级牌、主级牌写成“副牌/主牌”与“级牌”连写的旧措辞，前后不一致；STRATEGY.md 还夹带代码标识符、代码表达式与英文模式名（亮主上下文、参数名、台阶公式、整单位模式、对子槽、队友已大等），不适合只读策略文档的人理解。
+
+**修复**：统一改用“副级牌”“主级牌”（含“副级牌 5”）。STRATEGY.md 去掉全部代码语言：底牌可见性、最后一张牌、亮主上下文与合法性改写为自然语言；台阶改为按 40 分一档的文字说明；一级、二级控制张替代 tier 1、tier 2；普通加分、全力加分、避分、普通模式替代 add、full、avoid、open；整单位模式、对子槽、队友已大去掉代码参数名；出牌理由中的模板保持原样。
+
+**无新增测试**，引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 256 项 = 2519 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/STRATEGY.md`、`README.md`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/ai/src/__tests__/ai-position-policy.test.ts`
+
 ## 2026-12-27 09:25
 
 ### 删除不可达的整门含分断门加分开关

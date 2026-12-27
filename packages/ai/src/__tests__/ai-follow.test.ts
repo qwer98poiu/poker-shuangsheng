@@ -5876,7 +5876,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
     });
   });
 
-  describe('第四家单张主牌加分：副牌级牌分单张（常主 10/K）提前', () => {
+  describe('第四家单张主牌加分：副级牌分单张（常主 10/K）提前', () => {
     function fourthTrumpCtx(cfg: TrumpDeclaration): AIContext {
       const lead = [c('S', 2, 700)];
       const teammateBest = [c('J', 16, 701)];
@@ -5900,7 +5900,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
     const cfg10: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 10 };
     const cfg5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: Suit.Spades, level: 5 };
 
-    it('级 K：0 分低主与副牌级牌 K 单张 → 出常主 K 加 10 分', () => {
+    it('级 K：0 分低主与副级牌 K 单张 → 出常主 K 加 10 分', () => {
       const lead = [c('S', 2, 700)];
       const hand = [c('S', 3, 10), c('H', 13, 11)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
@@ -5908,7 +5908,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
       expect(r.cards[0].id).toBe(c('H', 13, 11).id);
     });
 
-    it('级 10：0 分低主与副牌级牌 10 单张 → 出常主 10 加 10 分', () => {
+    it('级 10：0 分低主与副级牌 10 单张 → 出常主 10 加 10 分', () => {
       const lead = [c('S', 2, 700)];
       const hand = [c('S', 3, 10), c('H', 10, 11)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfg10));
@@ -5916,7 +5916,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
       expect(r.cards[0].id).toBe(c('H', 10, 11).id);
     });
 
-    it('级 5：副牌级牌 5 仍后置，出 0 分低主', () => {
+    it('级 5：副级牌 5 仍后置，出 0 分低主', () => {
       const lead = [c('S', 2, 700)];
       const hand = [c('S', 3, 10), c('H', 5, 11)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfg5));
@@ -5924,7 +5924,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
       expect(r.cards[0].id).toBe(c('S', 3, 10).id);
     });
 
-    it('级 K：主牌级牌 K 单张仍后置，出 0 分低主', () => {
+    it('级 K：主级牌 K 单张仍后置，出 0 分低主', () => {
       const lead = [c('S', 2, 700)];
       const hand = [c('S', 3, 10), c('S', 13, 11)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
@@ -5932,7 +5932,7 @@ describe('阶段C：拖拉机/多张剩余槽 add/full 候选按 40 台阶比较
       expect(r.cards[0].id).toBe(c('S', 3, 10).id);
     });
 
-    it('级 K：副牌级牌 K 为对子时不拆对，出 0 分低主', () => {
+    it('级 K：副级牌 K 为对子时不拆对，出 0 分低主', () => {
       const lead = [c('S', 2, 700)];
       const hand = [c('S', 3, 10), c('H', 13, 11), c('H', 13, 12)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, fourthTrumpCtx(cfgK));
