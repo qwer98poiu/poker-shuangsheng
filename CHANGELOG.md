@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27 09:25
+
+### 删除不可达的整门含分断门加分开关
+
+**问题**：`wholeSuitDumpEnabled` 默认 `false`，其 setter `setAddWholeSuitDumpEnabled` 在全仓库无任何调用者，`pickVoidSuitCards` 与 `allowWholeSuitDump` 选项只服务于该开关，均已成为死代码。
+
+**修复**：删除 `position-policy.ts` 中的 `wholeSuitDumpEnabled`、`setAddWholeSuitDumpEnabled` 与 `pickVoidSuitCards`，`pickBestAddCards` 直接以 `planAddCards` 的返回值作为 base（与默认路径行为一致）；删除 `add-planner.ts` 中仅被该辅助函数消费的 `allowWholeSuitDump` 选项。
+
+**无新增测试**，引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 256 项 = 2519 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/add-planner.ts`
+
 ## 2026-12-26 20:48
 
 ### 非首局末张反无主策略（≤5 必反，6 张按手牌种子奇偶半概率）

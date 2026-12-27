@@ -46,8 +46,6 @@ export interface AddPlanOptions {
   mode?: AddPlanMode;
   /** 吊主垫副牌：force the NT-style P3/P4 even in a suited game. */
   padMode?: boolean;
-  /** Only consumed by `pickVoidSuitCards`; kept here for call-site plumbing. */
-  allowWholeSuitDump?: boolean;
 }
 
 export type AddPlanTag = string;

@@ -362,27 +362,6 @@ export function shouldBreakPairForPoints(ctx: AIContext, leadCombo: ComboClass):
   return false;
 }
 
-/** 断门组合：含分副牌花色张数 **恰好等于** need（可整门垫出，这一墩后该花色出绝）
- *  → 该门全部垫出 + 其余按加分垫。多门可选时取张数最少者；无可出绝含分门 → null。
- *  这是旧 `<=` 规则的消融版本；默认开关见 `wholeSuitDumpEnabled`。 */
-function pickVoidSuitCards(hand: Card[], need: number, ctx: TrumpDeclaration): Card[] | null {
-  const nonTrump = hand.filter(c => !isTrump(c, ctx));
-  const suits = groupBySuit(nonTrump)
-    .filter(g => g.length === need && g.some(c => isPointRank(c.rank)))
-    .sort((a, b) => a.length - b.length);
-  if (suits.length === 0) return null;
-  const g = suits[0];
-  const rest = hand.filter(c => !g.includes(c));
-  const fill = planAddCards(rest, need - g.length, ctx, { hand });
-  return [...g, ...fill];
-}
-
-/** 整门含分消融开关：默认关（新 P1/P2 梯子优先），竞技场对比开/关后定默认值。 */
-let wholeSuitDumpEnabled = false;
-export function setAddWholeSuitDumpEnabled(enabled: boolean): void {
-  wholeSuitDumpEnabled = enabled;
-}
-
 /**
  * 0b 跟牌（第三家）：队友领出对子已绝的副牌，第三家缺门时的选牌。
  *
@@ -469,14 +448,13 @@ export function pickAddOrFullDiscards(
 }
 
 /**
- * 加分选牌：优先含分花色整门垫出（断门，第三/四家加分场景）；
+ * 加分选牌：按普通加分顺序取牌；
  * 闲家时与"全力加分"（full + 允许拆对）比较，后者跨入更高 40 台阶时采用（闲家全力冲分）。
  */
 export function pickBestAddCards(
   hand: Card[], leadLen: number, leadCombo: ComboClass, ctx: AIContext,
 ): Card[] {
-  const base = (wholeSuitDumpEnabled ? pickVoidSuitCards(hand, leadLen, ctx) : null)
-    ?? planAddCards(hand, leadLen, ctx, { hand });
+  const base = planAddCards(hand, leadLen, ctx, { hand });
   if (!ctx.isAttacker) return base;
   const fullCards = planFullCards(hand, leadLen, ctx, { hand });
   return fullAddCrossesTier(ctx, leadCombo, base, fullCards) ? fullCards : base;
