@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27 13:52
+
+### 重写 README，竞技场细节迁入 packages/arena/README.md
+
+**问题**：README.md 体积膨胀：中英各自大半篇幅用于逐基线策略变更历史与竞技场内部口径，且带有过时的 AI 策略描述与遗漏测试包的命令；Elo 表又以中英两份重复维护，变更历史与 CHANGELOG 重复。
+
+**修复**：README 精简为双语项目门面：开头按规则、图形界面、AI 策略、策略竞技场与可复现性列出特性；仓库结构补充架构边界；快速开始补齐 install、typecheck、test:all、build，测试命令加入 packages/ai。竞技场只说明用途，完整参数、统计口径与录制数据集移到新建的 packages/arena/README.md，长段落拆为带标题的 bullet。Elo 表只在英文部分维护（当前可选策略加粗），中文部分引用英文，去掉逐基线变更历史；删除重复的 AI 策略小节与 NT 记牌器提及。同步 CLAUDE.md、elo-measure 与 extract-ai-baseline skill 引用及 deal-run 帮助文本。
+
+**无新增测试**，引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 256 项 = 2519 项通过。
+
+- **影响文件**：`README.md`、`packages/arena/README.md`、`CLAUDE.md`、`packages/arena/src/deal-run.ts`、`packages/arena/scripts/elo-calc.ts`
+
 ## 2026-12-27 09:44
 
 ### 规范级牌措辞，STRATEGY.md 改为纯自然语言

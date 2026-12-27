@@ -115,7 +115,7 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
 每副牌：庄位数 × 等级数 = 镜像对数；每对打 3 腿 = 3 × 庄位数 小局/等级。
 默认固定 P0（每副 6 对 / 18 小局）；--declarer-seats all 为四庄位轮转（24 对 / 72 小局）。
 核心净升级 = tier([B,A]) − tier([A,B])；每副按符号多数决 A/B/平，显著性以发牌为单位。
-报告另按 等级 × 主牌 × 角色 拆分净升级与得分差；完整口径见 README。
+报告另按 等级 × 主牌 × 角色 拆分净升级与得分差；完整口径见 packages/arena/README.md。
 显著性: 停止与 verdict 用序贯常数边界 zc（单侧整体 1%）；非 until 下 zc 按
        dealCheckpoints(min,step,max) 校准；until 下按标准 16 点网格（0.5d–2.0d）校准
        zc=${DEAL_UNTIL_ZC.toFixed(3)}（标准 16 点网格校准 2.8734，按数据依赖规则 H0 MC 校准至单侧误报率 ≤1%；尺度无关，截断后仍 ≤16 点，保守）；

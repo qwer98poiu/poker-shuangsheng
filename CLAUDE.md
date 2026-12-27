@@ -47,8 +47,8 @@
 
 | 改动 | 连带义务 |
 |---|---|
-| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（综合=名义双侧 99%，99% Wilson 下界 > 0.5；deal=序贯单侧 99%，非 until 按 K 校准，until 用固定 zc=3.02 的 16 点网格与 probe 双网格，B 领先/平局/无受影响/裁空即停「无法分辨」；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 README）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 中英「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
-| 共享引擎代码（`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌） | README 中英「现行刻度」表全表重测（口径变了另开一表） |
+| `packages/ai/src/ai-latest/` 策略（含 `fix:`） | 至少一个竞技场（`arena` 或 `arena:deal`）对改动前的 ai-latest 显著（综合=名义双侧 99%，99% Wilson 下界 > 0.5；deal=序贯单侧 99%，非 until 按 K 校准，until 用固定 zc=3.02 的 16 点网格与 probe 双网格，B 领先/平局/无受影响/裁空即停「无法分辨」；以输出的 `significant`/verdict 为准，p̂/区间为名义展示值，见 packages/arena/README.md）；更新 `packages/arena/src/__tests__/strategy-fingerprint.test.ts` 三项数值（测试数行写「修改 3 项测试（arena 3）」）；README 英文部分「现行刻度」表当前行改 `待重测`；`strategy:` 提交同提交更新 `STRATEGY.md` |
+| 共享引擎代码（`model.ts`、`pattern/`、`comparing/`、`following/`、扣底/升级、发牌） | README 英文部分「现行刻度」表全表重测（中文部分引用英文；口径变了另开一表） |
 | GUI 组件位置 | 跑 `layout-regression` skill |
 | 提取/归档 AI 基线 | `extract-ai-baseline` skill |
 | 冻结快照 `ai-XXXX/` | 只读，不得改动 |
