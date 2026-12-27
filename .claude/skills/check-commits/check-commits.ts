@@ -352,7 +352,7 @@ function report(
 }
 
 // ────────────────────────────────────────────────────────────
-// 结构类检查 S1–S19
+// 结构类检查 S1–S20
 // ────────────────────────────────────────────────────────────
 
 function checkS1Dates(commits: CommitInfo[]): void {
@@ -1173,6 +1173,80 @@ function checkS19DealArenaBullets(c: CommitInfo): void {
         );
       }
     }
+  }
+}
+
+/**
+ * S20 词表：不规范写法的前缀/后缀与规范写法。
+ *
+ * 前缀与后缀连写（含省略后缀词的写法）即命中，例如「副牌」「主牌」后面接「级」
+ * 及其后续写法是不规范用语，应分别写作「副级牌」「主级牌」。前缀与后缀分开存放，
+ * 避免检查器源码自身的新增行命中本规则。新增禁用词时在词表追加条目即可，不改判定
+ * 逻辑。
+ */
+interface DiscouragedWording {
+  /** 违规写法的前缀（如「副牌」）。 */
+  prefix: string;
+  /** 违规写法的后缀（与前缀连写即命中，如「级」）。 */
+  suffix: string;
+  /** 规范写法（如「副级牌」）。 */
+  good: string;
+}
+
+const DISCOURAGED_WORDINGS: readonly DiscouragedWording[] = [
+  { prefix: '副牌', suffix: '级', good: '副级牌' },
+  { prefix: '主牌', suffix: '级', good: '主级牌' },
+];
+
+/** 把词表的前缀与后缀拼成运行时匹配串（源码不出现连写形式）。 */
+const DISCOURAGED_WORDING_RULES = DISCOURAGED_WORDINGS.map((w) => ({
+  bad: w.prefix + w.suffix,
+  good: w.good,
+}));
+
+/**
+ * S20：禁用不规范措辞。
+ *
+ * 词表集中在 `DISCOURAGED_WORDINGS`（见上）。扫描本提交新增文本：提交信息、
+ * Changelog 新增行，以及改动文件的新增行（跳过 CHANGELOG.md，该文件已由 Changelog
+ * 一路覆盖）。
+ * 与 S16–S19 相同按自描述门禁生效，只检查自己的树里已含本规则的提交，不追溯；
+ * 改动实现时不要改名 checkS20DiscouragedTerms，否则本项会整体失效。
+ */
+function hasS20Rule(sha: string): boolean {
+  const src = readFileAt(sha, '.claude/skills/check-commits/check-commits.ts');
+  return src !== null && src.includes('function checkS20DiscouragedTerms');
+}
+
+function checkS20DiscouragedTerms(
+  c: CommitInfo,
+  codeAddedLines: Map<string, { file: string; line: string }[]>,
+): void {
+  if (!hasS20Rule(c.sha)) return;
+  const seen = new Set<string>();
+  const scanLine = (line: string, where: string): void => {
+    for (const { bad, good } of DISCOURAGED_WORDING_RULES) {
+      if (!line.includes(bad)) continue;
+      const key = `${where} ${line} ${bad}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      report(
+        'S20',
+        MODE.ERROR,
+        c.short,
+        `使用了不规范措辞「${bad}」`,
+        `应写作「${good}」；${where}：${line.trim().slice(0, 100)}`,
+      );
+    }
+  };
+  const scanText = (text: string, where: string): void => {
+    text.split('\n').forEach((line, i) => scanLine(line, `${where}第 ${i + 1} 行`));
+  };
+  scanText(c.body, '提交信息');
+  scanText(c.clAdded.join('\n'), 'Changelog ');
+  for (const { file, line } of codeAddedLines.get(c.sha) ?? []) {
+    if (file === 'CHANGELOG.md') continue;
+    scanLine(line, file);
   }
 }
 
@@ -2512,6 +2586,7 @@ async function main(): Promise<number> {
 
   const codeAdded = collectCodeAddedLines(opts.range);
   for (const c of commits) checkS11(c, codeAdded);
+  for (const c of commits) checkS20DiscouragedTerms(c, codeAdded);
 
   // ── 实测类：先算出需要实测哪些提交
   //
