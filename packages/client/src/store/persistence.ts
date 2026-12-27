@@ -45,6 +45,8 @@ export interface Snapshot {
   /** AI 托管状态：局内刷新保持不变（小局结束已由 store 复位为 false）。 */
   custody: boolean;
   roundNumber: number;
+  /** 本场基种子（旧快照缺字段 → 恢复为 null）。 */
+  gameSeed: number | null;
   teamLevels: [number, number];
   matchOver: boolean;
   message: string;
@@ -83,6 +85,7 @@ export function pickSnapshot(s: GameStore): Snapshot | null {
     debug: s.debug,
     custody: s.custody,
     roundNumber: s.roundNumber,
+    gameSeed: s.gameSeed,
     teamLevels: [...s.teamLevels] as [number, number],
     matchOver: s.matchOver,
     message: s.message,
@@ -241,6 +244,7 @@ export async function restoreFromServer(
       debug: snap.debug,
       custody: snap.custody === true, // 旧快照缺字段 → 未托管
       roundNumber: snap.roundNumber,
+      gameSeed: snap.gameSeed ?? null, // 旧快照缺字段 → null
       teamLevels: snap.teamLevels,
       matchOver: snap.matchOver,
       message: snap.message ?? '',

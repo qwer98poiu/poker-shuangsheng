@@ -60,7 +60,8 @@ const App: React.FC = () => {
             initialAiConfig={aiPlayers}
             initialDebug={debug}
             initialAutoGrabDealer={autoGrabDealer}
-            onStart={(aiConfig: boolean[], debugMode: boolean, autoGrab: boolean) => startGame(aiConfig, debugMode, autoGrab)}
+            onStart={(aiConfig: boolean[], debugMode: boolean, autoGrab: boolean, seed: number | null) =>
+              startGame(aiConfig, debugMode, autoGrab, seed)}
           />
         </div>
       ) : (

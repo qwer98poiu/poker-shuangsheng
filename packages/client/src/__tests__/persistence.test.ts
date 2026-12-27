@@ -95,6 +95,7 @@ function makeSnapshot(gameState: GameState, overrides: Partial<Snapshot> = {}): 
     debug: false,
     custody: false,
     roundNumber: 0,
+    gameSeed: 42,
     teamLevels: [2, 2],
     matchOver: false,
     message: '',
@@ -120,6 +121,7 @@ function resetStore(): void {
     highlightedCards: [],
     settledTrick: null,
     roundNumber: 0,
+    gameSeed: null,
     teamLevels: [2, 2],
     matchOver: false,
   });
@@ -236,7 +238,7 @@ describe('pickSnapshot', () => {
     const snap = pickSnapshot(useGameStore.getState());
     expect(snap).not.toBeNull();
     expect(Object.keys(snap!).sort()).toEqual([
-      'aiPlayers', 'custody', 'dealingDeck', 'debug', 'gameState', 'localPlayerIndex',
+      'aiPlayers', 'custody', 'dealingDeck', 'debug', 'gameSeed', 'gameState', 'localPlayerIndex',
       'matchOver', 'message', 'roundNumber', 'settledTrick', 'teamLevels',
     ]);
     expect(snap!.gameState!.phase).toBe(GamePhase.Playing);
@@ -531,5 +533,30 @@ describe('attachPersistence — 退出当前游戏清槽', () => {
     useGameStore.setState({ message: 'a' });
     useGameStore.setState({ message: 'b' });
     expect(recorded.filter(r => r.init?.method === 'DELETE')).toHaveLength(0);
+  });
+});
+
+describe('gameSeed — 快照保存与恢复', () => {
+  it('gameSeed 随快照保存并恢复', async () => {
+    useGameStore.setState({
+      mode: 'playing',
+      gameState: playingState(),
+      gameSeed: 123456789,
+    });
+    const snap = pickSnapshot(useGameStore.getState())!;
+    expect(snap.gameSeed).toBe(123456789);
+    resetStore();
+
+    response = envelopeOf(snap);
+    await expect(restoreFromServer(useGameStore)).resolves.toBe(true);
+    expect(useGameStore.getState().gameSeed).toBe(123456789);
+  });
+
+  it('旧快照缺 gameSeed → 恢复为 null', async () => {
+    const snap = makeSnapshot(playingState());
+    delete (snap as Partial<Snapshot>).gameSeed;
+    response = envelopeOf(snap);
+    await expect(restoreFromServer(useGameStore)).resolves.toBe(true);
+    expect(useGameStore.getState().gameSeed).toBeNull();
   });
 });

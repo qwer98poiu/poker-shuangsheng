@@ -1,16 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createCard, createInitialState, GamePhase, Suit } from '@poker/engine';
+import { createCard, createFullDeck, createInitialState, GamePhase, seededShuffle, Suit } from '@poker/engine';
 import type { Card, CardSuit, GameState, PlayerState } from '@poker/engine';
 
 // Deterministic dev params (same derivation as src/dev.ts).
 // mockDev.seed 可在单个测试内临时切换（如 seed=9：P0 有对♠2 且 AI 无可亮牌）。
-const mockDev = vi.hoisted(() => ({ seed: 42 }));
+const mockDev = vi.hoisted(() => ({ seed: 42 as number | null }));
 vi.mock('../dev.js', () => ({
   // seed 用 getter：mock 工厂只在模块加载时求值一次，测试内改 mockDev.seed 需延迟读取
   devParams: { get seed() { return mockDev.seed; }, auto: false, speed: 8 },
   seedFor: (seed: number, roundNumber: number) => (seed + roundNumber * 31) >>> 0,
 }));
 
+import { seedFor } from '../dev.js';
 import { useGameStore, settledFrom } from '../store/gameStore.js';
 
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -663,5 +664,69 @@ describe('gameStore — 退出当前游戏 / 整场后重开', () => {
     expect(st.roundNumber).toBe(0);
     expect(st.teamLevels).toEqual([2, 2]);
     expect(st.gameState!.phase).toBe(GamePhase.Dealing);
+  });
+});
+
+describe('gameStore — 牌局种子（gameSeed）', () => {
+  afterEach(() => { mockDev.seed = 42; });
+
+  it('?seed=N 开局：gameSeed 记录 N，退出后清空', () => {
+    useGameStore.getState().startGame([true, true, true, true], false);
+    expect(useGameStore.getState().gameSeed).toBe(42);
+    expect(useGameStore.getState().dealingDeck).toHaveLength(108);
+    useGameStore.getState().quitGame();
+    expect(useGameStore.getState().gameSeed).toBeNull();
+  });
+
+  it('随机开局生成种子；填回 ?seed 复现同一副牌', () => {
+    mockDev.seed = null;
+    useGameStore.getState().startGame([true, true, true, true], false);
+    const seed = useGameStore.getState().gameSeed!;
+    expect(Number.isInteger(seed)).toBe(true);
+    expect(seed).toBeGreaterThanOrEqual(0);
+    expect(seed).toBeLessThan(1_000_000_000);
+    const deckIds = useGameStore.getState().dealingDeck!.map(card => card.id);
+    useGameStore.getState().quitGame();
+
+    mockDev.seed = seed;
+    useGameStore.getState().startGame([true, true, true, true], false);
+    expect(useGameStore.getState().gameSeed).toBe(seed);
+    expect(useGameStore.getState().dealingDeck!.map(card => card.id)).toEqual(deckIds);
+  });
+
+  it('设置页输入种子覆盖 ?seed，并按 seedFor(seed, 0) 洗牌', () => {
+    useGameStore.getState().startGame([true, true, true, true], false, true, 777);
+    expect(useGameStore.getState().gameSeed).toBe(777);
+    expect(useGameStore.getState().dealingDeck!.map(card => card.id))
+      .toEqual(seededShuffle(createFullDeck(), seedFor(777, 0)).map(card => card.id));
+  });
+
+  it('startNewRound 沿用同一基种子派生下一局牌堆', () => {
+    const players: [PlayerState, PlayerState, PlayerState, PlayerState] = [
+      emptyPlayer('玩家1', 0), emptyPlayer('AI-2', 1),
+      emptyPlayer('AI-3', 2), emptyPlayer('AI-4', 3),
+    ];
+    const base = createInitialState(players, 0, 2, false);
+    useGameStore.setState({
+      gameState: {
+        ...base,
+        phase: GamePhase.RoundEnd,
+        attackerPoints: 40,
+        trumpDeclaration: { declarerIndex: 0, trumpSuit: Suit.Spades, level: 2 },
+        bottomCards: [],
+        trickHistory: [],
+      },
+      aiPlayers: [true, true, true, true],
+      roundNumber: 0,
+      gameSeed: 555,
+      teamLevels: [2, 2],
+      matchOver: false,
+    });
+
+    useGameStore.getState().startNewRound();
+    expect(useGameStore.getState().roundNumber).toBe(1);
+    expect(useGameStore.getState().gameSeed).toBe(555);
+    expect(useGameStore.getState().dealingDeck!.map(card => card.id))
+      .toEqual(seededShuffle(createFullDeck(), seedFor(555, 1)).map(card => card.id));
   });
 });

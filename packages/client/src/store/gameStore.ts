@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { Card, GameState, PlayerState, AIReason, Trick } from '@poker/engine';
 import {
-  createFullDeck, shuffle,
+  createFullDeck,
   createInitialState, GamePhase,
   tryReveal, finalizeReveal, playCards,
   computeRoundOutcome,
@@ -18,6 +18,9 @@ import { roundEndAdvance } from './roundAdvance.js';
 // Interval helper: divide by dev speed (?speed / auto mode) for fast automated runs.
 // Exported for persistence.ts (restore resume delays use the same speed logic).
 export const tick = (ms: number) => Math.max(1, Math.round(ms / devParams.speed));
+
+/** 随机基种子：9 位以内整数，可直接填回 ?seed=N 复现。 */
+const randomGameSeed = (): number => Math.floor(Math.random() * 1_000_000_000);
 
 // ===== AI 托管 =====
 // 同一时刻最多一个待执行的托管动作。custodySeq 是代际 token：取消托管、开局、
@@ -61,6 +64,9 @@ interface StoreState {
   failedThrow: FailedThrow | null;
   /** 0-based round number (used for deterministic per-round seeds + first-round reveal). */
   roundNumber: number;
+  /** 本场牌局基种子：来自 ?seed=N，否则开局随机生成；第 N 局牌堆用
+   *  seedFor(gameSeed, N) 洗牌。数字填回 ?seed=N 可复现（调试菜单显示）。 */
+  gameSeed: number | null;
   /** Levels per team (team = declarerIndex % 2). */
   teamLevels: [number, number];
   /** A-side won the match (banker wins at A). Stops auto-starting new rounds. */
@@ -77,7 +83,8 @@ interface StoreState {
 }
 
 interface StoreActions {
-  startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer?: boolean) => void;
+  /** seed：设置页调试模式下输入的基种子（null/省略则用 ?seed=N 或随机生成）。 */
+  startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer?: boolean, seed?: number | null) => void;
   /** 结束当前对局并回到设置界面：停托管、作废延迟链、清空牌局数据（设置保留）。 */
   quitGame: () => void;
   selectCard: (cardId: string) => void;
@@ -154,20 +161,18 @@ export const useGameStore = create<GameStore>((set, get) => {
   settledTrick: null,
   failedThrow: null,
   roundNumber: 0,
+  gameSeed: null,
   teamLevels: [2, 2],
   matchOver: false,
   lockedCardIds: [],
   dealingDeck: null,
   generation: 0,
 
-  startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer = true) => {
+  startGame: (aiConfig: boolean[], debug: boolean, autoGrabDealer = true, seed: number | null = null) => {
     stopCustody();
-    // ?seed=N: deterministic deck (seededShuffle from engine, so the same
-    // seed reproduces the same match).
-    const seed = devParams.seed;
-    const deck = seed !== null
-      ? seededShuffle(createFullDeck(), seedFor(seed, 0))
-      : shuffle(createFullDeck());
+    // 每场都有基种子：设置页输入 > ?seed=N > 随机生成；同一基种子复现同一场牌局。
+    const gameSeed = seed ?? devParams.seed ?? randomGameSeed();
+    const deck = seededShuffle(createFullDeck(), seedFor(gameSeed, 0));
     // 首局亮主前的预定庄家固定 P0（与 CLI gameLoop(0, ...) 一致）；
     // 亮主者顶庄，故这只是"无人亮主"时的兜底，不再是随机值。
     const declarerIdx = 0;
@@ -186,6 +191,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       lastTrickReview: false,
       highlightedCards: [],
       roundNumber: 0,
+      gameSeed,
       teamLevels: [2, 2],
       matchOver: false,
       dealingDeck: deck,
@@ -213,6 +219,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       settledTrick: null,
       failedThrow: null,
       roundNumber: 0,
+      gameSeed: null,
       teamLevels: [2, 2],
       matchOver: false,
       dealingDeck: null,
@@ -847,10 +854,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     const nextDeclarer = outcome.attackerSits ? (declarerIdx + 1) % 4 : (declarerIdx + 2) % 4;
     const nextLevel = newTeamLevels[nextDeclarer % 2];
 
-    const seed = devParams.seed;
-    const deck = seed !== null
-      ? seededShuffle(createFullDeck(), seedFor(seed, nextRound))
-      : shuffle(createFullDeck());
+    // 沿用本场基种子（旧存档恢复的 null 则此时补一个随机种子）。
+    const gameSeed = get().gameSeed ?? devParams.seed ?? randomGameSeed();
+    const deck = seededShuffle(createFullDeck(), seedFor(gameSeed, nextRound));
 
     const fresh = createInitialState(emptyPlayersOf(get().aiPlayers), nextDeclarer, nextLevel, debug);
 
@@ -863,6 +869,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       lastTrickReview: false,
       highlightedCards: [],
       roundNumber: nextRound,
+      gameSeed,
       teamLevels: newTeamLevels,
       matchOver: false,
       // 上一局最后一墩的结算显示必须在开新局时清零：

@@ -90,7 +90,7 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     submitPlay, submitBottomExchange,
     humanReveal, humanPassReveal, startGame, quitGame,
     toggleLastTrickReview, getHint, getBottomHint,
-    aiPlayers, teamLevels, matchOver, settledTrick, roundNumber, autoGrabDealer,
+    aiPlayers, teamLevels, matchOver, settledTrick, roundNumber, gameSeed, autoGrabDealer,
     custody, toggleCustody,
   } = useGameStore();
 
@@ -592,6 +592,9 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
         >
           <summary>🔧 调试</summary>
           <div className="debug-menu-content">
+            <div className="debug-seed" data-testid="dbg-seed" title="在地址栏加 ?seed=该数字可复现本场牌局">
+              🎲 牌局种子：{gameSeed ?? '—'}
+            </div>
             <button
               className="debug-btn"
               data-testid="export-btn"

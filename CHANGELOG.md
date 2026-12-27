@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27 19:38
+
+### 调试菜单显示牌局种子，调试模式可输入种子
+
+**问题**：正常随机开局不记录种子，遇到问题牌局无法复现、无法回报种子；调试菜单里也没有种子信息。
+
+**修复**：每场牌局都有基种子（`gameSeed`）：设置页勾选调试模式后显示「牌局种子」输入框（只接受数字，留空随机），开局优先级为输入种子 > `?seed=N` > 随机生成 9 位以内整数；任一局洗牌都用 `seedFor(gameSeed, 局号)`，`startNewRound` 沿用同一基种子派生下一局牌堆，把种子填回 `?seed=N` 即可复现同一副牌。种子随对局快照保存并在刷新后恢复（旧快照缺字段回退 null）。调试菜单展开后的第一行显示当前基种子（`data-testid="dbg-seed"`）。布局回归横版与竖版 6 个阶段全部通过；浏览器实测输入种子与 `?seed=` 复现的牌堆完全一致。
+
+**新增 6 项测试、修改 1 项测试**（gameStore.test.ts：新增 4 项；persistence.test.ts：新增 2 项、修改 1 项），引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 262 项 = 2525 项通过。
+
+- **影响文件**：`packages/client/src/components/game/SetupPanel.tsx`、`packages/client/src/components/game/GameTable.tsx`、`packages/client/src/components/game/GameTable.css`、`packages/client/src/App.tsx`、`packages/client/src/store/gameStore.ts`、`packages/client/src/store/persistence.ts`、`packages/client/src/__tests__/gameStore.test.ts`、`packages/client/src/__tests__/persistence.test.ts`
+
 ## 2026-12-27 18:56
 
 ### 调试菜单展开不再推动右上角退出按钮

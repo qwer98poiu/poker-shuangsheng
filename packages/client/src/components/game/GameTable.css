@@ -859,6 +859,15 @@
   border-radius: 8px;
 }
 
+/* 调试菜单第一行：当前牌局种子（可全选复制，数字等宽便于抄录） */
+.debug-seed {
+  font-size: 12px;
+  color: #ffd740;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  white-space: nowrap;
+}
+
 .debug-btn {
   padding: 4px 12px;
   border: 1px solid rgba(255,255,255,0.2);
@@ -1014,6 +1023,28 @@
   width: 18px;
   height: 18px;
   cursor: pointer;
+}
+
+/* 调试模式下的种子输入（覆盖 .debug-label input 的勾选框尺寸） */
+.debug-label .seed-input {
+  width: 120px;
+  height: 26px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #ffd740;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+}
+
+.debug-label .seed-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.seed-label {
+  justify-content: center;
 }
 
 /* review close */

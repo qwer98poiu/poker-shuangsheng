@@ -5,7 +5,7 @@ interface SetupPanelProps {
   initialAiConfig: boolean[];
   initialDebug: boolean;
   initialAutoGrabDealer: boolean;
-  onStart: (aiConfig: boolean[], debug: boolean, autoGrabDealer: boolean) => void;
+  onStart: (aiConfig: boolean[], debug: boolean, autoGrabDealer: boolean, seed: number | null) => void;
 }
 
 const SetupPanel: React.FC<SetupPanelProps> = ({
@@ -14,6 +14,8 @@ const SetupPanel: React.FC<SetupPanelProps> = ({
   const [aiConfig, setAiConfig] = useState<boolean[]>(() => [...initialAiConfig]);
   const [debug, setDebug] = useState(initialDebug);
   const [autoGrabDealer, setAutoGrabDealer] = useState(initialAutoGrabDealer);
+  /** 调试模式下的基种子输入（纯数字，空 = 随机）。 */
+  const [seedText, setSeedText] = useState('');
 
   const toggleAi = (index: number) => {
     // Only seat 0 (南, the human player) can toggle; seats 1-3 stay AI.
@@ -82,10 +84,34 @@ const SetupPanel: React.FC<SetupPanelProps> = ({
         </label>
       </div>
 
+      {/* 仅调试模式显示：输入基种子（留空随机），开局后可在调试菜单第一行看到 */}
+      {debug && (
+        <div className="setup-debug">
+          <label className="debug-label seed-label">
+            <span>牌局种子</span>
+            <input
+              className="seed-input"
+              type="text"
+              inputMode="numeric"
+              data-testid="setup-seed"
+              placeholder="留空随机"
+              maxLength={10}
+              value={seedText}
+              onChange={e => setSeedText(e.target.value.replace(/\D/g, ''))}
+            />
+          </label>
+        </div>
+      )}
+
       <button
         className="setup-start-btn"
         data-testid="setup-start"
-        onClick={() => onStart(aiConfig, debug, autoGrabDealer)}
+        onClick={() => onStart(
+          aiConfig,
+          debug,
+          autoGrabDealer,
+          debug && seedText !== '' ? Number(seedText) : null,
+        )}
       >
         开始游戏
       </button>
