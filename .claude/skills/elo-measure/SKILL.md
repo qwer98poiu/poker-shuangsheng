@@ -7,7 +7,7 @@ description: README Elo 表的失效判定与重测——改动波及哪一行�
 
 ## 触发场景
 
-- 改动了可能改变 AI 决策或牌局结算的代码，需要判断 README 中英「现行刻度」表哪些格改 `待重测`。
+- 改动了可能改变 AI 决策或牌局结算的代码，需要判断 README 英文部分「现行刻度」表哪些格改 `待重测`（中文部分只引用英文）。
 - 实际重测并回填分数。
 
 ## 失效范围
@@ -28,7 +28,7 @@ description: README Elo 表的失效判定与重测——改动波及哪一行�
 1. 编辑 `packages/arena/scripts/elo-matchups.json`（本地实验配置，不入库）：`{ "matchups": [["a", "b", <seed>], …] }`；每组第三项是该组 seed，也可省略第三项并在顶层写 `"seed": <n>` 作为默认值。
 2. `npx tsx packages/arena/scripts/run-elo-matchups.ts`——逐组跑竞技场，把 a 对 b 的**含平局胜率**写回 `elo-matches.json`（同 `(a, b)` 覆盖，新对追加）。
 3. `npx tsx packages/arena/scripts/elo-calc.ts`——输出各策略 Elo 与拟合残差。
-4. 填表：新拟合值与表中原值**只差 1** 时保留原值；差 ≥2 才改。README 中英两处同步。
+4. 填表：新拟合值与表中原值**只差 1** 时保留原值；差 ≥2 才改。只改 README 英文部分的 Elo 表（中文部分引用英文，无需另改）。
 5. 提交：`elo-matches.json` 是数据文件，不写 Changelog；提交标题写明测量日期。
 
 ## 锚点

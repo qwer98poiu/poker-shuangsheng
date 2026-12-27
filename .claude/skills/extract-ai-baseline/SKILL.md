@@ -52,14 +52,13 @@ description: 把某历史提交时刻的 AI 策略冻结为竞技场基线（ai-
    ```
 
 4. **注册竞技场策略**（`packages/arena/src/strategies.ts`）：从 `@poker/ai` import 命名空间 + `aiXXXXStrategy`（四方法委托）+ `strategyByName` 分支 + 抛错信息可选列表。
-   - **同步竞技场默认策略 B**：`packages/arena/src/run.ts` 与 `deal-run.ts` 的 `--strategy-b` usage 文本和 `strategyB` 默认值都应指向**最新基线**；README 的默认行与示例命令一并同步。该默认值没有测试覆盖（`parseArgs` 未导出），漏改 `deal-run.ts` 不会被任何测试抓到。CLAUDE.md 的规则不依赖这个默认值——比较策略改动时必须显式传 `--strategy-b <改动前基线>`。
+   - **同步竞技场默认策略 B**：`packages/arena/src/run.ts` 与 `deal-run.ts` 的 `--strategy-b` usage 文本和 `strategyB` 默认值都应指向**最新基线**；`packages/arena/README.md` 的默认行与示例命令一并同步。该默认值没有测试覆盖（`parseArgs` 未导出），漏改 `deal-run.ts` 不会被任何测试抓到。CLAUDE.md 的规则不依赖这个默认值——比较策略改动时必须显式传 `--strategy-b <改动前基线>`。
 
 5. **补合法性测试**（`packages/arena/src/__tests__/historical-strategies.test.ts`）：import 策略，加用例——`playMatch({ seed: 42, pairIndex: [N, N+1], strategies: [aiXXXXStrategy, engineStrategy], captureEvents: true })`，断言 `abortedHands === 0` 且所有事件 `errors === 0`。pair 号用未占用的（现有：0719=8,9；0801=4,5；0802=10,11；0808=12,13）。
 
-6. **更新 README**（中英文同步）：
-   - 基线列表（Historical baselines / 历史基线策略）：加 `ai-XXXX`（日期 + 语义说明）
-   - Elo 表：**提取时刻的 Elo 归新基线行**；当前 `ai-latest` 行标注 `—（待重测）`（如果 ai 之后有更新）
-   - `--strategy-a NAME` 参数说明两处（英文表 + 中文表）
+6. **更新文档**（只改英文 Elo 表；中文部分引用英文）：
+   - 根 `README.md` Elo 表（Strategy Elo Ratings）：**提取时刻的 Elo 归新基线行**；当前 `ai-latest` 行标注 `—（待重测）`（如果 ai 之后有更新）
+   - `packages/arena/README.md`：`--strategy-a NAME` 参数说明（英文表 + 中文表）加入新基线
 
 7. **类型检查**：`cd packages/ai && npx tsc --noEmit`。历史快照可能含旧代码的编译错误（如 ai-0808 的 helpers.ts TS2367 死代码比较）——**同步死代码清理**（注释注明「行为与 <commit> 快照一致，仅消除 TS2367」），不得做其他修改（基线必须保留历史行为）。**不得为了修类型而改写 import**；需要新名字就补 shim。
 
@@ -80,7 +79,7 @@ description: 把某历史提交时刻的 AI 策略冻结为竞技场基线（ai-
 4. **`packages/arena/src/__tests__/historical-strategies.test.ts`**：删该基线的合法性用例。
 5. **`packages/arena/src/__tests__/baseline-facade.test.ts`**：该用例断言 engine 不导出任何 `aiXXXX` 快照；归档包内基线不需要改它。
 6. **`packages/arena/scripts/elo-matches.json`：删掉所有 `a` 或 `b` 等于该基线名的行**——两个方向的边都要删，不能只删一侧。删完运行 `npx tsx packages/arena/scripts/elo-calc.ts`，确认剩余图仍连通、锚点仍能解出（矩阵奇异会直接报错）；若归档的恰好是 `ANCHOR`，先按 Elo 章节的决策流程换锚点，不能直接删。README 的 Elo 行可以保留展示（历史分数），但 JSON 里的测量记录不再保留。
-7. **README（中英同步）**：从「历史基线策略」列表移入「已归档移除」（日期用当天），`--strategy-a` 可选列表去掉它。
+7. **文档**：`packages/arena/README.md` 的 `--strategy-a` 可选列表（英文表 + 中文表）去掉它；根 `README.md` 的 Elo 行保留展示（历史分数）。
 
 Changelog 的「影响文件」必须列 `packages/arena/scripts/elo-matches.json`；不要再写「elo-matches.json 的边保留不动」——旧约定已废止。
 
