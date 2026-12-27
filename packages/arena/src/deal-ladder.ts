@@ -250,6 +250,7 @@ function emitPaired(
   globalOutcome: SequentialSignificance,
   probeToken: string,
   globalToken: string,
+  suffix = '',
 ): void {
   const elapsedMs = deps.elapsedMs();
   const eta = formatDuration(estimateRemaining(elapsedMs, state.acc.acceptedDeals, state.target));
@@ -268,7 +269,7 @@ function emitPaired(
     + ` | leader=${probeLeader}/${globalOutcome.leader ?? '—'}`
     + ` p̂=${fmt(probe.pHat)}/${globalOutcome.pHat.toFixed(4)}`
     + ` | 99% CI 下界=${fmt(probe.ciLower)}/${globalOutcome.ciLower.toFixed(4)}`
-    + ` | ${probeToken}/${globalToken}（改牌/全局）`,
+    + ` | ${probeToken}/${globalToken}（改牌/全局）${suffix}`,
   );
 }
 
@@ -599,6 +600,19 @@ async function runUntilLadder(
   let target1Value: number | null = null;
   let target1Set = false;
   let target2Set = false;
+  /** 目标调整说明：不单独成行，附在下一条 sticky 行尾部（同综合竞技场）。 */
+  let pendingTargetNote = '';
+  /** 取出并清空目标调整说明，返回 ` | 目标调整: …` 后缀（无则空串）。 */
+  const takeTargetNote = (): string => {
+    const note = pendingTargetNote;
+    pendingTargetNote = '';
+    return note ? ` | ${note}` : '';
+  };
+  const queueTargetAdjust = (from: number, to: number, why: string): void => {
+    if (from === to) return;
+    const note = `目标调整: ${from} → ${to} 副（${why}）`;
+    pendingTargetNote = pendingTargetNote ? `${pendingTargetNote}；${note}` : note;
+  };
 
   const printProgress = (): void => {
     lines.progress(progressLine(state, deps));
@@ -621,8 +635,19 @@ async function runUntilLadder(
     });
   };
 
-  const logTargetAdjust = (from: number, to: number, why: string): void => {
-    lines.sticky(`目标调整: ${from} → ${to} 副（${why}）`);
+  /** step-deals 格点行（min-deals 前后同节奏；判定仍只在网格检查点）。 */
+  const emitStepSticky = (out: SequentialSignificance): void => {
+    const probe = deps.probeStatus?.() ?? null;
+    const gToken = statusToken(out.significant, true);
+    if (probe) {
+      emitPaired(lines, state, deps, probe, out, probeTokenOf(probe), gToken, takeTargetNote());
+    } else {
+      emitGlobal(lines, state, deps, out, gToken, takeTargetNote());
+    }
+  };
+
+  const advanceStep = (): void => {
+    nextRefStep = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
   };
 
   /** M 处：早停判定 → 规划双网格 → 进度第一次调整；返回是否停止。 */
@@ -676,17 +701,6 @@ async function runUntilLadder(
       probeCps = [];
       probeDone = true;
     }
-    const gDesc = `全局 d=${plan.global.d ?? '空'} K=${plan.global.checkpoints.length}`
-      + ` 终点=${plan.global.endpoint ?? '空'}`;
-    const pDesc = plan.probe
-      ? `；probe A_pre=${plan.probe.aPre} 率=${(plan.probe.rate * 100).toFixed(2)}%`
-        + ` d_aff=${plan.probe.dAff ?? '空'} K=${plan.probe.checkpoints.length}`
-        + ` 终点=${plan.probe.endpoint ?? '空'}`
-      : '';
-    lines.sticky(
-      `until-significant 网格（zc=${zc.toFixed(3)}，16 点标准网格 0.5d–2.0d）：`
-      + `${gDesc}${pDesc}；主网格=${primary} 终点=${plan.primaryEndpointTotal} 副`,
-    );
     // 进度第一次调整：zc 推算所需换算总副数，向上取 100，钳在 [minDeals, 主终点]。
     const t1 = firstTargetDeals(plan, args.minDeals);
     if (t1 !== null) {
@@ -694,24 +708,21 @@ async function runUntilLadder(
         const prev = state.target;
         state.target = plan.primaryEndpointTotal;
         target2Set = true;
-        if (state.target !== prev) {
-          logTargetAdjust(prev, state.target, 'zc 推算所需不超过当前样本，直接采用主网格终点');
-        }
+        queueTargetAdjust(prev, state.target, 'zc 推算所需不超过当前样本，直接采用主网格终点');
       } else {
         const prev = state.target;
         state.target = t1;
         target1Value = t1;
-        if (t1 !== prev) {
-          logTargetAdjust(prev, t1, `主网格${primary === 'probe' ? '受影响' : '全局'} zc 推算所需`);
-        }
+        queueTargetAdjust(prev, t1, `主网格${primary === 'probe' ? '受影响' : '全局'} zc 推算所需`);
       }
       target1Set = true;
     }
     return false;
   };
 
-  /** 评估当前 acceptedDeals 上的全局检查点与 probe 检查点；返回是否停止。 */
-  const evaluateEvent = (): boolean => {
+  /** 评估当前 acceptedDeals 上的全局检查点与 probe 检查点；返回是否停止/是否已输出 sticky 行。 */
+  const evaluateEvent = (): { stop: boolean; emitted: boolean } => {
+    let emitted = false;
     const accepted = state.acc.acceptedDeals;
     const isFrozen = state.frozenAt != null;
     let gReached = false;
@@ -761,27 +772,28 @@ async function runUntilLadder(
 
     // 1. 全局显著/有害：同一事件全局优先。
     if (gReached && gKind !== null) {
-      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken);
-      else emitGlobal(lines, state, deps, state.outcome, gToken);
+      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken, takeTargetNote());
+      else emitGlobal(lines, state, deps, state.outcome, gToken, takeTargetNote());
       state.stopTrigger = gKind === 'positive' ? 'global-positive' : 'global-harmful';
       state.stopReason = gKind === 'positive' ? 'significant' : 'harmful';
-      return true;
+      return { stop: true, emitted: true };
     }
     // 2. probe 正向/有害停止。
     if (stopTick !== null) {
       emitPaired(
         lines, state, deps, stopTick.status, state.outcome,
-        probeTokenOf(stopTick.status), gToken,
+        probeTokenOf(stopTick.status), gToken, takeTargetNote(),
       );
       state.probeStop = stopTick.stop;
       state.stopTrigger = triggerForProbeStop(stopTick.stop!.kind);
       state.stopReason = stopTick.stop!.kind === 'positive' ? 'significant' : 'harmful';
-      return true;
+      return { stop: true, emitted: true };
     }
     // 3. 全局检查点行（非停止）。
     if (gReached) {
-      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken);
-      else emitGlobal(lines, state, deps, state.outcome, gToken);
+      if (probeNow) emitPaired(lines, state, deps, probeNow, state.outcome, probeTokenOf(probeNow), gToken, takeTargetNote());
+      else emitGlobal(lines, state, deps, state.outcome, gToken, takeTargetNote());
+      emitted = true;
     }
     // 4. probe 到达终点（ProbeClock 的 affected-cap）。
     if (endpointTick !== null) {
@@ -793,7 +805,7 @@ async function runUntilLadder(
           `probe 受影响网格到达终点（${endpointTick.checkpoint} 副受影响），`
           + `主网格终点仍未显著：发牌 ${accepted} 副`,
         );
-        return true;
+        return { stop: true, emitted: true };
       }
       probeDone = true;
     }
@@ -803,13 +815,13 @@ async function runUntilLadder(
       lines.sticky(
         `全局网格到达终点（${globalCps[globalCps.length - 1]} 副），仍未显著：发牌 ${accepted} 副`,
       );
-      return true;
+      return { stop: true, emitted: true };
     }
-    return false;
+    return { stop: false, emitted };
   };
 
-  /** max-deals 处冻结（主网格为受影响）与 2×max-deals 追加上限；返回是否停止。 */
-  const handleFreezeAndCap = (): boolean => {
+  /** max-deals 处冻结（主网格为受影响）与 2×max-deals 追加上限；返回是否停止/是否已输出 sticky 行。 */
+  const handleFreezeAndCap = (): { stop: boolean; emitted: boolean } => {
     const accepted = state.acc.acceptedDeals;
     if (
       state.frozenAt == null && primary === 'probe' && !probeDone
@@ -824,9 +836,9 @@ async function runUntilLadder(
       deps.onGlobalFreeze?.();
       lines.sticky(
         `全场景统计冻结于 ${args.maxDeals} 副；主网格为受影响且未到终点，`
-        + `继续追加发牌（上限 ${args.maxDeals * 2} 副）`,
+        + `继续追加发牌（上限 ${args.maxDeals * 2} 副）${takeTargetNote()}`,
       );
-      return false;
+      return { stop: false, emitted: true };
     }
     if (
       state.frozenAt != null && !probeDone
@@ -837,9 +849,9 @@ async function runUntilLadder(
       lines.sticky(
         `达到额外发牌上限 ${args.maxDeals * 2} 副，主网格终点仍未到达：发牌 ${accepted} 副`,
       );
-      return true;
+      return { stop: true, emitted: true };
     }
-    return false;
+    return { stop: false, emitted: false };
   };
 
   /** 进度第二次调整：到达第一次目标仍未停时改为主网格终点。 */
@@ -850,10 +862,30 @@ async function runUntilLadder(
       const prev = state.target;
       if (end !== null && end !== prev) {
         state.target = end;
-        logTargetAdjust(prev, end, '主网格终点');
+        queueTargetAdjust(prev, end, '主网格终点');
       }
       target2Set = true;
     }
+  };
+
+  /**
+   * M 之后每个事件点（批次边界/检查点）：先判目标第二次调整与网格判定，
+   * 若本事件未输出 sticky 行，且到达 step-deals 格点或进度目标刚更新，
+   * 则输出一条 sticky 行（目标调整说明附在其尾部）。返回是否停止。
+   */
+  const afterPlannedEvent = (): boolean => {
+    maybeTarget2();
+    const ev = evaluateEvent();
+    if (ev.stop) return true;
+    const hf = handleFreezeAndCap();
+    if (hf.stop) return true;
+    const stepDue = state.acc.acceptedDeals >= nextRefStep;
+    if (stepDue) advanceStep();
+    const targetDue = pendingTargetNote !== '';
+    if (!ev.emitted && !hf.emitted && (stepDue || targetDue)) {
+      emitStepSticky(currentOutcome());
+    }
+    return false;
   };
 
   for (;;) {
@@ -861,8 +893,8 @@ async function runUntilLadder(
     if (!planned && state.acc.acceptedDeals >= args.minDeals) {
       planned = true;
       if (handleMin()) break;
-      // M 处可能立即有计划检查点（min 边界补点 / A_pre），下一轮 evaluateEvent 处理。
-      if (evaluateEvent()) break;
+      // M 处可能立即有计划检查点（min 边界补点 / A_pre），下一轮评估处理。
+      if (afterPlannedEvent()) break;
       continue;
     }
     let aimTarget: number;
@@ -874,11 +906,15 @@ async function runUntilLadder(
         ? args.maxDeals
         : Infinity;
       const capBoundary = state.frozenAt != null ? args.maxDeals * 2 : Infinity;
-      aimTarget = Math.min(nextG, freezeBoundary, capBoundary);
+      // 进度目标不一定是 step-deals 的整数倍：把它也作为批次边界，
+      // 到达时更新目标并输出带「目标调整」说明的 sticky 行。
+      const targetBoundary = (target1Set && !target2Set && target1Value !== null)
+        ? target1Value
+        : Infinity;
+      // step-deals 格点也作为批次边界，保证 sticky 行恰好落在整数倍处（同综合竞技场）。
+      aimTarget = Math.min(nextG, nextRefStep, targetBoundary, freezeBoundary, capBoundary);
       if (aimTarget <= state.acc.acceptedDeals) {
-        if (evaluateEvent()) break;
-        if (handleFreezeAndCap()) break;
-        maybeTarget2();
+        if (afterPlannedEvent()) break;
         continue;
       }
     }
@@ -893,7 +929,7 @@ async function runUntilLadder(
     // min-deals 之前：在 step 格点输出名义参考行（不判定）。
     if (!planned) {
       if (state.acc.acceptedDeals >= nextRefStep && state.acc.acceptedDeals < args.minDeals) {
-        nextRefStep = (Math.floor(state.acc.acceptedDeals / args.stepDeals) + 1) * args.stepDeals;
+        advanceStep();
         const out = dealOutcome(state.acc, zc, nominalZ);
         state.outcome = out;
         const probe = deps.probeStatus?.() ?? null;
@@ -902,9 +938,7 @@ async function runUntilLadder(
       }
       continue;
     }
-    if (evaluateEvent()) break;
-    if (handleFreezeAndCap()) break;
-    maybeTarget2();
+    if (afterPlannedEvent()) break;
   }
 }
 

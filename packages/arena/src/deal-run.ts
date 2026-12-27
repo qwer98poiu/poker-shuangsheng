@@ -101,8 +101,9 @@ Deal 竞技场 —— 以发牌为单位，按 --declarer-seats 坐庄；每（�
   --until-significant  until 模式：min-deals 处按胜率用固定 zc 推算 d 并建 0.5d–2.0d 共 16 点
                        网格（全场景 + probe 受影响双网格）；B 领先/平局/probe 无受影响发牌/
                        主网格被上限裁空即停「无法分辨」；可与 --probe-module 同用
-  --step-deals N       显著性检查间隔与名义参考行间隔（单位：副），默认 1000
-                       （进度行固定每 100 副刷新一次；until 下不参与判定）
+  --step-deals N       显著性检查间隔与 sticky 行格点间隔（单位：副），默认 1000
+                       （进度行固定每 100 副刷新一次；until 下决定参考行与 M 后
+                       格点 sticky 行的节奏，不参与判定）
   --max-deals N        发牌数上限（单位：副），默认 10000（until 模式默认 ${DEFAULT_UNTIL_MAX_DEALS} 且须 > min-deals）；
                        非 until 须是 --step-deals 的整数倍
   --workers N          子进程数，默认 min(8, 物理核数)；1 = 进程内

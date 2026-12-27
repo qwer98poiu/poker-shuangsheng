@@ -526,6 +526,50 @@ describe('until-significant 固定网格', () => {
     const text = out.join('\n');
     expect(text).toContain('目标调整: 1000 → 3000 副');
     expect(text).toContain('目标调整: 3000 → 6000 副');
+    // 网格计划不再单独成行；目标调整说明附在 sticky 行尾部。
+    expect(text).not.toContain('until-significant 网格');
+    const sticky = out.filter(l => l.includes('leader='));
+    expect(sticky.every(l => l.includes(' | 目标调整: ') || !l.includes('目标调整:'))).toBe(true);
+    expect(sticky.some(l => l.startsWith('发牌 1000 副')
+      && l.includes('目标调整: 1000 → 3000 副（主网格全局 zc 推算所需）'))).toBe(true);
+    expect(sticky.some(l => l.startsWith('发牌 3000 副')
+      && l.includes('目标调整: 3000 → 6000 副（主网格终点）'))).toBe(true);
+    // M 后 step-deals 格点继续输出 sticky 行（无格点处也输出，如 2000/4000）。
+    expect(sticky.some(l => l.startsWith('发牌 2000 副') && l.includes('未显著'))).toBe(true);
+    expect(sticky.some(l => l.startsWith('发牌 4000 副') && l.includes('未显著'))).toBe(true);
+    expect(sticky.every(l => !l.includes('参考（未判定）'))).toBe(true);
+  });
+
+  it('目标更新点不在 step-deals 整数倍时也输出 sticky 行并带目标调整', async () => {
+    const { lines, out } = sink();
+    const state = untilState();
+    await runDealLadder(
+      { workers: 1, minDeals: 1000, stepDeals: 1000, maxDeals: 8000, untilSignificant: true, zc: DEAL_UNTIL_ZC, nominalZ: 2.3263 },
+      state,
+      {
+        runBatch: async (start, count) =>
+          batchFromCum(start, start + count, flatRate(0.515), { r: 0.15, pA: 0.56 }),
+        elapsedMs: () => 0,
+        lines,
+        probeStatus: () => pStatus(150, 0.56, false),
+        initUntilProbeClock: () => {},
+        probePoll: () => (state.acc.acceptedDeals >= 8000
+          ? [tick(1200, 'affected-cap', 1200)]
+          : []),
+      },
+    );
+    expect(state.primaryGrid).toBe('probe');
+    expect(state.stopReason).toBe('inconclusive-endpoint');
+    expect(state.acc.acceptedDeals).toBe(8000);
+    // target1=4300（非 1000 整数倍）；到达时改为主网格终点 8000 并输出 sticky 行。
+    const text = out.join('\n');
+    expect(text).not.toContain('until-significant 网格');
+    const line4300 = out.find(l => l.startsWith('发牌 4300 副') && l.includes('leader='));
+    expect(line4300).toBeDefined();
+    expect(line4300).toContain('目标 8000 副');
+    expect(line4300).toContain('目标调整: 4300 → 8000 副（主网格终点）');
+    expect(line4300).toContain('（改牌/全局）');
+    expect(line4300).toContain('未显著/未显著');
   });
 
   it('max 侧截断：超出上限的格点丢弃并补上限为终点', async () => {

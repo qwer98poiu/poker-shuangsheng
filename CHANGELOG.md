@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27 23:50
+
+### deal 竞技场 until-significant 恢复 M 后 sticky 行并把目标调整并入行尾
+
+**问题**：`--until-significant` 到达 `--min-deals` 后，sticky 行只在稀疏的全局网格检查点、probe 停止/终点与冻结时输出，step 格点与 probe 非停止检查点均静默，终端只剩每 100 副原地刷新的进度行；M 处还额外打印一条网格计划 sticky 行与两条独立的「目标调整」sticky 行。进度目标（如 20900 副）不一定是 `--step-deals` 的整数倍。
+
+**修复**：until 主循环在 M 后按 `--step-deals` 格点继续输出 sticky 行（M 边界本身也输出，格式同 M 前参考行但带真实状态；停止判定仍只在全局/probe 网格检查点），并把进度目标值与 step 格点都纳入批次边界；目标更新处（M 处第一次调整、到达第一次目标时第二次调整）也输出 sticky 行。删除网格计划 sticky 行与独立的「目标调整」行，改为像综合竞技场一样把 `| 目标调整: from → to 副（原因）` 附在对应 sticky 行尾部。同步更新 `--step-deals` 帮助文本与 `packages/arena/README.md` 的进度/检查行说明。
+
+**新增 1 项测试、修改 1 项测试**（deal-ladder.test.ts：新增 1 项、修改 1 项），引擎 291 项 + ai 1490 项 + arena 396 项 + CLI 87 项 + client 262 项 = 2526 项通过。
+
+- **影响文件**：`packages/arena/src/deal-ladder.ts`、`packages/arena/src/deal-run.ts`、`packages/arena/README.md`、`packages/arena/src/__tests__/deal-ladder.test.ts`
+
 ## 2026-12-27 23:23
 
 ### 第二、三家带对副牌一律最小毙，强后续须出牌后仍存在
