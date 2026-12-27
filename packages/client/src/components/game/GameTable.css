@@ -787,8 +787,11 @@
   gap: 6px;
 }
 
-/* 调试菜单（不再自行定位，交给 .top-right-controls 排列） */
+/* 调试菜单：只有摘要行参与 .top-right-controls 排列（固定高度），
+   下方退出/重开按钮的位置不随菜单展开变化；展开内容绝对定位在摘要行下方
+   （同面板背景/边框），覆盖按钮区域使其不可点。 */
 .debug-menu {
+  position: relative;
   background: rgba(0, 0, 0, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
@@ -806,6 +809,12 @@
   line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* 调试菜单展开时覆盖按钮（按钮位置不动，但不可见、不可点；
+   确认态按钮更宽也不会露出菜单面板之外） */
+.debug-menu[open] + .game-control-btn {
+  visibility: hidden;
 }
 
 .game-control-btn:hover {
@@ -832,12 +841,22 @@
 }
 
 .debug-menu-content {
+  position: absolute;
+  top: 100%;
+  right: -1px;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: max-content;
+  max-width: 430px;
   margin-top: 6px;
+  padding: 6px 10px;
   max-height: 40vh;
   overflow-y: auto;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
 }
 
 .debug-btn {
