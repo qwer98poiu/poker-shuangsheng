@@ -85,7 +85,7 @@ Measured after the 2026-09-16 fix; the declarer now chooses the 8 bottom discard
 
 | Strategy | Elo |
 |---|---|
-| **`ai-latest`** | 1523 |
+| **`ai-latest`** | 待重测 |
 | **`ai-1220`** | 1483 |
 | **`ai-1219`** | 1422 |
 | `ai-1128` | 1396 |

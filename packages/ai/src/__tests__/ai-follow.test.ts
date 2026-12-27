@@ -2401,16 +2401,17 @@ describe('trump kill point-aware selection (hearts trump, level=5)', () => {
       expect(r.reason).toBe('用主牌毙（用分牌盖）');
     });
 
-    it('kills pairs with points using biggest trump pair', () => {
+    it('kills pairs with points using smallest trump pair', () => {
       // S-10-10 pair (each 10pts). AI has H-AA and H-3-3.
+      // 第二家对子领出缺门能毙：不论含分与否一律最小能盖。
       const lead: Card[] = [cc('S', 10, 200), cc('S', 10, 201)];
       const best = { cards: lead, playerIdx: 0 };
       const hand = [cc('H', 14, 0), cc('H', 14, 1), cc('H', 3, 0), cc('H', 3, 1), cc('C', 8, 0)];
       const r = aiFollowPlay(hand, lead, Suit.Spades, cfg, best, 1);
       checkFollow(r.cards, hand, lead, 'S', cfg);
-      // should use H-AA (biggest), not H-3-3
-      expect(r.cards.some(c => c.rank === 14)).toBe(true);
-      expect(r.cards.some(c => c.rank === 3)).toBe(false);
+      // should use H-3-3 (smallest), not H-AA
+      expect(r.cards.some(c => c.rank === 3)).toBe(true);
+      expect(r.cards.some(c => c.rank === 14)).toBe(false);
       expect(r.reason).toBe('用主牌毙（用最小牌盖）');
     });
   });

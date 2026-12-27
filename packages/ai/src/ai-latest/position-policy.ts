@@ -32,6 +32,18 @@ export function hasStrongFollowUp(hand: Card[], ctx: TrumpDeclaration): boolean 
   return (throwable?.cards.length ?? 0) > 0;
 }
 
+/**
+ * 打出 played 之后，剩余手牌是否仍有强后续（拖拉机或可甩副牌）。
+ * 「强后续」必须能活过本次出牌：拖拉机若由用于毙牌/盖牌的主牌对组成，
+ * 打掉其中任意一对它就散了，不能算可兑现的后续。
+ */
+export function hasStrongFollowUpAfter(
+  hand: Card[], played: readonly Card[], ctx: TrumpDeclaration,
+): boolean {
+  const ids = new Set(played.map(c => c.id));
+  return hasStrongFollowUp(hand.filter(c => !ids.has(c.id)), ctx);
+}
+
 function pointsOf(cards: readonly Card[]): number {
   return cards.reduce(
     (s, c) => s + (isPointRank(c.rank) ? (c.rank === Rank.Five ? 5 : 10) : 0), 0);

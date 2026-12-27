@@ -24,7 +24,7 @@ import {
   type PairSplitMode,
 } from './helpers.js';
 import {
-  hasStrongFollowUp, visibleTrickPoints, leadHasPoints, defense80,
+  hasStrongFollowUp, hasStrongFollowUpAfter, visibleTrickPoints, leadHasPoints, defense80,
   pickDiscards, secondShouldAvoid, minEff, maxEff,
   selectAddOrFullFillers, fullAddCrossesTier,
   unitize, catOf, aceEff, pickTrumpByTier,
@@ -37,8 +37,8 @@ import {
 // ---- Kill mode ----
 
 /** 毙牌力度：auto=按档位选牌（单张见 pickTrumpByTier；对子/拖拉机见 trumpKill 各分支）；
- *  max=最大主牌毙；a-or-max=不小于A的最小主牌毙（没有则最大）。 */
-export type KillMode = 'auto' | 'max' | 'a-or-max';
+ *  max=最大主牌毙；a-or-max=不小于A的最小主牌毙（没有则最大）；min=V1 最小能盖档。 */
+export type KillMode = 'auto' | 'max' | 'a-or-max' | 'min';
 
 /** 同花色同点数的另一张牌（对子成员判定，与 open 保结构档位一致）。 */
 function hasPairPartner(pool: Card[], c: Card): boolean {
@@ -125,9 +125,14 @@ function addPointVal(c: Card): number {
 /** 第1条毙牌三档：有强牌(拖拉机/可甩副牌)用最大主牌毙；
  *  墩含分用不小于A的主牌毙；其他按档位选（see pickTrumpByTier）。 */
 export function rule1KillMode(
-  _position: string, _tmWin: boolean, leadCombo: ComboClass, ctx: AIContext,
+  position: string, _tmWin: boolean, leadCombo: ComboClass, ctx: AIContext,
   hand: Card[], leadCards: Card[],
 ): KillMode {
+  // V1：第二/三家对副牌对子/拖拉机领出缺门能毙 → 一律最小能盖档（不看强后续/含分）。
+  if ((position === 'second' || position === 'third')
+      && (leadCombo.type === 'pair' || leadCombo.type === 'tractor')) {
+    return 'min';
+  }
   if (hasStrongFollowUp(hand, ctx)) return 'max';
   if (leadHasPoints(leadCombo, ctx)) return 'a-or-max';
   return 'auto';
@@ -192,14 +197,16 @@ export function followTrumpLead(
       if (position === 'second') {
         // 第3条：出最小主牌（不一定盖过）；能盖过且有拖拉机或可甩副牌 → 出最大主牌；
         // 「能盖过」是前提：盖不过时本墩必输，出最大主牌只会白送大牌（还可能拆对/拆拖拉机），
-        // 没有抢权收益。
+        // 没有抢权收益。强后续必须在打出最大主牌后仍存在（自指排除）。
         if (canBeatCards.length > 0 && hasStrongFollowUp(hand, ctx)) {
           canBeatCards.sort((a, b) => (getEffectiveRank(b, ctx) - getEffectiveRank(a, ctx))
             || levelSingleTiebreak(a, b, myTrump, ctx));
-          const cards = [canBeatCards[0]];
-          const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
-            leadCombo, 1, ctx, position, tmWin, false, 'none');
-          return { cards, reason };
+          if (hasStrongFollowUpAfter(hand, [canBeatCards[0]], ctx)) {
+            const cards = [canBeatCards[0]];
+            const reason = annotateReason('同花色出大', cards, myTrump, myTrump,
+              leadCombo, 1, ctx, position, tmWin, false, 'none');
+            return { cards, reason };
+          }
         }
         // 盖不过：触发避分走 2.5 梯子（主牌 5–10 档）；<=15 未触发避分为 open 路径保持原样。
         const trickPts = visibleTrickPoints(ctx, leadCards);
@@ -225,9 +232,13 @@ export function followTrumpLead(
             unitize(myTrump, ctx).filter(u => u.kind === 'single')
               .flatMap(u => u.cards.map(c => c.id)),
           );
+          // 强后续须在打出最大主牌后仍存在（自指排除），否则回退到非强后续分支。
+          const strongPick = hasStrongFollowUp(hand, ctx)
+            ? pickMaxEffPreferSingle(canBeatCards, ctx, singles)
+            : null;
           let chosen: Card;
-          if (hasStrongFollowUp(hand, ctx)) {
-            chosen = pickMaxEffPreferSingle(canBeatCards, ctx, singles);
+          if (strongPick && hasStrongFollowUpAfter(hand, [strongPick], ctx)) {
+            chosen = strongPick;
           } else if (visibleTrickPoints(ctx, leadCards) > 0) {
             const lvlEff = getEffectiveRank(
               { suit: ctx.trumpSuit ?? Suit.Spades, rank: ctx.level as Rank, isJoker: false, id: '' } as Card, ctx);
@@ -1171,7 +1182,7 @@ export function trumpKill(
           const bMax = getEffectiveRank(maxCardT(b, ctx), ctx);
           return bMax - aMax;
         });
-      } else if (hasPoints && !overkill) {
+      } else if (hasPoints && !overkill && killMode !== 'min') {
         myTractors.reverse();
       }
       let picked = tryMatchTractorSlots(leadCombo, myTractors, trumpCards, leadLen, ctx,
@@ -1229,9 +1240,9 @@ export function trumpKill(
         return getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx);
       });
     } else {
-      // 第二/三家：保持原行为（最小优先，墩含分时反转取大）
+      // 第二/三家：保持原行为（最小优先，墩含分时反转取大）；V1 min 不反转
       pairKillSort(myPairs, trumpCards, ctx);
-      if (hasPoints) myPairs.reverse();
+      if (hasPoints && killMode !== 'min') myPairs.reverse();
     }
     if (myPairs.length >= leadCombo.pairCount) {
       let chosen = myPairs.slice(0, leadCombo.pairCount).flat();
@@ -1247,7 +1258,7 @@ export function trumpKill(
             beatingPairs.sort((a, b) =>
               (addPointVal(b[0]) - addPointVal(a[0]))
               || (getEffectiveRank(a[0], ctx) - getEffectiveRank(b[0], ctx)));
-          } else if (hasPoints && !overkill) {
+          } else if (hasPoints && !overkill && killMode !== 'min') {
             beatingPairs.reverse();
           }
           chosen = beatingPairs.slice(0, leadCombo.pairCount).flat();

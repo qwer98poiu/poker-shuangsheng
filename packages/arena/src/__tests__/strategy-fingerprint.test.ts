@@ -91,8 +91,9 @@ describe('AI 策略指纹', () => {
     // 2026-12-26 非首局亮主改为等待/最长非级牌/不主动无主后为 211
     // 2026-12-26 非首局末张反无主（对手亮主、常主≥3、当前花色非级牌≤5）后为 170
     // 2026-12-26 非首局末张反无主：6张按手牌种子偶数半反后为 172
-    expect(statsA.matches.oppLevel).toEqual({ n: 172, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 172, d: 20 });
+    // 2026-12-27 第二/三家带对副牌最小毙、强后续须出牌后仍存在后为 178
+    expect(statsA.matches.oppLevel).toEqual({ n: 178, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 178, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);

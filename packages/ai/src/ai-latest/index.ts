@@ -36,7 +36,7 @@ import { followOffSuit, followOffSuitThrow } from './follow-offsuit.js';
 import {
   pickDiscards, selectFillers, selectAddOrFullFillers, shouldBreakPairForPoints,
   pickBestAddCards, pickFlushFollowCards, visibleTrickPoints,
-  isCleanAvoidLead, type DiscardMode,
+  isCleanAvoidLead, hasStrongFollowUpAfter, leadHasPoints, type DiscardMode,
 } from './position-policy.js';
 import { _aiLeadPlay } from './lead.js';
 import type { LeadTier } from './lead.js';
@@ -409,9 +409,22 @@ function _aiFollowPlayRaw(
       return { cards, reason };
     }
     // 第二家/第三家毙牌按第1条三档（强牌最大 / 墩含分不小于A / 最小）；
+    // 「强后续」必须在打出毙牌后仍存在（自指排除：拖拉机若由用于毙牌的主牌对组成，
+    // 打掉任意一对就散了，不算可兑现的后续），否则退回非强后续档。
     // 第四家与 lead 保持现行为
     if (position === 'second' || position === 'third') {
       const killMode = rule1KillMode(position, tmWin, leadCombo, ctx, hand, leadCards);
+      if (killMode === 'max') {
+        const strong = trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin,
+          { killMode: 'max', forceAvoid });
+        if (!isBeatingTrumpKill(strong.cards, leadCards, ctx)
+            || hasStrongFollowUpAfter(hand, strong.cards, ctx)) {
+          return strong;
+        }
+        const fallbackMode = leadHasPoints(leadCombo, ctx) ? 'a-or-max' : 'auto';
+        return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin,
+          { killMode: fallbackMode, forceAvoid });
+      }
       return trumpKill(trumpCards, hand, leadCards, leadCombo, leadLen, ctx, position, tmWin,
         { killMode, forceAvoid });
     }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-27 23:23
+
+### 第二、三家带对副牌一律最小毙，强后续须出牌后仍存在
+
+**问题**：第二、三家对带对副牌领出缺门能毙时，原按「有强后续用最大主牌 / 含分用不小于 A / 其余最小」选牌，无分墩也会消耗大主牌对；且 `hasStrongFollowUp` 把由用于毙牌的同一组主牌对拼成的拖拉机也算作强后续——打出其中一对后拖拉机即散，规则据此用最大主牌的前提自指不成立。自对弈 3000 副统计显示，第二家无分对子领出用最小对毙的存活率 90.2%（多选 86.9%），最大对 93.1%（多选 94.7%），真毙≈能毙。
+
+**修复**：新增 `KillMode = 'min'`（最小能盖档：对子保持不拆拖拉机、非分优先、有效点数升序；拖拉机升序，不因含分或强后续反转）；`rule1KillMode` 对第二、三家副牌对子/拖拉机一律返回 `'min'`，`followOffSuitThrow` 对第二、三家含对/拖拉机的副牌甩牌同样改为 `'min'`；`trumpKill` 三处 `hasPoints` 反转分支增加 `killMode !== 'min'` 守卫。新增 `hasStrongFollowUpAfter`，要求强后续在打出本次毙牌/盖牌后仍存在；第二、三家缺门毙牌先按最大主牌取牌，打不出真毙或强后续消失时回退 `leadHasPoints ? 'a-or-max' : 'auto'`；主牌单张能盖的第二、三家同样先检查最大主牌打出后强后续是否仍存在，否则落回非强后续分支。同步更新 STRATEGY.md、README 现行刻度（`ai-latest` 待重测）与策略指纹。
+
+**验证（发牌竞技场 probe，只统计实际改牌的发牌）**：A=本提交 ai-latest，B=上一提交 ai-latest 的临时快照；seed `0x0000202612279100`，6 级 2/5/10/Q/K/A，固定 P0，probe 条件为第二、三家缺门跟副牌（领出含对/拖拉机或手里有强后续）及主牌单张能盖且有强后续；`--probe-check 600` 假阴性 0、影子校验一致；实际发牌 27775 副，probe 正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 受影响发牌 4473（16.10%）：A/B/平 = 586/381/3506，p̂=0.5229，**序贯判定显著（zc=3.02，K=16，decisionLower=0.5003）**，单侧 99% 下界（名义）0.5055。
+- 受影响发牌得分差均值 +0.357（单侧名义 99% 下界 +0.256，显著）。
+- 全场景同口径：发牌 A/B/平 = 586/381/26808，p̂=0.5037，单侧 99% 下界（名义）0.4967；序贯判定（zc=3.02，K=16，decisionLower=0.4946）。
+- 受影响三元组 5984 个：A/B/平 = 659/434/4891，胜率 0.5188。
+- 受影响三元组均值：净升级 +0.044、得分差 +1.601。
+
+**修改 2 项测试**（ai-follow.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 1 项），引擎 291 项 + ai 1490 项 + arena 395 项 + CLI 87 项 + client 262 项 = 2525 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/position-policy.ts`、`packages/ai/src/ai-latest/index.ts`、`packages/ai/src/ai-latest/follow-trump.ts`、`packages/ai/src/ai-latest/follow-offsuit.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/ai-follow.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`、`README.md`
+
 ## 2026-12-27 19:38
 
 ### 调试菜单显示牌局种子，调试模式可输入种子

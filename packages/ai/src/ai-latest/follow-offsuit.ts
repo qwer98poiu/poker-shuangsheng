@@ -955,7 +955,12 @@ export function followOffSuitThrow(
         return { cards, reason };
       }
     }
-    const killMode = throwKillMode(throwCombo, ctx, leadCards);
+    let killMode = throwKillMode(throwCombo, ctx, leadCards);
+    // V1：第二/三家对含对/拖拉机的副牌甩牌缺门能毙 → 一律最小能盖档。
+    if ((position === 'second' || position === 'third')
+        && (throwCombo.pairCount > 0 || throwCombo.hasTractor)) {
+      killMode = 'min';
+    }
     // 第四家：对手大 + 无分墩 + 抢来无牌可领 → 不抢（垫不起则照常毙）
     const declined = probeDeclineKill(
       hand, leadCards, throwCombo, leadLen, ctx, position, tmWin, trumpCards, { killMode });
