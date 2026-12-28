@@ -4,14 +4,14 @@ This project is entirely AI-generated. Below is the cumulative token usage throu
 
 ## DeepSeek V4 Series
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-27
 
 | Metric | Total |
 |---|---|
-| Requests | 47,136 |
-| Input tokens | 65,749,342 |
-| Output tokens | 44,301,322 |
-| Total tokens | **110,050,664** |
+| Requests | 51,364 |
+| Input tokens | 72,861,358 |
+| Output tokens | 48,336,271 |
+| Total tokens | **121,197,629** |
 
 ## Ox Alpha
 
