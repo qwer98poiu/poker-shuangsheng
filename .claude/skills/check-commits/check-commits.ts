@@ -3,7 +3,7 @@
  * check-commits — 逐提交校验提交序列是否满足 CLAUDE.md 的提交规范。
  *
  * 默认范围 origin/main..HEAD，可传 range / 单个 rev / --last N。
- * 见同目录 SKILL.md 的检查项清单与判定口径。
+ * 见同目录 REFERENCE.md 的检查项清单与判定口径。
  *
  * 用法：
  *   npx tsx .claude/skills/check-commits/check-commits.ts [range] [options]
