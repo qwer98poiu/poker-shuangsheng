@@ -230,11 +230,11 @@ import 路径写 `../../ai/src/ai-probe-base/index.js`。临时快照放在 `pac
 
 ### 4. 写临时条件模块
 
-放到 `/tmp/poker-probe-<slug>.ts`（tsx 支持 TS 动态 import）。模板：
+放到 `/tmp/poker-probe-<slug>.ts`（tsx 支持 TS 动态 import）。模板（`<repo>` 替换为仓库根目录的绝对路径；临时文件在 `/tmp`、不入库）：
 
 ```ts
-import { isTrump } from '/Users/jia/Documents/project/poker/packages/engine/src/model.ts';
-import type { ProbeDecision } from '/Users/jia/Documents/project/poker/packages/arena/src/probe.ts';
+import { isTrump } from '<repo>/packages/engine/src/model.ts';
+import type { ProbeDecision } from '<repo>/packages/arena/src/probe.ts';
 
 export const name = 'second-seat-single-trump';
 export function hit(d: ProbeDecision): boolean {

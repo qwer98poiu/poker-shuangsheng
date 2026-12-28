@@ -1205,11 +1205,43 @@ const DISCOURAGED_WORDING_RULES = DISCOURAGED_WORDINGS.map((w) => ({
 }));
 
 /**
- * S20：禁用不规范措辞。
+ * S20 模式词表：无法穷举成固定词条的违规写法（如本机家目录绝对路径）。
  *
- * 词表集中在 `DISCOURAGED_WORDINGS`（见上）。扫描本提交新增文本：提交信息、
- * Changelog 新增行，以及改动文件的新增行（跳过 CHANGELOG.md，该文件已由 Changelog
- * 一路覆盖）。
+ * 正则源码拆成片段存放、运行时拼接——检查器源码与说明文档的新增行不得出现会被
+ * 命中的字面。目前一类：本机家目录绝对路径（macOS 的 Users、Linux 的 home 目录
+ * 前缀）。左边界 `(?<![\w.-])` 要求斜杠是路径起点，排除仓库内相对路径的目录段
+ * 与 URL 路径（如 `https://example.com/home/x`：目录段前是字母，不会被命中）。
+ */
+interface DiscouragedPattern {
+  /** 正则源码片段，依次拼接后构造 RegExp（拆开避免自身命中）。 */
+  reParts: readonly string[];
+  /** 报告里的规则名称（不得含会被命中的字面）。 */
+  label: string;
+  /** 规范写法 / 替代改法。 */
+  good: string;
+}
+
+const DISCOURAGED_PATTERNS: readonly DiscouragedPattern[] = [
+  {
+    reParts: ['(?<![\\w.-])/', '(?:Use', 'rs|ho', 'me)/'],
+    label: '本机家目录绝对路径',
+    good: '仓库内相对路径（临时脚本用占位符或 /tmp）',
+  },
+];
+
+const DISCOURAGED_PATTERN_RULES = DISCOURAGED_PATTERNS.map((p) => ({
+  re: new RegExp(p.reParts.join('')),
+  label: p.label,
+  good: p.good,
+}));
+
+/**
+ * S20：禁用不规范措辞与本机绝对路径。
+ *
+ * 规则集中在 `DISCOURAGED_WORDINGS`（固定词条，前缀 + 后缀）与
+ * `DISCOURAGED_PATTERNS`（模式条目，如本机家目录绝对路径，见上）。扫描本提交新增
+ * 文本：提交信息、Changelog 新增行，以及改动文件的新增行（跳过 CHANGELOG.md，该
+ * 文件已由 Changelog 一路覆盖）。
  * 与 S16–S19 相同按自描述门禁生效，只检查自己的树里已含本规则的提交，不追溯；
  * 改动实现时不要改名 checkS20DiscouragedTerms，否则本项会整体失效。
  */
@@ -1236,6 +1268,19 @@ function checkS20DiscouragedTerms(
         c.short,
         `使用了不规范措辞「${bad}」`,
         `应写作「${good}」；${where}：${line.trim().slice(0, 100)}`,
+      );
+    }
+    for (const { re, label, good } of DISCOURAGED_PATTERN_RULES) {
+      if (!re.test(line)) continue;
+      const key = `${where} ${line} ${label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      report(
+        'S20',
+        MODE.ERROR,
+        c.short,
+        `使用了${label}`,
+        `应改为${good}；${where}：${line.trim().slice(0, 100)}`,
       );
     }
   };
