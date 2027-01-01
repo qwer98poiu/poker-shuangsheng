@@ -8,7 +8,7 @@
  *   8  副牌 10 以下对牌（非直接断门；非分优先）
  *   9  有主单张吊主（最小的 A 以下主单；不再分首次/非首次）
  *      无主且等级非分牌（2/3/4/6/7/8/9/J/Q/A）的吊主也在这里，排在通用 8 之后
- *   10 直接断门单张 / J 以上单张（取最大；排除顶张；不避分）
+ *   10 直接断门单张 / J 以上单张（排除顶张；直接断门不避分；非直接断门非分优先）
  *   11 副牌 10 以下单张（从最长花色里挑）
  *   12 最后手牌：同组副牌整手甩出（仅本档受台阶防护），否则出最小单张
  *
@@ -292,11 +292,10 @@ export function tryTier10BigSingle(
       if (!directDrain && c.rank < Rank.Jack) continue;
       candidates.push({
         cards: [c],
-        keys: [
-          directDrain ? 1 : 0,
-          directDrain ? 0 : c.rank, // J 以上取最大单牌
-          suitWeight(suit),
-        ],
+        keys: directDrain
+          ? [1, 0, 0, suitWeight(suit)]
+          // 非直接断门：J 以上单牌中非分牌（J/Q）先于分牌（K），同类取最大
+          : [0, isPointRank(c.rank) ? 0 : 1, c.rank, suitWeight(suit)],
         reason: `出${suitLabelCn(suit)}${rankLabelStr(c.rank)}`,
       });
     }

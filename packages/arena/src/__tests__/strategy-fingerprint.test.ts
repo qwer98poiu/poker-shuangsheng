@@ -92,8 +92,9 @@ describe('AI 策略指纹', () => {
     // 2026-12-26 非首局末张反无主（对手亮主、常主≥3、当前花色非级牌≤5）后为 170
     // 2026-12-26 非首局末张反无主：6张按手牌种子偶数半反后为 172
     // 2026-12-27 第二/三家带对副牌最小毙、强后续须出牌后仍存在后为 178
-    expect(statsA.matches.oppLevel).toEqual({ n: 178, d: 20 });
-    expect(statsB.matches.oppLevel).toEqual({ n: 178, d: 20 });
+    // 2027-01-01 通用 10 非直接断门非分优先后为 181
+    expect(statsA.matches.oppLevel).toEqual({ n: 181, d: 20 });
+    expect(statsB.matches.oppLevel).toEqual({ n: 181, d: 20 });
     expect(statsA.handsPlayed).toBe(statsB.handsPlayed);
     expect(statsA.abortedHands).toBe(0);
     const sig = checkSignificance(statsA.matches.won, statsB.matches.won, statsA.matches.drawn, statsA.matches.played);
@@ -144,11 +145,12 @@ describe('AI 策略指纹', () => {
     // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 7
     // 2026-12-26 非首局亮主改为等待/最长非级牌/不主动无主后为 5
     // 2026-12-26 非首局末张反无主后为 6
+    // 2027-01-01 通用 10 非直接断门非分优先后为 7
     for (const pair of [0, 1, 2]) {
       playMatch({ seed: 42, pairIndex: pair, maxHands: 4, strategies: [spy, engineStrategy] });
     }
 
-    expect(sizes.length).toBe(6);
+    expect(sizes.length).toBe(7);
     expect([...new Set(sizes)]).toEqual([33]);
   });
 
@@ -192,7 +194,8 @@ describe('AI 策略指纹', () => {
     // 2026-12-24 剩余入口阶段C（拖拉机匹配、主牌多张剩余槽、非纯对第四家选对）接入 add/full 后仍为 135 分 / 18 墩
     // 2026-12-24 无拖拉机对子槽与拖拉机剩余槽接入 add/full 后仍为 135 分 / 18 墩
     // 2026-12-25 第四家单张主牌加分优先常主分单张（10/K）后仍为 135 分 / 18 墩
-    expect(ev.finalPts - ev.kouDiAdd).toBe(135);
-    expect(ev.tricksPlayed).toBe(18);
+    // 2027-01-01 通用 10 非直接断门非分优先后为 95 分 / 17 墩
+    expect(ev.finalPts - ev.kouDiAdd).toBe(95);
+    expect(ev.tricksPlayed).toBe(17);
   });
 });

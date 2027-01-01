@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-01 15:34
+
+### 通用 10 非直接断门 J 以上单张改为非分优先
+
+**问题**：领出通用 10 档（直接断门单张 / J 以上单张）对非直接断门的 J 以上候选只按点数取最大，会优先出分牌 K 而不是非分牌 Q/J。
+
+**修复**：`tryTier10BigSingle` 直接断门候选排序不变（仍优先且不避分）；非直接断门的 J 以上候选改为非分牌（J/Q）优先于分牌（K），同类取最大、再按花色顺序。通用 11 不改。同步更新 STRATEGY.md 与策略指纹，README 现行刻度（`ai-latest` 待重测）。
+
+**验证（发牌竞技场全场景，until-significant）**：A=本提交 ai-latest，B=改动前 ai-latest；seed `0x0000202701010051`，等级 2/5/9/10/Q（数值 2,5,9,10,12）、固定 P0，`--min-deals 10000 --max-deals 800000`；等级 K/A 该档候选不含 K（分别为级牌或副牌顶张被排除），选牌与改动前一致、行为无变化；实际 44200 副，全局正向停止（`adoptable=true`，无 B 显著子场景）：
+
+- 发牌 A/B/平 = 6338/5687/32175，p̂=0.5074，单侧 99% 下界（名义）0.5018；序贯判定显著（zc=3.02，K=16，decisionLower=0.5002）。
+- 发牌得分差均值 +0.157 分/副（单侧名义 99% 下界 +0.113，显著）。
+- 有主发牌 pA=0.5032、得分差 +0.067；无主 pA=0.5148、得分差 +0.679。
+
+**新增 2 项测试、修改 5 项测试**（generic-lead.test.ts：新增 2 项、修改 1 项；ai-leading.test.ts：修改 1 项；strategy-fingerprint.test.ts：修改 3 项），引擎 291 项 + ai 1492 项 + arena 396 项 + CLI 87 项 + client 274 项 = 2540 项通过。
+
+- **影响文件**：`packages/ai/src/ai-latest/generic-lead.ts`、`packages/ai/src/ai-latest/STRATEGY.md`、`packages/ai/src/__tests__/generic-lead.test.ts`、`packages/ai/src/__tests__/ai-leading.test.ts`、`packages/arena/src/__tests__/strategy-fingerprint.test.ts`
+
 ## 2027-01-01 12:25
 
 ### 大王角标 JOKER 缩小字号不超出牌面

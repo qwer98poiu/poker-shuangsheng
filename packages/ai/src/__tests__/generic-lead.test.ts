@@ -6,7 +6,7 @@
  * 7  有主主对（两队；主拖拉机归庄3.5/通用2，庄家对家不出主对）
  * 8  10 以下副对（非分优先）
  * 9  有主单张吊主 + 无主非分等级吊主（排在通用 8 之后）
- * 10 直接断门单张 / J 以上单张（取最大）
+ * 10 直接断门单张 / J 以上单张（排除顶张；直接断门不避分；非直接断门非分优先）
  * 11 10 以下副单（从最长花色里挑）
  * 12 最后手牌 + 台阶防护
  */
@@ -454,16 +454,29 @@ describe('通用 10 — 直接断门单张 / J 以上单张', () => {
     expect(show(r.cards)).toBe('H12');
   });
 
-  it('不避分：K 大于 Q', () => {
+  it('非直接断门非分优先于分牌：Q 大于 K', () => {
     const hand = [c(H, 13), c(H, 12)];
     const r = tryTier10BigSingle(hand, ctxOf(), null)!;
-    expect(show(r.cards)).toBe('H13');
+    expect(show(r.cards)).toBe('H12');
+  });
+
+  it('非直接断门非分优先于分牌：J 大于 K', () => {
+    const hand = [c(H, 13), c(H, 11)];
+    const r = tryTier10BigSingle(hand, ctxOf(), null)!;
+    expect(show(r.cards)).toBe('H11');
   });
 
   it('同为副单时直接断门优先于 J+ 单张', () => {
     const hand = [c(S, 2), c(H, 12)];
     const r = tryTier10BigSingle(hand, ctxOf(), null)!;
     expect(show(r.cards)).toBe('S2');
+  });
+
+  it('直接断门分牌仍优先于非直接断门非分牌', () => {
+    // ♠ 只有一张 K（直接断门、分牌），♥ 有 Q/J 两张（非直接断门、非分）。
+    const hand = [c(S, 13), c(H, 12), c(H, 11)];
+    const r = tryTier10BigSingle(hand, ctxOf(), null)!;
+    expect(show(r.cards)).toBe('S13');
   });
 });
 

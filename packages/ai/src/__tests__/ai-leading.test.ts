@@ -296,9 +296,9 @@ describe('AI leading play', () => {
       const result = aiLeadPlay(hand, declarerCtx(hand.length));
       checkLead(result.cards, hand, cfg5);
       // 小型王牌对 + 大王牌对构成主拖拉机，但含 A 以上（王）→ 庄3.5 放弃；
-      // 后续档位出 ♠K 单张。
-      expect(names(result.cards)).toEqual(['S13']);
-      expect(result.reason).toBe('出♠K');
+      // 后续档位出 ♠Q 单张（非直接断门 J 以上非分优先于 K）。
+      expect(names(result.cards)).toEqual(['S12']);
+      expect(result.reason).toBe('出♠Q');
     });
 
     it('declarer partner can lead a trump tractor', () => {
