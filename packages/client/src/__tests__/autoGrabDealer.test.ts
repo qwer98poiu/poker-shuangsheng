@@ -43,21 +43,49 @@ describe('decideAutoGrabDealer — 首局自动抢庄决策', () => {
     expect(decideAutoGrabDealer(hand, rev(1, S, 2), 0, 2)).toEqual({ action: 'idle' });
   });
 
-  it('有对大王 → 永远 idle（无主够强，玩家自行决定），即使同时有级牌', () => {
+  it('有对大王 → 无人亮时亮无主（枚举序对王在级牌之前）', () => {
     const hand = [c('J', 16, 0), c('J', 16, 1), c('S', 2, 2), c('S', 2, 3)];
-    expect(decideAutoGrabDealer(hand, null, 0, 2)).toEqual({ action: 'idle' });
-    expect(decideAutoGrabDealer(hand, rev(1, S, 1), 0, 2)).toEqual({ action: 'idle' });
+    expect(decideAutoGrabDealer(hand, null, 0, 2)).toEqual({ action: 'reveal', suit: null });
   });
 
-  it('有对小王 → 同样 idle', () => {
+  it('有对小王 → 无人亮时亮无主', () => {
     const hand = [c('J', 15, 0), c('J', 15, 1)];
-    expect(decideAutoGrabDealer(hand, null, 0, 2)).toEqual({ action: 'idle' });
+    expect(decideAutoGrabDealer(hand, null, 0, 2)).toEqual({ action: 'reveal', suit: null });
+  });
+
+  it('他人亮单张级牌/对级牌，我有对小王 → 反无主', () => {
+    const hand = [c('J', 15, 0), c('J', 15, 1)];
+    expect(decideAutoGrabDealer(hand, rev(1, S, 1), 0, 2))
+      .toEqual({ action: 'reveal', suit: null });
+    expect(decideAutoGrabDealer(hand, rev(1, S, 2), 0, 2))
+      .toEqual({ action: 'reveal', suit: null });
+  });
+
+  it('他人亮对小王无主（3），我有对大王 → 反无主（4 > 3）', () => {
+    const hand = [c('J', 16, 0), c('J', 16, 1)];
+    expect(decideAutoGrabDealer(hand, rev(1, null, 3), 0, 2))
+      .toEqual({ action: 'reveal', suit: null });
+  });
+
+  it('他人亮对小王无主（3），我只有对小王 → 平级压不过，idle', () => {
+    const hand = [c('J', 15, 0), c('J', 15, 1)];
+    expect(decideAutoGrabDealer(hand, rev(1, null, 3), 0, 2)).toEqual({ action: 'idle' });
   });
 
   it('他人亮无主（strength 3/4）→ 花色压不过，idle', () => {
     const hand = [c('S', 2, 0), c('S', 2, 1)];
     expect(decideAutoGrabDealer(hand, rev(1, null, 3), 0, 2)).toEqual({ action: 'idle' });
     expect(decideAutoGrabDealer(hand, rev(1, null, 4), 0, 2)).toEqual({ action: 'idle' });
+  });
+
+  it('他人亮对大王无主（4），我也有对大王 → 压不过，idle', () => {
+    const hand = [c('J', 16, 0), c('J', 16, 1)];
+    expect(decideAutoGrabDealer(hand, rev(1, null, 4), 0, 2)).toEqual({ action: 'idle' });
+  });
+
+  it('自己已亮无主（对小王）→ 不可自保/自反，即使手里有对大王也 idle', () => {
+    const hand = [c('J', 15, 0), c('J', 15, 1), c('J', 16, 2), c('J', 16, 3)];
+    expect(decideAutoGrabDealer(hand, rev(0, null, 3), 0, 2)).toEqual({ action: 'idle' });
   });
 
   it('他人自亮的对（strength 2）我有对级牌可反（同力量不同玩家 → 严格更高才反，2 不压 2）', () => {

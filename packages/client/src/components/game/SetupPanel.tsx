@@ -68,7 +68,7 @@ const SetupPanel: React.FC<SetupPanelProps> = ({
             checked={autoGrabDealer}
             onChange={e => setAutoGrabDealer(e.target.checked)}
           />
-          <span>首局自动抢庄（无主除外）</span>
+          <span>首局自动抢庄</span>
         </label>
       </div>
 

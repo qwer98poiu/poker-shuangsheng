@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-01 12:23
+
+### 首局自动抢庄包含无主
+
+**问题**：首局自动抢庄对含对王（能亮/反无主）的手牌一律不动，标称「无主除外」，与 AI 首局「能亮就亮」的语义不一致，玩家拿到对王时仍需手动亮无主。
+
+**修复**：`decideAutoGrabDealer` 去掉无主前置排除，直接按 `getRevealOptions` 枚举序选取：无人亮主亮枚举序第一项（对大王 4 → 对小王 3 → 级牌 SHCD），他人已亮时取力量严格更高的第一项（对王无主在前，对小王 3 可反单张/对级牌，对大王 4 可反对小王）；无主不可自保的约束不变。浏览器实测种子 3（P0 持对大王）：发牌期自动亮无主（strength 4）并压过 AI-2 的 ♥ 单张，终局庄家 P0、`trumpSuit` 为 null。
+
+**新增 5 项测试、修改 2 项测试**（autoGrabDealer.test.ts：新增 5 项、修改 2 项），引擎 291 项 + ai 1490 项 + arena 396 项 + CLI 87 项 + client 274 项 = 2538 项通过。
+
+- **影响文件**：`packages/client/src/store/autoGrabDealer.ts`、`packages/client/src/components/game/SetupPanel.tsx`、`packages/client/src/components/game/GameTable.tsx`、`packages/client/src/__tests__/autoGrabDealer.test.ts`
+
 ## 2027-01-01 11:40
 
 ### 手牌相邻同色花色/级牌改用变体色

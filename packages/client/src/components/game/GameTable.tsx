@@ -157,11 +157,11 @@ const GameTable: React.FC<GameTableProps> = ({ layout }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState?.phase, gameState?.currentReveal, gameState?.currentLevel, aiPlayers]);
 
-  // 首局自动抢庄（设置面板勾选，默认开）：与 AI 同节奏——发牌期间每落一张牌
-  // 即评估一次（首亮单张/自保成对/能压则反；后亮须严格更高，抢先占坑才能赢下
-  // 平级局），相位切到亮主后再以完整手牌做终评。若等发完才决策，AI 发牌期抢
-  // 亮的单张已成平级死局（实测 400 局中 39 局因此丢庄）。手牌有对王（能亮/反
-  // 无主）时不做任何自动操作——无主够强，留给玩家自行决定。仅首局；后续局不适用。
+  // 首局自动抢庄（设置面板勾选，默认开）：与 AI 首局同语义（含对王亮/反无主）
+  // ——发牌期间每落一张牌即评估一次（对王亮/反无主、首亮单张、自保成对、能压
+  // 则反；后亮须严格更高，抢先占坑才能赢下平级局），相位切到亮主后再以完整
+  // 手牌做终评。若等发完才决策，AI 发牌期抢亮的单张已成平级死局（实测 400 局
+  // 中 39 局因此丢庄）。仅首局；后续局不适用。
   useEffect(() => {
     const gs = gameState;
     if (!gs || (gs.phase !== GamePhase.Dealing && gs.phase !== GamePhase.Revealing)) return;

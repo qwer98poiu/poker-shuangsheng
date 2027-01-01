@@ -3,17 +3,16 @@ import { canSelfReinforce, getRevealOptions } from '@poker/engine';
 
 export type AutoGrabDecision =
   | { readonly action: 'idle' }
-  | { readonly action: 'reveal'; readonly suit: Suit };
+  | { readonly action: 'reveal'; readonly suit: Suit | null };
 
 /**
  * 首局自动抢庄决策（纯函数，供 GameTable 自动化 effect 调用）：
- * 发牌期间每落一张新牌调用一次（与 AI 的 aiTryReveal 同节奏——后亮须严格
- * 更高，必须抢先出手才能赢下平级局），进入亮主阶段后再以完整手牌终评：
- * - 手牌能亮或反无主（对王）→ 一律不动：无主够强，留给玩家自行决定；
- * - 无人亮主：有级牌即亮（多门时取引擎枚举序第一门，SHCD）；
- * - 已自亮单张且同门仍有级牌对 → 自保（再亮同花色巩固成对）；
- * - 他人已亮：有力量严格更高的花色选项 → 反主（同样取枚举序第一门）。
- * 无主选项（对王）被前置排除后，suitOpts 里只剩花色亮，永远不会返回无主。
+ * 与 AI 首局「能亮就亮」同语义，含对王亮/反无主。发牌期间每落一张新牌调用
+ * 一次（与 AI 的 aiTryReveal 同节奏——后亮须严格更高，必须抢先出手才能赢下
+ * 平级局），进入亮主阶段后再以完整手牌终评：
+ * - 无人亮主：取引擎枚举序第一个选项（对大王 4 → 对小王 3 → 级牌 SHCD）；
+ * - 已自亮单张且同门仍有级牌对 → 自保（再亮同花色巩固成对，无主不可自保）；
+ * - 他人已亮：有力量严格更高的选项 → 反主（同样取枚举序第一个，对王无主在前）。
  */
 export function decideAutoGrabDealer(
   hand: Card[],
@@ -22,10 +21,8 @@ export function decideAutoGrabDealer(
   level: number,
 ): AutoGrabDecision {
   const opts = getRevealOptions(hand, level);
-  if (opts.some(o => o.suit === null)) return { action: 'idle' };
-  const suitOpts = opts.filter((o): o is typeof o & { suit: Suit } => o.suit !== null);
   if (!currentReveal) {
-    const first = suitOpts[0];
+    const first = opts[0];
     return first ? { action: 'reveal', suit: first.suit } : { action: 'idle' };
   }
   if (currentReveal.playerIndex === myIndex) {
@@ -34,6 +31,6 @@ export function decideAutoGrabDealer(
       ? { action: 'reveal', suit: currentReveal.suit }
       : { action: 'idle' };
   }
-  const beater = suitOpts.find(o => o.strength > currentReveal.strength);
+  const beater = opts.find(o => o.strength > currentReveal.strength);
   return beater ? { action: 'reveal', suit: beater.suit } : { action: 'idle' };
 }
