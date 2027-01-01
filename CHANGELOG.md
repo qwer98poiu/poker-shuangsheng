@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-01 12:25
+
+### 大王角标 JOKER 缩小字号不超出牌面
+
+**问题**：大王左上/右下角标文字为 `JOKER`，50px 小牌面（桌面出牌）下 12px 字号宽 45px，自 `left: 6px` 起算超出牌面右缘约 3px。
+
+**修复**：`CardFace` 对大王（`rank === 16`）加 `big-joker` class，`CardFace.css` 把 `.card.big-joker .card-rank` 字号缩为 `0.85em`（小/中/大牌面 10.2 / 11.9 / 15.3px），浏览器实测小牌面 JOKER 宽 38.3px、距牌面右缘留 3.7px，中牌面宽 44.6px、留 17.4px；小王 `joker` 与其余牌面字号不变；布局回归横版 6 阶段全部通过。
+
+**无新增测试**，引擎 291 项 + ai 1490 项 + arena 396 项 + CLI 87 项 + client 274 项 = 2538 项通过。
+
+- **影响文件**：`packages/client/src/components/cards/CardFace.tsx`、`packages/client/src/components/cards/CardFace.css`
+
 ## 2027-01-01 12:23
 
 ### 首局自动抢庄包含无主

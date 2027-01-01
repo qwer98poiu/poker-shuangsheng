@@ -91,6 +91,11 @@
   background: linear-gradient(135deg, #fff 0%, #ffe0b2 100%);
 }
 
+/* 大王角标 JOKER 比普通点数长，按牌面字号略缩避免超出牌面（小牌面最窄） */
+.card.big-joker .card-rank {
+  font-size: 0.85em;
+}
+
 .card-corner {
   display: flex;
   flex-direction: column;

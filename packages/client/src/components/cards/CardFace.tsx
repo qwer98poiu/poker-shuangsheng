@@ -53,6 +53,7 @@ const CardFace: React.FC<CardFaceProps> = ({
         highlighted ? 'highlighted' : '',
         dimmed ? 'dimmed' : '',
         isJoker ? 'joker-card' : '',
+        card.rank === 16 ? 'big-joker' : '',
       ].filter(Boolean).join(' ')}
       data-card-id={card.id}
       onClick={disabled ? undefined : onClick}
