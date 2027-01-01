@@ -82,11 +82,9 @@ const SetupPanel: React.FC<SetupPanelProps> = ({
           />
           <span>调试模式（显示 AI 出牌理由 + 回看 + 提示）</span>
         </label>
-      </div>
-
-      {/* 仅调试模式显示：输入基种子（留空随机），开局后可在调试菜单第一行看到 */}
-      {debug && (
-        <div className="setup-debug">
+        {/* 仅调试模式显示：输入基种子（留空随机），开局后可在调试菜单第一行看到。
+            绝对定位覆盖在本行右侧，不占行高 → 勾选/不勾选面板高度完全一致 */}
+        {debug && (
           <label className="debug-label seed-label">
             <span>牌局种子</span>
             <input
@@ -100,8 +98,8 @@ const SetupPanel: React.FC<SetupPanelProps> = ({
               onChange={e => setSeedText(e.target.value.replace(/\D/g, ''))}
             />
           </label>
-        </div>
-      )}
+        )}
+      </div>
 
       <button
         className="setup-start-btn"
