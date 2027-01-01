@@ -60,7 +60,7 @@ export const ai1220Strategy: Strategy = {
 export const ai1226Strategy: Strategy = {
   name: 'ai-1226',
   revealsOnlyWhenEffective: true,
-  tryReveal: (hand, dealt, pi, level, cur) => ai1226.aiTryReveal(hand, dealt, pi, level, cur),
+  tryReveal: (hand, dealt, pi, level, cur, ctx) => ai1226.aiTryReveal(hand, dealt, pi, level, cur, ctx),
   chooseBottom: (hand, config) => ai1226.aiChooseBottomCards(hand, config),
   lead: (hand, config) => ai1226.aiLeadPlay(hand, config),
   follow: (hand, lead, suit, config) => ai1226.aiFollowPlay(hand, lead, suit, config),

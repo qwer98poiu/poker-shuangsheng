@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-01 20:27
+
+### ai-1226 竞技场适配器补传亮主上下文
+
+**问题**：`packages/arena/src/strategies.ts` 的 `ai1226Strategy.tryReveal` 未转发第 6 个参数 `context`，而 ai-1226 快照含非首局亮主策略（`chooseNonFirstReveal`），仅在 `context?.isFirstHand === false` 时生效；缺省退回 5 参旧亮主逻辑（能亮就亮、对王早亮无主）。用 `--strategy-b ai-1226` 的竞技场对比因此与旧亮主逻辑比较（同种子回放 582/1000 三元组三腿主牌不一致），出现与出牌改动无关的无主子场景负收益。
+
+**修复**：`ai1226Strategy.tryReveal` 转发 `ctx`，与 `engineStrategy` 一致；更早的基线（ai-1220 及以前）快照只有 5 参、行为不变。新增回归测试钉住 ai-1226 非首局亮主与 ai-latest 一致。
+
+**新增 1 项测试**（historical-strategies.test.ts：新增 1 项），引擎 291 项 + ai 1492 项 + arena 397 项 + CLI 87 项 + client 274 项 = 2541 项通过。
+
+- **影响文件**：`packages/arena/src/strategies.ts`、`packages/arena/src/__tests__/historical-strategies.test.ts`
+
 ## 2027-01-01 15:34
 
 ### 通用 10 非直接断门 J 以上单张改为非分优先
