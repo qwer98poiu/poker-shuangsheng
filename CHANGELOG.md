@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-01 11:40
+
+### 手牌相邻同色花色/级牌改用变体色
+
+**问题**：手牌按 SHCD 排序，正常红黑交错，但某个花色是主牌或出完后，剩下 ♠+♣ 或 ♥+♦ 两组同色花色直接相邻；级牌同理（如副级牌 ♠2 ♣2 相邻），不同花色难以一眼区分。
+
+**修复**：`PlayerHand` 按整条显示序（跨行也算相邻）调用 `suitVariantCardIds`（`handLayout.ts`）：同花色连续牌成段，相邻两段同色（♠/♣ 或 ♥/♦）时次色段整段标变体（♣ 深绿 `#1b5e20`、♦ 橙色 `#e65100`，`CardFace` 的 `suitVariant` 加 `variant-C`/`variant-D` class），♠/♥ 保持原色，大小王不参与；仅手牌生效，桌面出牌与其他展示不变。浏览器实测（种子 6 / 17114 / 3）：相邻时 ♣ 整段深绿（`rgb(27, 94, 32)`）、♦ 整段橙色（`rgb(230, 81, 0)`），♠/♥ 保持黑色/红色。
+
+**新增 7 项测试**（hand-layout.test.ts：新增 7 项），引擎 291 项 + ai 1490 项 + arena 396 项 + CLI 87 项 + client 269 项 = 2533 项通过。
+
+- **影响文件**：`packages/client/src/components/game/PlayerHand.tsx`、`packages/client/src/components/game/handLayout.ts`、`packages/client/src/components/cards/CardFace.tsx`、`packages/client/src/components/cards/CardFace.css`、`packages/client/src/__tests__/hand-layout.test.ts`
+
 ## 2027-01-01 10:26
 
 ### 启动页种子输入覆盖到调试模式行右侧

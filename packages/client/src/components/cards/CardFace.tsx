@@ -10,6 +10,8 @@ interface CardFaceProps {
   highlighted?: boolean;
   /** 桌面灰显（甩牌失败被退回的牌）：整体去饱和降透明，非交互禁用。 */
   dimmed?: boolean;
+  /** 手牌相邻同色花色的变体色（♣ 深绿 / ♦ 橙色，由手牌按显示序判定）。 */
+  suitVariant?: boolean;
   onClick?: () => void;
   size?: 'small' | 'medium' | 'large';
   faceDown?: boolean;
@@ -21,6 +23,7 @@ const CardFace: React.FC<CardFaceProps> = ({
   disabled = false,
   highlighted = false,
   dimmed = false,
+  suitVariant = false,
   onClick,
   size = 'medium',
   faceDown = false,
@@ -44,6 +47,7 @@ const CardFace: React.FC<CardFaceProps> = ({
         'card',
         `size-${size}`,
         red ? 'red' : 'black',
+        suitVariant ? `variant-${card.suit}` : '',
         selected ? 'selected' : '',
         disabled ? 'disabled' : '',
         highlighted ? 'highlighted' : '',

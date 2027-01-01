@@ -78,6 +78,15 @@
   color: #212121;
 }
 
+/* 手牌相邻同色花色的变体色（仅手牌传入 suitVariant）：♣ 深绿、♦ 橙色 */
+.card.variant-C {
+  color: #1b5e20;
+}
+
+.card.variant-D {
+  color: #e65100;
+}
+
 .card.joker-card {
   background: linear-gradient(135deg, #fff 0%, #ffe0b2 100%);
 }

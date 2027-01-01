@@ -10,10 +10,39 @@
  * 花色组与 sortHand 的显示序一致：主牌（isTrump：王、级牌、主花色）一组，
  * 其余 S/H/C/D 各一组（无主局级牌与王在主牌组）。
  */
-import type { Card, TrumpDeclaration } from '@poker/engine';
+import type { Card, CardSuit, TrumpDeclaration } from '@poker/engine';
 import { detectTractors, isTrump } from '@poker/engine';
 
 export const HAND_ROW_MAX = 18;
+
+/** 同色对 {♠,♣} / {♥,♦} 里的次色：次色相邻于其主色时改用变体色，主色永远原色。 */
+const VARIANT_PRIMARY: Partial<Record<CardSuit, CardSuit>> = {
+  C: 'S',
+  D: 'H',
+};
+
+/**
+ * 手牌相邻同色花色/级牌的变体色标记（纯展示）：按整条显示序把同花色的连续牌
+ * 看成一段，相邻两段同色（♠/♣ 或 ♥/♦）时，次色段（♣ 或 ♦）整段标为变体色。
+ * 大小王自成一段但不参与规则（也不会被标记）。返回需要变体色的牌 id 集合。
+ */
+export function suitVariantCardIds(cards: readonly Card[]): Set<string> {
+  const runs: { suit: CardSuit; ids: string[] }[] = [];
+  for (const card of cards) {
+    const last = runs[runs.length - 1];
+    if (last && last.suit === card.suit) last.ids.push(card.id);
+    else runs.push({ suit: card.suit, ids: [card.id] });
+  }
+  const out = new Set<string>();
+  const mark = (run: { ids: string[] }) => { for (const id of run.ids) out.add(id); };
+  for (let i = 1; i < runs.length; i++) {
+    const prev = runs[i - 1];
+    const cur = runs[i];
+    if (VARIANT_PRIMARY[cur.suit] === prev.suit) mark(cur);
+    else if (VARIANT_PRIMARY[prev.suit] === cur.suit) mark(prev);
+  }
+  return out;
+}
 
 /** 手牌常态：中型牌宽 70px、露出步长 36px（重叠 34px）；AI 盖牌小型牌宽 50px。 */
 export const HAND_CARD_W_MEDIUM = 70;

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createCard, createFullDeck, sortHand } from '@poker/engine';
 import type { Card, CardSuit, TrumpDeclaration } from '@poker/engine';
 import {
-  HAND_ROW_MAX, groupHand, handGroupKey, splitHandRows, handOverlap,
+  HAND_ROW_MAX, groupHand, handGroupKey, splitHandRows, handOverlap, suitVariantCardIds,
 } from '../components/game/handLayout.js';
 
 let uid = 0;
@@ -57,6 +57,56 @@ describe('handOverlap — 单行手牌重叠按宽度收紧', () => {
     expect(handOverlap(33, 0)).toBe(34);
     expect(handOverlap(1, 1040)).toBe(34);
     expect(handOverlap(33, 1040, 50)).toBe(34); // 步长 50-34=16 < fitStep
+  });
+});
+
+describe('suitVariantCardIds — 相邻同色花色/级牌的变体色标记', () => {
+  /** 变体牌按显示序列出（如 ['C4', 'C3']）。 */
+  const variantLabels = (cards: readonly Card[]): string[] => {
+    const v = suitVariantCardIds(cards);
+    return cards.filter(x => v.has(x.id)).map(x => `${x.suit}${x.rank}`);
+  };
+
+  it('SHCD 完整四花色红黑交错：无变体', () => {
+    const hand = sortHand([c('S', 3), c('H', 3), c('C', 3), c('D', 3)], nt5);
+    expect(variantLabels(hand)).toEqual([]);
+  });
+
+  it('只剩 ♠ + ♣（♥♦ 已出完）：♣ 整段变体，♠ 不变', () => {
+    const hand = sortHand([c('S', 3), c('C', 4), c('C', 3), c('S', 4)], nt5);
+    expect(hand.map(x => `${x.suit}${x.rank}`)).toEqual(['S4', 'S3', 'C4', 'C3']);
+    expect(variantLabels(hand)).toEqual(['C4', 'C3']);
+  });
+
+  it('只剩 ♥ + ♦：♦ 整段变体，♥ 不变', () => {
+    const hand = sortHand([c('H', 4), c('D', 3), c('H', 3), c('D', 4)], nt5);
+    expect(variantLabels(hand)).toEqual(['D4', 'D3']);
+  });
+
+  it('级牌相邻：副级牌 ♠5 ♣5 相邻时 ♣5 变体', () => {
+    const hand = sortHand([c('S', 5), c('C', 5), c('S', 3)], nt5);
+    expect(hand.map(x => `${x.suit}${x.rank}`)).toEqual(['S5', 'C5', 'S3']);
+    expect(variantLabels(hand)).toEqual(['C5']);
+  });
+
+  it('主级牌 ♣5（♣ 主）后接副级牌 ♠5：次色在前也标变体', () => {
+    const trumpC5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: 'C', level: 5 };
+    const hand = sortHand([c('C', 5), c('S', 5), c('H', 5)], trumpC5);
+    expect(hand.map(x => `${x.suit}${x.rank}`)).toEqual(['C5', 'S5', 'H5']);
+    expect(variantLabels(hand)).toEqual(['C5']);
+  });
+
+  it('红对跨组：副级牌 ♦5 后接主花色 ♥（♥ 主）时 ♦5 变体', () => {
+    const trumpH5: TrumpDeclaration = { declarerIndex: 0, trumpSuit: 'H', level: 5 };
+    const hand = sortHand([c('H', 5), c('C', 5), c('D', 5), c('H', 14)], trumpH5);
+    expect(hand.map(x => `${x.suit}${x.rank}`)).toEqual(['H5', 'C5', 'D5', 'H14']);
+    expect(variantLabels(hand)).toEqual(['D5']);
+  });
+
+  it('大小王不参与：小王（黑）紧邻 ♠ 也不标变体', () => {
+    const hand = sortHand([c('J', 15), c('S', 3), c('H', 3)], nt5);
+    expect(hand.map(x => `${x.suit}${x.rank}`)).toEqual(['J15', 'S3', 'H3']);
+    expect(variantLabels(hand)).toEqual([]);
   });
 });
 

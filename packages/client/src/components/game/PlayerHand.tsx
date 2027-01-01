@@ -6,7 +6,7 @@ import {
   applyGroupClick, applyGroupDragPick, clearSelectionKeepLocked,
   type SelectionMode,
 } from './playable.js';
-import { handOverlap, HAND_CARD_W_MEDIUM, HAND_CARD_W_SMALL } from './handLayout.js';
+import { handOverlap, HAND_CARD_W_MEDIUM, HAND_CARD_W_SMALL, suitVariantCardIds } from './handLayout.js';
 
 /**
  * 拖拽框选判定：轨迹矩形是否与本牌的可见（露出）区域相交。
@@ -125,6 +125,8 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
   }
 
   const cards = useMemo(() => rows.flat(), [rows]);
+  // 相邻同色花色/级牌按整条显示序判变体色（跨行也算相邻）
+  const variantIds = useMemo(() => suitVariantCardIds(cards), [cards]);
   // 最宽一行决定重叠：常态露出 36px；牌多到放不下时收紧（见 handOverlap）
   const widestRow = rows.reduce((m, row) => Math.max(m, row.length), 0);
   const overlapPx = handOverlap(widestRow, containerWidth, isHuman ? HAND_CARD_W_MEDIUM : HAND_CARD_W_SMALL);
@@ -265,6 +267,7 @@ const PlayerHand: React.FC<PlayerHandProps> = ({
         size={isHuman ? 'medium' : 'small'}
         selected={selectedIds.includes(card.id)}
         highlighted={highlightedIds.includes(card.id)}
+        suitVariant={variantIds.has(card.id)}
         /* 灰显只看可出集合，与交互闸门（isActive）解耦：托管中手牌不可点，
            但不可出的牌仍要灰显 */
         disabled={isHuman && playableIds !== null && !playableIds.has(card.id)}
